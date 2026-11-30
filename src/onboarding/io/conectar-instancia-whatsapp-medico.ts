@@ -5,6 +5,11 @@
  */
 
 import type pg from 'pg';
+import type { CanalWhatsappTipo } from '../../whatsapp-web/whatsapp-web-tipos.js';
+import {
+  buscarCanalWhatsappDoMedico,
+  type PortaWhatsappWebOnboarding
+} from './conectar-canal-whatsapp-conta.js';
 import { configurarSincronizacaoHistorico } from './configurar-sincronizacao-historico.js';
 
 export type IniciarConexaoWhatsappInput = {
@@ -15,6 +20,8 @@ export type IniciarConexaoWhatsappInput = {
   evolutionApiKey: string;
   appWebhookUrl: string;
   webhookSecret: string;
+  exigirWebhookHttps?: boolean;
+  whatsappWeb?: PortaWhatsappWebOnboarding;
   aoConectar?: (medicoId: string) => Promise<void> | void;
 };
 
@@ -25,6 +32,8 @@ export type ResultadoConexaoWhatsapp = {
   qrcodeBase64?: string | null;
   pairingCode?: string | null;
   detalhe?: string;
+  canalWhatsapp?: CanalWhatsappTipo;
+  conectado?: boolean;
   diagnostico?: {
     etapa: 'instance/create' | 'instance/connect' | 'settings/set';
     codigo: 'HTTP_ERRO' | 'CONEXAO_FALHOU' | 'CODIGO_NAO_GERADO';
@@ -45,9 +54,29 @@ export async function conectarInstanciaWhatsappMedico(
   pool: pg.Pool,
   input: IniciarConexaoWhatsappInput
 ): Promise<ResultadoConexaoWhatsapp> {
+  if (input.whatsappWeb) {
+    const { canalWhatsapp } = await buscarCanalWhatsappDoMedico(pool, input.medicoId);
+    if (canalWhatsapp === 'whatsapp_web') {
+      const res = await input.whatsappWeb.iniciarPareamento({
+        medicoId: input.medicoId,
+        modoConexao: input.modoConexao,
+        telefoneConsultorio: input.telefoneConsultorio
+      });
+      return { ...res, canalWhatsapp: 'whatsapp_web' };
+    }
+  }
   const { medicoId, evolutionUrl, evolutionApiKey, appWebhookUrl, webhookSecret } = input;
   const baseUrl = evolutionUrl.replace(/\/+$/, '');
   const nomeInstancia = `medico_${medicoId.replace(/-/g, '').slice(0, 12)}`;
+  if (input.exigirWebhookHttps && (!appWebhookUrl || !/^https:\/\/[^/]+$/i.test(appWebhookUrl))) {
+    return {
+      ok: false,
+      nomeInstancia,
+      status: 'erro',
+      canalWhatsapp: 'evolution',
+      detalhe: 'APP_PUBLIC_ORIGIN HTTPS é obrigatório para pareamento.'
+    };
+  }
   const porQrCode = input.modoConexao === 'qrcode';
   const falhar = (diagnostico: NonNullable<ResultadoConexaoWhatsapp['diagnostico']>): ResultadoConexaoWhatsapp => ({
     ok: false, nomeInstancia, status: 'erro', diagnostico,
@@ -80,7 +109,8 @@ export async function conectarInstanciaWhatsappMedico(
     const bodyCreate: Record<string, any> = {
       instanceName: nomeInstancia,
       integration: 'WHATSAPP-BAILEYS',
-      qrcode: !telefonePareamento,
+      // Na Evolution esta flag inicia o socket. O número seleciona o pareamento por código.
+      qrcode: true,
       syncFullHistory: true
     };
     if (telefonePareamento) {
@@ -103,8 +133,9 @@ export async function conectarInstanciaWhatsappMedico(
     if (resCreate.ok && dataCreate.qrcode?.base64) {
       qrcodeBase64 = dataCreate.qrcode.base64;
     }
-    if (resCreate.ok && !porQrCode && dataCreate.pairingCode) {
-      pairingCode = dataCreate.pairingCode;
+    if (resCreate.ok && !porQrCode) {
+      pairingCode = dataCreate.qrcode?.pairingCode || dataCreate.pairingCode || null;
+      if (pairingCode) qrcodeBase64 = null;
     }
   } catch (err) {
     diagnostico = { etapa: 'instance/create', codigo: 'CONEXAO_FALHOU' };
@@ -200,7 +231,8 @@ export async function conectarInstanciaWhatsappMedico(
             'MESSAGES_UPSERT',
             'CHATS_SET',
             'CONTACTS_SET',
-            'CONNECTION_UPDATE'
+            'CONNECTION_UPDATE',
+            'QRCODE_UPDATED'
           ]
         }
       })

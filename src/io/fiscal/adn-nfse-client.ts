@@ -47,55 +47,145 @@ export class AdnNfseClient {
     senhaCertificado: string,
     documentoTitular: string
   ): Promise<ResultadoConsultaAdn> {
-    const titular = documentoTitular.replace(/\D/g, '');
-    const loteInicial = await this.consultarLote(0, pfxBuffer, senhaCertificado);
-    const documentos = [...loteInicial.documentos];
-    const limite = loteInicial.maxNsu;
-    let cursor = loteInicial.ultimoNsu;
-    const inicio = Date.now();
-    let consultas = 1;
-    let quantidadeRecebida = loteInicial.quantidadeRecebida;
-    let documentosConsultados = quantidadeRecebida;
-    while (quantidadeRecebida > 0 && (limite === null || cursor < limite)) {
-      if (consultas >= 100 || Date.now() - inicio >= 45000) {
-        throw new Error('Busca incompleta: o histórico é extenso. Nenhuma referência foi substituída; tente novamente mais tarde.');
-      }
-      const lote = await this.consultarLote(cursor, pfxBuffer, senhaCertificado);
-      consultas++;
-      quantidadeRecebida = lote.quantidadeRecebida;
-      documentosConsultados += quantidadeRecebida;
-      if (!quantidadeRecebida) {
-        if (limite !== null && cursor < limite) throw new Error('Busca incompleta: o ADN encerrou os lotes antes do total informado.');
-        break;
-      }
-      if (lote.ultimoNsu <= cursor) throw new Error('Busca incompleta: o ADN não avançou no histórico. Tente novamente mais tarde.');
-      documentos.push(...lote.documentos.filter(item => limite === null || item.nsu <= limite));
-      cursor = lote.ultimoNsu;
-    }
+    const lista = await this.listarNfsesDesdeNsu(pfxBuffer, senhaCertificado, documentoTitular, {
+      nsuInicial: 0,
+      maxConsultas: 150,
+      timeoutMs: 90_000,
+      exigirCompleto: true
+    });
 
-    const notasLocalizadas = documentos
-      .filter((item) => /<(?:\w+:)?NFSe\b/i.test(item.xml));
-    const notas = notasLocalizadas
-      .filter((item) => this.extrairDocumentoPrestador(item.xml) === titular)
-      .sort((a, b) => {
-        const dataA = Date.parse(a.dataHoraEmissao || a.dataHoraGeracao || '') || 0;
-        const dataB = Date.parse(b.dataHoraEmissao || b.dataHoraGeracao || '') || 0;
-        return dataB - dataA || b.nsu - a.nsu;
-      });
-
-    if (notas.length === 0) {
-      if (documentos.length === 0) {
+    if (lista.notas.length === 0) {
+      if (lista.resumo.documentosConsultados === 0) {
         throw new Error('O ADN não retornou documentos fiscais para o titular deste certificado.');
       }
-      if (notasLocalizadas.length === 0) {
-        throw new Error(`O ADN retornou ${documentos.length} documento(s), mas nenhum deles é uma NFS-e.`);
+      if (lista.resumo.notasLocalizadas === 0) {
+        throw new Error(`O ADN retornou ${lista.resumo.documentosConsultados} documento(s), mas nenhum deles é uma NFS-e.`);
       }
-      throw new Error(`O ADN retornou ${notasLocalizadas.length} NFS-e(s), mas nenhuma foi emitida pelo titular deste certificado.`);
+      throw new Error(`O ADN retornou ${lista.resumo.notasLocalizadas} NFS-e(s), mas nenhuma foi emitida pelo titular deste certificado.`);
     }
 
-    return { documento: notas[0], maxNsu: limite ?? cursor,
-      resumo: { lotesConsultados: consultas, documentosConsultados, notasDoTitular: notas.length,
-        dataEmissaoSelecionada: notas[0].dataHoraEmissao ?? null } };
+    return {
+      documento: lista.notas[0]!,
+      maxNsu: lista.maxNsu ?? lista.ultimoNsuLido,
+      resumo: {
+        lotesConsultados: lista.resumo.lotesConsultados,
+        documentosConsultados: lista.resumo.documentosConsultados,
+        notasDoTitular: lista.notas.length,
+        dataEmissaoSelecionada: lista.notas[0]!.dataHoraEmissao ?? null
+      }
+    };
+  }
+
+  /**
+   * Busca incremental de NFS-e emitidas a partir de `nsuInicial`, permitindo
+   * indexação de baixo custo e retomada sem re-ler lotes já sincronizados.
+   */
+  async listarNfsesDesdeNsu(
+    pfxBuffer: Buffer,
+    senhaCertificado: string,
+    documentoTitular: string,
+    opcoes?: { nsuInicial?: number; maxConsultas?: number; timeoutMs?: number; exigirCompleto?: boolean }
+  ): Promise<{
+    notas: DocumentoAdn[];
+    ultimoNsuLido: number;
+    maxNsu: number | null;
+    completo: boolean;
+    erroParcial?: string;
+    resumo: { lotesConsultados: number; documentosConsultados: number; notasLocalizadas: number };
+  }> {
+    const titular = documentoTitular.replace(/\D/g, '');
+    const nsuInicial = Math.max(0, Math.trunc(opcoes?.nsuInicial ?? 0));
+    const maxConsultas = opcoes?.maxConsultas ?? 30;
+    const timeoutMs = opcoes?.timeoutMs ?? 45_000;
+    const agent = this.transmissorHttp
+      ? undefined
+      : new https.Agent({ pfx: pfxBuffer, passphrase: senhaCertificado, keepAlive: true, maxSockets: 2, rejectUnauthorized: true });
+
+    try {
+      const cred = { pfxBuffer, senhaCertificado, agent };
+      let cnpjConsulta: string | undefined;
+      let loteInicial: LoteAdn;
+      try {
+        loteInicial = await this.consultarLoteComRetentativa(nsuInicial, cred);
+      } catch (erroInicial: any) {
+        // Alguns certificados e-CNPJ são rejeitados em TipoConsulta=InscricaoCertificado
+        // (HTTP 400 REJEICAO sem detalhes), mas respondem HTTP 200 ao informar cnpjConsulta.
+        const msg = String(erroInicial?.message ?? '');
+        const rejeicaoInscricao = /HTTP 400|REJEI/i.test(msg);
+        if (!rejeicaoInscricao || titular.length !== 14) throw erroInicial;
+        cnpjConsulta = titular;
+        loteInicial = await this.consultarLoteComRetentativa(nsuInicial, { ...cred, cnpjConsulta });
+      }
+
+      const documentos = [...loteInicial.documentos];
+      let limite = loteInicial.maxNsu;
+      let cursor = loteInicial.ultimoNsu;
+      const inicio = Date.now();
+      let consultas = 1;
+      let quantidadeRecebida = loteInicial.quantidadeRecebida;
+      let documentosConsultados = quantidadeRecebida;
+      let completo = quantidadeRecebida === 0 || (limite !== null && cursor >= limite);
+
+      let erroParcial: string | undefined;
+      try {
+        while (quantidadeRecebida > 0 && (limite === null || cursor < limite)) {
+          if (consultas >= maxConsultas || Date.now() - inicio >= timeoutMs) {
+            if (opcoes?.exigirCompleto) {
+              throw new Error('Busca incompleta: o histórico é extenso. Nenhuma referência foi substituída; tente novamente mais tarde.');
+            }
+            completo = false;
+            break;
+          }
+          const lote = await this.consultarLoteComRetentativa(cursor, { ...cred, cnpjConsulta });
+          consultas++;
+          if (lote.maxNsu !== null) limite = lote.maxNsu;
+          quantidadeRecebida = lote.quantidadeRecebida;
+          documentosConsultados += quantidadeRecebida;
+          if (!quantidadeRecebida) {
+            if (opcoes?.exigirCompleto && limite !== null && cursor < limite) {
+              throw new Error('Busca incompleta: o ADN encerrou os lotes antes do total informado.');
+            }
+            completo = limite === null || cursor >= limite;
+            break;
+          }
+          if (lote.ultimoNsu <= cursor) {
+            if (opcoes?.exigirCompleto) {
+              throw new Error('Busca incompleta: o ADN não avançou no histórico. Tente novamente mais tarde.');
+            }
+            completo = false;
+            break;
+          }
+          documentos.push(...lote.documentos.filter(item => limite === null || item.nsu <= limite));
+          cursor = lote.ultimoNsu;
+          if (limite !== null && cursor >= limite) completo = true;
+        }
+      } catch (erroLote) {
+        const houveProgresso = documentos.length > 0 || cursor > (opcoes?.nsuInicial ?? 0);
+        if (opcoes?.exigirCompleto || !houveProgresso) throw erroLote;
+        completo = false;
+        erroParcial = erroLote instanceof Error ? erroLote.message : String(erroLote);
+      }
+
+      const notasLocalizadas = documentos.filter(item => /<(?:\w+:)?NFSe\b/i.test(item.xml));
+      const notas = notasLocalizadas
+        .filter(item => !titular || this.extrairDocumentoPrestador(item.xml) === titular)
+        .sort((a, b) => {
+          const dataA = Date.parse(a.dataHoraEmissao || a.dataHoraGeracao || '') || 0;
+          const dataB = Date.parse(b.dataHoraEmissao || b.dataHoraGeracao || '') || 0;
+          return dataB - dataA || b.nsu - a.nsu;
+        });
+
+      return {
+        notas,
+        ultimoNsuLido: cursor,
+        maxNsu: limite,
+        completo,
+        ...(erroParcial ? { erroParcial } : {}),
+        resumo: { lotesConsultados: consultas, documentosConsultados, notasLocalizadas: notasLocalizadas.length }
+      };
+    } finally {
+      agent?.destroy();
+    }
   }
 
   private extrairDocumentoPrestador(xml: string): string | null {
@@ -111,18 +201,35 @@ export class AdnNfseClient {
     return null;
   }
 
+  private ehErroTransitorioAdn(err: unknown): boolean {
+    const msg = err instanceof Error ? err.message : String(err);
+    return /limitou temporariamente|HTTP (?:429|5\d\d)|ECONNRESET|ETIMEDOUT|ECONNREFUSED|EAI_AGAIN|EPIPE|ECONNABORTED|aborted|network|disconnected|socket|timeout|Tempo esgotado/i.test(msg);
+  }
+
+  private async consultarLoteComRetentativa(
+    ultimoNsu: number,
+    cred: { pfxBuffer: Buffer; senhaCertificado: string; cnpjConsulta?: string; agent?: https.Agent }
+  ): Promise<LoteAdn> {
+    try {
+      return await this.consultarLote(ultimoNsu, cred);
+    } catch (erro) {
+      if (!this.ehErroTransitorioAdn(erro)) throw erro;
+      if (!this.transmissorHttp) {
+        await new Promise(resolve => setTimeout(resolve, 350));
+      }
+      return await this.consultarLote(ultimoNsu, cred);
+    }
+  }
+
   private async consultarLote(
     ultimoNsu: number,
-    pfxBuffer: Buffer,
-    senhaCertificado: string
+    cred: { pfxBuffer: Buffer; senhaCertificado: string; cnpjConsulta?: string; agent?: https.Agent }
   ): Promise<LoteAdn> {
-    // Sem cnpjConsulta, o ADN usa diretamente o titular autenticado pelo A1.
-    // Esse parametro se destina a filiais da mesma raiz e pode causar rejeicao
-    // quando inferido a partir de um certificado que contenha uma cadeia completa.
-    const url = `${this.baseUrl.replace(/\/$/, '')}/DFe/${ultimoNsu}?lote=true`;
+    const query = cred.cnpjConsulta ? `cnpjConsulta=${encodeURIComponent(cred.cnpjConsulta)}&lote=true` : 'lote=true';
+    const url = `${this.baseUrl.replace(/\/$/, '')}/DFe/${ultimoNsu}?${query}`;
     const resposta = this.transmissorHttp
-      ? await this.transmissorHttp(url, pfxBuffer, senhaCertificado)
-      : await this.executarRequisicaoMtls(url, pfxBuffer, senhaCertificado);
+      ? await this.transmissorHttp(url, cred.pfxBuffer, cred.senhaCertificado)
+      : await this.executarRequisicaoMtls(url, cred.pfxBuffer, cred.senhaCertificado, cred.agent);
 
     if (resposta.status === 429) {
       throw new Error('O ADN limitou temporariamente as consultas. Tente novamente em alguns minutos.');
@@ -212,7 +319,7 @@ export class AdnNfseClient {
   }
 
   private extrairErro(json: Record<string, any>): string {
-    const erros = json.Erros ?? json.erros ?? json.Mensagens ?? json.mensagens;
+    const erros = json.Erros ?? json.erros ?? json.Mensagens ?? json.mensagens ?? json.Alertas ?? json.alertas;
     if (Array.isArray(erros) && erros.length > 0) {
       const erro = erros[0];
       return String(erro.Descricao ?? erro.descricao ?? erro.Mensagem ?? erro.mensagem ?? erro);
@@ -223,7 +330,8 @@ export class AdnNfseClient {
   private executarRequisicaoMtls(
     urlStr: string,
     pfx: Buffer,
-    passphrase: string
+    passphrase: string,
+    agent?: https.Agent
   ): Promise<RespostaHttp> {
     return new Promise((resolve, reject) => {
       const url = new URL(urlStr);
@@ -232,11 +340,10 @@ export class AdnNfseClient {
         port: url.port || 443,
         path: url.pathname + url.search,
         method: 'GET',
-        headers: { Accept: 'application/json' },
-        pfx,
-        passphrase,
-        timeout: 45000,
-        rejectUnauthorized: true
+        headers: { Accept: 'application/json', Connection: agent ? 'keep-alive' : 'close' },
+        agent: agent ?? false,
+        ...(agent ? {} : { pfx, passphrase, rejectUnauthorized: true }),
+        timeout: 45000
       }, (res) => {
         const chunks: Buffer[] = [];
         res.on('data', (chunk) => chunks.push(chunk));

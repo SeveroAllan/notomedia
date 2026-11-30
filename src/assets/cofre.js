@@ -60,7 +60,16 @@ window.NotoCofre = (() => {
             }
         }
     }
-    function abrir() { form.reset(); el('cofreModalMensagem').textContent = ''; el('tituloModalCofre').textContent = atual?.salvo ? 'Alterar acesso TribeMD' : 'Conectar TribeMD'; modal.showModal(); }
+    const iconeCadeadoAberto = '<svg class="vault-badge-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 6.8-2.8"/></svg>';
+    const iconeCheck = '<svg class="vault-badge-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+    function atualizarBadgeModal(salvo) {
+        const badge = el('badgeModalCofre');
+        if (!badge) return;
+        badge.setAttribute('data-estado-cofre', salvo ? 'salvo' : 'pendente');
+        badge.setAttribute('aria-label', salvo ? 'Salvo no cofre' : 'Não preenchido');
+        badge.innerHTML = salvo ? iconeCheck : iconeCadeadoAberto;
+    }
+    function abrir() { form.reset(); el('cofreModalMensagem').textContent = ''; el('tituloModalCofre').textContent = atual?.salvo ? 'Alterar acesso TribeMD' : 'Conectar TribeMD'; atualizarBadgeModal(Boolean(atual?.salvo)); modal.showModal(); }
     async function agir(fn) {
         if (ocupado)
             return;

@@ -249,7 +249,7 @@ export function descreverPesquisaPublica(p:PesquisaNotificar):string{
   const fonte='Pesquisa pública de CRM/RQE (sugestão, não validação oficial).';
   if(p.pesquisa.razao==='LIMITE_TENTATIVAS')
     return 'Não consegui obter CRM/RQE confiáveis nas '+MAX_TENTATIVAS_REGISTRO+
-      ' tentativas da pesquisa pública. Isso não significa que o registro não exista. Posso enviar uma página segura para você preencher os dados, se quiser.';
+      ' tentativas da pesquisa pública. Isso não significa que o registro não exista. Posso enviar uma página segura para você preencher os dados.';
   if(p.pesquisa.razao==='MANUAL_INFORMADO'){
     const proposta=p.pesquisa.proposta;
     return proposta?'Recebi pelo cofre o CRM '+proposta.crm+

@@ -5,7 +5,9 @@
  */
 
 import type pg from 'pg';
+import { versaoConsentimentoFiscal } from '../fluxos/consentimento-fiscal.js';
 import { temAprovacaoProfissional } from '../../cadastro/revisao-painel.js';
+import { consultarAgendaInicialConta } from '../../conta/preferencias-emissao-repositorio.js';
 import { dadosProfissionaisCompletos } from '../../conta/validar-dados-emissao.js';
 import { parametrosEmissaoSchema } from '../../fiscal/preparacao/parametros-emissao.js';
 import { validarReferenciaFiscal } from '../../fiscal/preparacao/validar-referencia-fiscal.js';
@@ -20,6 +22,10 @@ export type StatusOnboardingMedico = {
   email?: string | null;
   numeroWhatsapp?: string | null;
   solicitarCpfDiretoPaciente?: boolean;
+  agendaInicialInformada?: boolean;
+  usaAgendaFisica?: boolean;
+  nomeAgendaInformada?: string | null;
+  canalWhatsapp?: 'evolution' | 'whatsapp_web';
   passos: {
     passo1Nome: boolean;
     passo2XmlEnviado: boolean;
@@ -57,6 +63,7 @@ export async function consultarStatusOnboarding(
   const sql = `
     select
       m.id as medico_id,
+      to_jsonb(m)->>'conta_id' as conta_id,
       m.usuario_id,
       m.nome_completo as medico_nome,
       m.especialidade,
@@ -86,7 +93,14 @@ export async function consultarStatusOnboarding(
           select c.id from medico_certificados c where c.medico_id=m.id and c.status='ativo'
           order by c.criado_em desc,c.id desc limit 1
         ) limit 1) as revisao_profissional,
-      (select count(*) from medico_certificados c where c.medico_id = m.id and c.status = 'ativo') as cert_ativos,
+      (select count(*) from medico_certificados c where c.medico_id = m.id and c.status = 'ativo'
+        and (c.valido_de is null or c.valido_de <= current_date) and c.valido_ate >= current_date
+        and exists(select 1 from public.auditoria a
+          where a.conta_id::text = to_jsonb(m)->>'conta_id'
+            and a.evento = 'consentimento_parametros_fiscais'
+            and a.dados->>'medicoId' = m.id::text
+            and a.dados->>'certificadoId' = c.id::text
+            and a.dados->>'versao' = $2)) as cert_ativos,
       (select count(*) from whatsapp_instancias w where w.medico_id = m.id and w.status = 'conectado') as whats_conectados,
       exists(select 1 from whatsapp_instancias w where w.medico_id = m.id and w.oficial = false and w.conectado_em is not null) as whatsapp_vinculado
     from medicos m
@@ -97,7 +111,7 @@ export async function consultarStatusOnboarding(
     limit 1
   `;
 
-  const { rows } = await pool.query(sql, [medicoId]);
+  const { rows } = await pool.query(sql, [medicoId, versaoConsentimentoFiscal]);
   if (rows.length === 0) {
     throw new Error(`Médico ${medicoId} não encontrado.`);
   }
@@ -111,6 +125,7 @@ export async function consultarStatusOnboarding(
   const referenciaValidada = !referenciaNova || (politicaRevisada &&
     validarReferenciaFiscal(r.dados_reforma_tributaria, r.parametros_emissao).length === 0);
   const passo2FiscalConfirmado = Boolean(r.confirmado_pelo_medico) && (!preparacaoFiscalAtiva || politicaRevisada) && referenciaValidada;
+  // Consentimento e vigência são prontidão de cadastro, sem comprovar titularidade do A1.
   const passo3CertificadoValido = Number(r.cert_ativos || 0) > 0;
   const passoProfissionalAprovado = temAprovacaoProfissional(r.revisao_profissional ?? null, { nome: r.medico_nome, crm: r.crm ?? null, rqe: r.rqe ?? null });
   const passo4WhatsappConectado = Number(r.whats_conectados || 0) > 0;
@@ -120,6 +135,9 @@ export async function consultarStatusOnboarding(
   // Identidade profissional não impede acesso ao painel, mas é obrigatória para emissão.
   const cadastroProfissionalCompleto = dadosProfissionaisCompletos({ nomeCompleto: r.medico_nome, crm: r.crm });
   const liberadoParaEmitir = cadastroProfissionalCompleto && passoProfissionalAprovado && passo2FiscalConfirmado && passo3CertificadoValido && passo4WhatsappConectado;
+  const agendaInicial = await consultarAgendaInicialConta(pool, r.conta_id ?? '');
+  const canalWhatsapp = (await consultarCanalInstanciaMedico(pool, medicoId))
+    ?? (agendaInicial.usaAgendaFisica ? 'whatsapp_web' : 'evolution');
 
   return {
     medicoId: r.medico_id,
@@ -131,6 +149,10 @@ export async function consultarStatusOnboarding(
     numeroWhatsapp: r.numero_whatsapp || null,
     email: r.email?.endsWith("@auth.notomed.local") ? null : r.email || null,
     solicitarCpfDiretoPaciente: Boolean(r.solicitar_cpf_direto_paciente),
+    agendaInicialInformada: agendaInicial.informada,
+    usaAgendaFisica: agendaInicial.usaAgendaFisica,
+    nomeAgendaInformada: agendaInicial.nomeAgenda,
+    canalWhatsapp,
     passos: {
       passo1Nome,
       passo2XmlEnviado,
@@ -159,4 +181,30 @@ export async function consultarStatusOnboarding(
       aliquotaIss: r.aliquota_iss == null ? null : Number(r.aliquota_iss)
     } : null
   };
+}
+
+async function consultarCanalInstanciaMedico(
+  pool: Pick<pg.Pool, 'query'>,
+  medicoId: string
+): Promise<'evolution' | 'whatsapp_web' | null> {
+  try {
+    const { rows } = await pool.query(
+      `select canal_tipo, nome_instancia
+         from whatsapp_instancias
+        where medico_id = $1
+          and oficial = false
+          and status = 'conectado'
+        order by conectado_em desc nulls last
+        limit 1`,
+      [medicoId]
+    );
+    const linha = rows[0] as { canal_tipo?: string | null; nome_instancia?: string | null } | undefined;
+    if (!linha) return null;
+    if (linha.canal_tipo === 'whatsapp_web' || String(linha.nome_instancia ?? '').startsWith('wweb_')) {
+      return 'whatsapp_web';
+    }
+    return 'evolution';
+  } catch {
+    return null;
+  }
 }

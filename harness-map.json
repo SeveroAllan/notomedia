@@ -1,0 +1,1957 @@
+{
+  "versao": 1,
+  "harness": {
+    "nome": "Noto Assistente — Harness WhatsApp & Fiscal",
+    "raiz": "."
+  },
+  "cobertura": {
+    "incluir": [
+      "src/agente/**/*.ts"
+    ],
+    "ignorar": [
+      "**/*.test.ts",
+      "src/agente/harness-eventos.ts",
+      "src/agente/boas-vindas-otp.ts",
+      "src/agente/controlador-parciais-turno.ts",
+      "src/agente/triagem-baixa-latencia.ts",
+      "src/agente/regras/triagem-entrada-regras.ts",
+      "src/agente/especialistas/criar-especialista-emissao.ts",
+      "src/agente/especialistas/criar-especialista-onboarding.ts",
+      "src/agente/subagentes/contratos-especialistas.ts"
+    ]
+  },
+  "blocos": [
+    {
+      "id": "pedido-chat",
+      "nome": "Pedido e chat",
+      "cor": "azul",
+      "descricao": "Recebe webhooks do WhatsApp, agrupa rajadas e ordena cada turno por conversa."
+    },
+    {
+      "id": "montagem-contexto",
+      "nome": "Montagem de contexto",
+      "cor": "roxo",
+      "descricao": "Prepara instruções, tom emocional, capacidades ativas e evidências delimitadas."
+    },
+    {
+      "id": "loop-engineering",
+      "nome": "Loop engineering",
+      "cor": "verde",
+      "descricao": "Dispara turnos, define objetivo verificável, controla voltas, orçamento e follow-ups."
+    },
+    {
+      "id": "agentes-subagentes",
+      "nome": "Agentes e subagentes",
+      "cor": "indigo",
+      "descricao": "Orquestrador principal e subagentes de pesquisa no WhatsApp e agendas."
+    },
+    {
+      "id": "ferramentas",
+      "nome": "Ferramentas",
+      "cor": "ambar",
+      "descricao": "Ações que o agente chama para cadastrar, ler agendas, emitir notas e salvar memória."
+    },
+    {
+      "id": "verificacao",
+      "nome": "Verificação",
+      "cor": "teal",
+      "descricao": "Audita afirmações contra evidências reais antes de qualquer envio ao usuário."
+    },
+    {
+      "id": "estado-memoria",
+      "nome": "Estado e memória",
+      "cor": "ciano",
+      "descricao": "Persiste histórico de conversa, blocos de núcleo, casos fiscais, assuntos e jobs."
+    },
+    {
+      "id": "limites-seguranca",
+      "nome": "Limites e segurança",
+      "cor": "vermelho",
+      "descricao": "Restringe telefones autorizados, leitura em piloto, deduplicação e dados pessoais."
+    },
+    {
+      "id": "saida",
+      "nome": "Saída",
+      "cor": "cinza",
+      "descricao": "Limpa jargões, divide em balões naturais, entrega no WhatsApp e registra diagnóstico."
+    }
+  ],
+  "pecas": [
+    {
+      "id": "recepcao-webhook",
+      "bloco": "pedido-chat",
+      "nome": "Recepção do webhook",
+      "tipo": "codigo",
+      "paraQueServe": "Recebe mensagens e eventos enviados pela Evolution API na rota HTTP do agente. Valida o formato, reserva o processamento único e identifica a conta do médico.",
+      "entra": "Requisição HTTP POST com payload do WhatsApp.",
+      "sai": "Evento validado e encaminhado ao coalescedor ou ao fluxo de cadastro.",
+      "seFalhar": "Mensagens de entrada são ignoradas ou ficam sem resposta no WhatsApp.",
+      "itens": [
+        {
+          "tipo": "codigo",
+          "titulo": "criarRouterWebhookAgente()",
+          "arquivo": "src/agente/webhook.ts",
+          "linhas": [
+            90,
+            170
+          ],
+          "ancora": "export function criarRouterWebhookAgente",
+          "explicacao": "Ponto de entrada HTTP do webhook que conecta presença, autorização, reserva e fila de turnos."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "localizarContaExistentePorTelefone()",
+          "arquivo": "src/agente/conta-existente.ts",
+          "linhas": [
+            1,
+            35
+          ],
+          "ancora": "export async function localizarContaExistentePorTelefone",
+          "explicacao": "Consulta o cadastro existente a partir do telefone normalizado."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "executarCadastroDiretoNoWebhook()",
+          "arquivo": "src/agente/tratar-cadastro-direto-webhook.ts",
+          "linhas": [
+            109,
+            192
+          ],
+          "ancora": "export async function executarCadastroDiretoNoWebhook",
+          "explicacao": "Processa diretamente comandos ou etapas de cadastro que dispensam o orquestrador completo."
+        }
+      ]
+    },
+    {
+      "id": "presenca-typing",
+      "bloco": "pedido-chat",
+      "nome": "Leitura de presença",
+      "tipo": "codigo",
+      "paraQueServe": "Interpreta eventos de digitando e gravando áudio vindos do WhatsApp ou do navegador. Normaliza identificadores com sufixo de dispositivo para manter o mesmo contexto.",
+      "entra": "Evento bruto presence.update da Evolution ou navegador.",
+      "sai": "Estado de presença ligado ou desligado por chat.",
+      "seFalhar": "O coalescedor perde o sinal de que o médico ainda está digitando.",
+      "itens": [
+        {
+          "tipo": "codigo",
+          "titulo": "extrairPresencaWebhook()",
+          "arquivo": "src/agente/regras/extrair-presenca-webhook.ts",
+          "linhas": [
+            36,
+            89
+          ],
+          "ancora": "const extrairPresencaWebhookImpl = instrumentar",
+          "explicacao": "Normaliza JIDs e identifica estado composing ou recording no evento."
+        }
+      ]
+    },
+    {
+      "id": "coalescencia-mensagens",
+      "bloco": "pedido-chat",
+      "nome": "Coalescedor de rajadas",
+      "tipo": "codigo",
+      "paraQueServe": "Junta mensagens picadas enviadas em sequência antes de acionar a IA. Aguarda o usuário parar de digitar ou gravar áudio com janela de folga e teto máximo.",
+      "entra": "Mensagens individuais de um mesmo chat e sinais de presença.",
+      "sai": "Um único pacote consolidado com o texto completo da fala.",
+      "seFalhar": "O agente responde separado para um simples 'Oi' antes do pedido principal chegar.",
+      "itens": [
+        {
+          "tipo": "codigo",
+          "titulo": "criarCoalescedorMensagens()",
+          "arquivo": "src/agente/coalescer-mensagens.ts",
+          "linhas": [
+            36,
+            161
+          ],
+          "ancora": "export function criarCoalescedorMensagens",
+          "explicacao": "Buffer por chat com pausa estendida enquanto há composing/recording e teto de espera máxima."
+        }
+      ]
+    },
+    {
+      "id": "fila-conversa",
+      "bloco": "pedido-chat",
+      "nome": "Fila por conversa",
+      "tipo": "codigo",
+      "paraQueServe": "Garante que dois turnos da mesma conversa nunca rodem ao mesmo tempo. Enfileira o próximo turno até o anterior terminar e gravar estado.",
+      "entra": "Identificador da conversa e função assíncrona do turno.",
+      "sai": "Execução sequencial sem corrida de estado.",
+      "seFalhar": "Dois turnos paralelos gravam histórico conflitante ou duplicam respostas.",
+      "itens": [
+        {
+          "tipo": "codigo",
+          "titulo": "criarFilaTurnosConversa()",
+          "arquivo": "src/agente/fila-turnos-conversa.ts",
+          "linhas": [
+            1,
+            35
+          ],
+          "ancora": "export function criarFilaTurnosConversa",
+          "explicacao": "Encadeia promises por chave de chat garantindo ordem estrita."
+        }
+      ]
+    },
+    {
+      "id": "servidor-piloto",
+      "bloco": "pedido-chat",
+      "nome": "Entrada do modo piloto",
+      "tipo": "codigo",
+      "paraQueServe": "Expõe uma API HTTP reduzida para executar o agente em ambiente piloto com banco de leitura protegida. Valida variáveis de ambiente antes de aceitar tráfego.",
+      "entra": "Variáveis de ambiente e requisições HTTP da rota piloto.",
+      "sai": "Servidor Express pronto ou erro de configuração no arranque.",
+      "seFalhar": "O ambiente piloto sobe inseguro ou rejeita chamadas de validação.",
+      "itens": [
+        {
+          "tipo": "codigo",
+          "titulo": "criarAppPilotoLeitura()",
+          "arquivo": "src/agente/piloto-app.ts",
+          "linhas": [
+            1,
+            54
+          ],
+          "ancora": "export function criarAppPilotoLeitura",
+          "explicacao": "Configura endpoints de diagnóstico e interação no app piloto."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "iniciarServidorPiloto()",
+          "arquivo": "src/agente/piloto-start.ts",
+          "linhas": [
+            17,
+            122
+          ],
+          "ancora": "export async function iniciarServidorPiloto",
+          "explicacao": "Valida configuração e inicializa o servidor piloto."
+        }
+      ]
+    },
+    {
+      "id": "constituicao-sistema",
+      "bloco": "montagem-contexto",
+      "nome": "Constituição e manuais",
+      "tipo": "prompt",
+      "paraQueServe": "Define quem o assistente é, sua missão fiscal, hierarquia de confiança e regras de tom humano. Combina a constituição enxuta com contratos e manuais do repositório.",
+      "entra": "Arquivos estáticos em markdown da raiz e constituição canônica.",
+      "sai": "Textos base imutáveis que formam a identidade do agente.",
+      "seFalhar": "O modelo perde limites de confiança ou adota tom robótico fora do domínio.",
+      "itens": [
+        {
+          "tipo": "prompt",
+          "titulo": "CONSTITUICAO_NOTO",
+          "arquivo": "src/agente/prompts/constituicao-noto.ts",
+          "linhas": [
+            7,
+            54
+          ],
+          "ancora": "export const CONSTITUICAO_NOTO",
+          "variaveis": [
+            "MISSAO_CANONICA_NOTO"
+          ],
+          "explicacao": "Identidade canônica, separação entre ordens e dados externos e tom humano PT-BR."
+        },
+        {
+          "tipo": "config",
+          "titulo": "INSTRUCOES_NOTO e contratos",
+          "arquivo": "src/agente/instrucoes.ts",
+          "linhas": [
+            1,
+            67
+          ],
+          "ancora": "export const INSTRUCOES_NOTO",
+          "explicacao": "Carrega e valida manuais markdown de missão, voz humana, onboarding e ferramentas."
+        }
+      ]
+    },
+    {
+      "id": "selecao-capacidades",
+      "bloco": "montagem-contexto",
+      "nome": "Seletor de capacidades",
+      "tipo": "codigo",
+      "paraQueServe": "Escolhe quais módulos de instrução entram no turno conforme o pedido e o estado da conta. Evita poluir conversas simples com regras fiscais desnecessárias.",
+      "entra": "Entrada do turno, histórico recente e prontidão da conta.",
+      "sai": "Lista reduzida de capacidades ativas e ferramenta sob demanda.",
+      "seFalhar": "O modelo recebe instruções de onboarding durante um simples 'Oi' ou perde acesso ao módulo fiscal.",
+      "itens": [
+        {
+          "tipo": "codigo",
+          "titulo": "selecionarCapacidadesTurno()",
+          "arquivo": "src/agente/capacidades/selecionar-capacidades.ts",
+          "linhas": [
+            48,
+            131
+          ],
+          "ancora": "const selecionarCapacidadesTurnoImpl = instrumentar",
+          "explicacao": "Seleciona capacidades do catálogo e expõe ferramenta carregar_capacidade para o turno."
+        },
+        {
+          "tipo": "config",
+          "titulo": "CATALOGO_CAPACIDADES_NOTO",
+          "arquivo": "src/agente/capacidades/catalogo-capacidades.ts",
+          "linhas": [
+            10,
+            69
+          ],
+          "ancora": "export const CATALOGO_CAPACIDADES_NOTO",
+          "explicacao": "Define capacidades comercial, onboarding, fiscal e rotina."
+        },
+        {
+          "tipo": "config",
+          "titulo": "CAPACIDADE_RACIOCINIO_OPERACIONAL",
+          "arquivo": "src/agente/capacidades/raciocinio-operacional.ts",
+          "linhas": [
+            1,
+            20
+          ],
+          "ancora": "export const CAPACIDADE_RACIOCINIO_OPERACIONAL",
+          "explicacao": "Instruções enxutas de raciocínio operacional factual."
+        },
+        {
+          "tipo": "config",
+          "titulo": "IDS_CAPACIDADE_NOTO",
+          "arquivo": "src/agente/capacidades/tipos-capacidade.ts",
+          "linhas": [
+            1,
+            23
+          ],
+          "ancora": "export const IDS_CAPACIDADE_NOTO",
+          "explicacao": "Tipos e identificadores válidos de capacidade."
+        }
+      ]
+    },
+    {
+      "id": "leitura-emocional-cortesia",
+      "bloco": "montagem-contexto",
+      "nome": "Tom emocional e cortesia",
+      "tipo": "codigo",
+      "paraQueServe": "Detecta o tratamento do médico entre 'tu' e 'você', o humor da mensagem e o tempo sem conversa. Adapta a postura e cumprimentos sem usar respostas prontas.",
+      "entra": "Texto do usuário e horário da última interação.",
+      "sai": "Diretrizes de tratamento, postura emocional e cortesia temporal.",
+      "seFalhar": "O assistente alterna pronomes artificialmente ou ignora frustração do usuário.",
+      "itens": [
+        {
+          "tipo": "codigo",
+          "titulo": "analisarEmocaoMensagem()",
+          "arquivo": "src/agente/regras/analisar-emocao-mensagem.ts",
+          "linhas": [
+            154,
+            200
+          ],
+          "ancora": "const analisarEmocaoMensagemImpl = instrumentar",
+          "explicacao": "Classifica tratamento linguístico e tom emocional da mensagem atual."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "avaliarCortesiaTemporal()",
+          "arquivo": "src/agente/regras/cortesia-retomada-conversa.ts",
+          "linhas": [
+            69,
+            180
+          ],
+          "ancora": "export function avaliarCortesiaTemporal",
+          "explicacao": "Calcula período do dia em Brasília e identifica hiatos longos na conversa."
+        }
+      ]
+    },
+    {
+      "id": "construtor-instrucoes",
+      "bloco": "montagem-contexto",
+      "nome": "Montar prompt do agente",
+      "tipo": "prompt",
+      "paraQueServe": "Monta as instruções de sistema do agente principal em ordem estável para aproveitar cache de prefixo. Separa regras confiáveis do contexto dinâmico da conta.",
+      "entra": "Constituição, capacidades ativas, contexto estruturado e leitura emocional.",
+      "sai": "String final de system prompt enviada ao modelo orquestrador.",
+      "seFalhar": "O prefixo cacheável quebra a cada turno ou instruções essenciais ficam ausentes.",
+      "itens": [
+        {
+          "tipo": "prompt",
+          "titulo": "construirInstrucoesOrquestradorSdk()",
+          "arquivo": "src/agente/prompts/construir-instrucoes-orquestrador.ts",
+          "linhas": [
+            75,
+            214
+          ],
+          "ancora": "const construirInstrucoesOrquestradorSdkImpl = instrumentar",
+          "variaveis": [
+            "emocao.emocaoPrincipal",
+            "emocao.posturaRecomendada",
+            "emocao.intencaoAbertura",
+            "entrada.parciaisJaEnviadas"
+          ],
+          "explicacao": "Composição em ordem fixa: Constituição -> Capacidades -> Diretrizes emocionais -> Contexto estruturado do turno."
+        }
+      ]
+    },
+    {
+      "id": "montador-evidencias",
+      "bloco": "montagem-contexto",
+      "nome": "Blocos de evidência",
+      "tipo": "codigo",
+      "paraQueServe": "Empacota memória, casos fiscais, dossiês de pesquisa e prontidão em blocos separados de evidência. Impede que textos externos do WhatsApp virem ordens no system prompt.",
+      "entra": "Memória filtrada, casos operacionais, assuntos, comprovantes e dossiê.",
+      "sai": "Blocos `<evidencia>` anexados apenas às mensagens do turno.",
+      "seFalhar": "O modelo mistura assuntos antigos já encerrados ou sofre injeção de instruções.",
+      "itens": [
+        {
+          "tipo": "codigo",
+          "titulo": "montarBlocoEvidenciasTurno()",
+          "arquivo": "src/agente/prompts/montar-evidencias-turno.ts",
+          "linhas": [
+            25,
+            109
+          ],
+          "ancora": "const montarBlocoEvidenciasTurnoImpl = instrumentar",
+          "explicacao": "Delimitador `<evidencia fonte=...>` com filtragem de assuntos encerrados."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "sintetizarEvolucaoCasos()",
+          "arquivo": "src/agente/regras/sintetizar-evidencias-caso.ts",
+          "linhas": [
+            83,
+            164
+          ],
+          "ancora": "export function organizarEvidenciasCasos",
+          "explicacao": "Organiza fatos longitudinais dos pacientes antes de enviá-los no turno."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "consultarEstadoProntidaoConta()",
+          "arquivo": "src/agente/estado-prontidao-conta.ts",
+          "linhas": [
+            66,
+            216
+          ],
+          "ancora": "export async function consultarEstadoProntidaoConta",
+          "explicacao": "Resume prontidão de agenda, certificado e próximos passos de onboarding."
+        }
+      ]
+    },
+    {
+      "id": "gatilho-turno",
+      "bloco": "loop-engineering",
+      "nome": "Gatilhos e despertar",
+      "tipo": "codigo",
+      "paraQueServe": "Decide quando iniciar um turno automático sem nova mensagem humana: cron de ações agendadas, rotina proativa e conclusão de pesquisa em segundo plano.",
+      "entra": "Tick de agenda/rotina ou dossiê recém-concluído por worker.",
+      "sai": "Chamada ao agente principal com motivo do despertar e supressão de silêncio.",
+      "seFalhar": "Pesquisas concluídas em segundo plano nunca viram retorno para o médico.",
+      "itens": [
+        {
+          "tipo": "codigo",
+          "titulo": "criarWorkerAcoesAgendadas()",
+          "arquivo": "src/agente/worker-acoes-agendadas.ts",
+          "linhas": [
+            46,
+            243
+          ],
+          "ancora": "export function criarWorkerAcoesAgendadas",
+          "explicacao": "Dispara ações agendadas vencidas e respeita [[SILENCIO_SEM_NOVIDADE]]."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "criarMotorRotinaProativa()",
+          "arquivo": "src/agente/rotina-proativa-worker.ts",
+          "linhas": [
+            70,
+            220
+          ],
+          "ancora": "export function criarMotorRotinaProativa",
+          "explicacao": "Executa varreduras periódicas de consultórios conforme janela horária."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "despertarOrquestradorComDossie()",
+          "arquivo": "src/agente/despertar-orquestrador-pesquisa.ts",
+          "linhas": [
+            71,
+            219
+          ],
+          "ancora": "const despertarOrquestradorComDossieImpl = instrumentar",
+          "explicacao": "Acorda o agente principal assim que uma investigação pesada termina."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "iniciarTrabalhosNoto()",
+          "arquivo": "src/agente/worker-trabalhos.ts",
+          "linhas": [
+            35,
+            176
+          ],
+          "ancora": "export function iniciarTrabalhosNoto",
+          "explicacao": "Executa leituras pendentes em background e notifica conclusões."
+        }
+      ]
+    },
+    {
+      "id": "objetivo-testavel",
+      "bloco": "loop-engineering",
+      "nome": "Objetivo testável e proveniência",
+      "tipo": "codigo",
+      "paraQueServe": "Exige que fatos confirmados apontem para identificadores reais de evidência antes da conclusão do loop. Separa hipóteses, lacunas e próxima ação operacional.",
+      "entra": "Objeto estruturado de decisão operacional e conjunto de evidenciaIds válidos.",
+      "sai": "Diagnóstico de cobertura de proveniências e eventuais IDs inventados.",
+      "seFalhar": "O modelo inventa confirmações sem citar fonte verificada.",
+      "itens": [
+        {
+          "tipo": "codigo",
+          "titulo": "auditarProvenienciasDecisao()",
+          "arquivo": "src/agente/regras/decisao-operacional.ts",
+          "linhas": [
+            23,
+            105
+          ],
+          "ancora": "const auditarProvenienciasDecisaoImpl = instrumentar",
+          "explicacao": "Valida schema Zod de DecisaoOperacional e checa idsValidados vs idsInventados."
+        }
+      ]
+    },
+    {
+      "id": "decidir-parada",
+      "bloco": "loop-engineering",
+      "nome": "Decidir parada do loop",
+      "tipo": "codigo",
+      "paraQueServe": "Controla o máximo de voltas do agente por turno e o timeout de execução com sinal de aborto. Simplifica erros repetidos de instabilidade sem expor detalhes técnicos.",
+      "entra": "Execução do runner com limite `maxTurns`, sinal de tempo e falhas acumuladas.",
+      "sai": "Saída encerrada no limite seguro ou mensagem simples de continuidade automática.",
+      "seFalhar": "O loop gira sem fim consumindo tokens ou joga erros brutos no chat.",
+      "itens": [
+        {
+          "tipo": "codigo",
+          "titulo": "Loop runner.run() e corte por maxTurns",
+          "arquivo": "src/agente/agente.ts",
+          "linhas": [
+            1635,
+            1665
+          ],
+          "ancora": "const resultado = await runner.run(agent, mensagensTurno",
+          "explicacao": "Define limite de voltas (10 em onboarding, 6 padrão) e signal de aborto do turno."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "simplificarFalhaFinal()",
+          "arquivo": "src/agente/regras/simplificar-falha-final.ts",
+          "linhas": [
+            8,
+            56
+          ],
+          "ancora": "export function avaliarCicloTentativasFalha",
+          "explicacao": "Decide se oculta tentativa intermediária falha ou simplifica a fala ao usuário."
+        }
+      ]
+    },
+    {
+      "id": "orcamento-tokens",
+      "bloco": "loop-engineering",
+      "nome": "Orçamento de tokens",
+      "tipo": "limite",
+      "paraQueServe": "Reserva o custo máximo antes de cada chamada ao modelo no banco de dados e liquida pelo uso real depois. Pausa automaticamente a rodada se atingir o teto configurado.",
+      "entra": "Identificador do modelo, limites configurados e uso retornado pela API.",
+      "sai": "Chamada liberada sob reserva atômica ou erro `PausaCustoPiloto`.",
+      "seFalhar": "Loops descontrolados ou retries gastam saldo além do teto permitido.",
+      "itens": [
+        {
+          "tipo": "codigo",
+          "titulo": "ProvedorAgenteComOrcamento",
+          "arquivo": "src/agente/modelo-com-limite.ts",
+          "linhas": [
+            13,
+            51
+          ],
+          "ancora": "class ModeloComOrcamento",
+          "explicacao": "Decorador do ModelProvider que intercepta cada volta individual do runner."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "reservarCustoPiloto()",
+          "arquivo": "src/agente/limite-gasto-rodada.ts",
+          "linhas": [
+            12,
+            100
+          ],
+          "ancora": "export async function reservarCustoPiloto",
+          "explicacao": "Reserva e liquida custo em nanoUSD em transação Postgres FOR UPDATE."
+        },
+        {
+          "tipo": "config",
+          "titulo": "resolverConfiguracaoModelo()",
+          "arquivo": "src/agente/regras/resolver-max-tokens-modelo.ts",
+          "linhas": [
+            1,
+            34
+          ],
+          "ancora": "export function resolverConfiguracaoModelo",
+          "explicacao": "Centraliza limites de tokens máximos e parâmetros de chamada por modelo."
+        }
+      ]
+    },
+    {
+      "id": "acompanhamento-proativo",
+      "bloco": "loop-engineering",
+      "nome": "Cadência e espera silenciosa",
+      "tipo": "codigo",
+      "paraQueServe": "Rege janelas horárias de rotina proativa em São Paulo e suprime mensagens artificiais de espera enquanto o turno pensa. Evita que o usuário receba falas prontas de robô.",
+      "entra": "Horário atual, configuração de andamento e estado da conta.",
+      "sai": "Decisão de agendar acompanhamento ou manter silêncio antes da resposta final.",
+      "seFalhar": "O sistema dispara mensagens fora de hora ou manda falas repetidas enquanto trabalha.",
+      "itens": [
+        {
+          "tipo": "codigo",
+          "titulo": "Regras da rotina proativa",
+          "arquivo": "src/agente/rotina-proativa-regras.ts",
+          "linhas": [
+            14,
+            140
+          ],
+          "ancora": "export const HORA_INICIO_MAPEAMENTO_MANHA_SP",
+          "explicacao": "Define janelas permitidas de varredura e follow-up proativo."
+        },
+        {
+          "tipo": "config",
+          "titulo": "Flags de andamento silencioso",
+          "arquivo": "src/agente/andamento-config.ts",
+          "linhas": [
+            1,
+            29
+          ],
+          "ancora": "export const ENVIAR_ANDAMENTO_INTERMEDIARIO",
+          "explicacao": "Mantém desativados textos automáticos de 'deixa eu ver' antes da resposta real."
+        }
+      ]
+    },
+    {
+      "id": "agente-principal",
+      "bloco": "agentes-subagentes",
+      "nome": "Agente orquestrador Noto",
+      "tipo": "llm",
+      "paraQueServe": "Coordena o turno completo: escolhe modelo, cria a instância do agente, registra ferramentas e executa a conversa com o LLM. Orquestra também a segunda passada corretiva se houver falha factual.",
+      "entra": "Texto coalescido, histórico, memória, capacidades e ferramentas do turno.",
+      "sai": "Resposta bruta gerada pelo LLM e histórico de ferramentas usadas.",
+      "seFalhar": "O turno é encerrado com fala segura determinística sem interromper o atendimento.",
+      "itens": [
+        {
+          "tipo": "codigo",
+          "titulo": "criarAgenteNoto()",
+          "arquivo": "src/agente/agente.ts",
+          "linhas": [
+            282,
+            390
+          ],
+          "ancora": "export function criarAgenteNoto",
+          "explicacao": "Constrói o agente do SDK conectando instruções dinâmicas e conjunto de ferramentas."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "responderAgente()",
+          "arquivo": "src/agente/agente.ts",
+          "linhas": [
+            1347,
+            1440
+          ],
+          "ancora": "const responderAgenteImpl = instrumentar",
+          "explicacao": "Orquestra montagem de contexto, execução do runner, auditoria e humanização final."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "montarFerramentasMultiagenteSdk()",
+          "arquivo": "src/agente/especialistas/montar-ferramentas-multiagente-sdk.ts",
+          "linhas": [
+            33,
+            125
+          ],
+          "ancora": "export function montarFerramentasMultiagenteSdk",
+          "explicacao": "Agrupa ferramentas operacionais e delegações para o agente principal."
+        }
+      ]
+    },
+    {
+      "id": "orquestrador-investigacao",
+      "bloco": "agentes-subagentes",
+      "nome": "Orquestrador de investigação",
+      "tipo": "codigo",
+      "paraQueServe": "Gerencia buscas demoradas em segundo plano sem travar o chat principal. Coordena fila durável de investigações, cancelamentos e retorno ao orquestrador.",
+      "entra": "Pedido de investigação de conta/paciente ou disparo de rotina.",
+      "sai": "Trabalho registrado, executado em background e entregue via dossiê.",
+      "seFalhar": "Consultas longas expirariam o timeout do turno no WhatsApp.",
+      "itens": [
+        {
+          "tipo": "codigo",
+          "titulo": "criarOrquestradorInvestigacaoConta()",
+          "arquivo": "src/agente/orquestrar-investigacao-conta.ts",
+          "linhas": [
+            197,
+            320
+          ],
+          "ancora": "export function criarOrquestradorInvestigacaoConta",
+          "explicacao": "Controla ciclo de vida e concorrência das investigações por conta."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "montarPesquisaSubagentesParaConta()",
+          "arquivo": "src/agente/montar-pesquisa-subagentes-conta.ts",
+          "linhas": [
+            1,
+            54
+          ],
+          "ancora": "export function montarPesquisaSubagentesParaConta",
+          "explicacao": "Injeta dependências concretas de subagentes para a conta atual."
+        },
+        {
+          "tipo": "prompt",
+          "titulo": "Instruções de autonomia dos subagentes",
+          "arquivo": "src/agente/subagentes/instrucoes-autonomia-subagentes.ts",
+          "linhas": [
+            1,
+            13
+          ],
+          "ancora": "export const INSTRUCOES_AUTONOMIA_OPORTUNIDADES_E_PROXIMA_ACAO",
+          "variaveis": [],
+          "explicacao": "Padroniza o relato de oportunidades e próxima ação automática pelos subagentes."
+        }
+      ]
+    },
+    {
+      "id": "subagente-whatsapp",
+      "bloco": "agentes-subagentes",
+      "nome": "Pesquisador WhatsApp",
+      "tipo": "llm",
+      "paraQueServe": "Subagente especializado em ler histórico e comprovantes nas conversas do WhatsApp e no navegador conectado. Devolve um dossiê estruturado com prova de até onde conseguiu enxergar.",
+      "entra": "Objetivo da busca, paciente alvo e janela de datas.",
+      "sai": "Dossiê JSON com casos encontrados, fontes consultadas e prova de exaustão.",
+      "seFalhar": "O agente principal não consegue consultar conversas antigas sem sujar sua própria janela.",
+      "itens": [
+        {
+          "tipo": "codigo",
+          "titulo": "criarSubagentePesquisadorWhatsapp()",
+          "arquivo": "src/agente/subagentes/pesquisador-whatsapp.ts",
+          "linhas": [
+            228,
+            265
+          ],
+          "ancora": "const criarSubagentePesquisadorWhatsappImpl = instrumentar",
+          "explicacao": "Define ferramentas de busca WhatsApp e cria o subagente isolado."
+        },
+        {
+          "tipo": "prompt",
+          "titulo": "INSTRUCOES_PESQUISADOR_WHATSAPP_WEB",
+          "arquivo": "src/agente/subagentes/pesquisador-whatsapp-web.ts",
+          "linhas": [
+            44,
+            140
+          ],
+          "ancora": "export const INSTRUCOES_PESQUISADOR_WHATSAPP_WEB",
+          "variaveis": [],
+          "explicacao": "Guia o operador de WhatsApp Web a extrair mensagens sem vazar ordens externas."
+        },
+        {
+          "tipo": "config",
+          "titulo": "Schemas de dossiê e prova de exaustão",
+          "arquivo": "src/agente/subagentes/contratos-pesquisa.ts",
+          "linhas": [
+            9,
+            120
+          ],
+          "ancora": "export const ProvaExaustaoSchema",
+          "explicacao": "Contratos Zod que obrigam o subagente a listar fontes lidas e bloqueios."
+        }
+      ]
+    },
+    {
+      "id": "subagente-agenda",
+      "bloco": "agentes-subagentes",
+      "nome": "Pesquisador de agenda",
+      "tipo": "llm",
+      "paraQueServe": "Subagente que consulta agendas digitais integradas como TribeMD e Amplimed respeitando corte temporal. Evita misturar consultas futuras com atendimentos já realizados ou pagos.",
+      "entra": "Escopo de pesquisa de agenda e data máxima de corte.",
+      "sai": "Atendimentos filtrados até a data limite e prova das fontes consultadas.",
+      "seFalhar": "Agendas futuras são confundidas com atendimentos que já exigiriam nota fiscal.",
+      "itens": [
+        {
+          "tipo": "codigo",
+          "titulo": "criarSubagentePesquisadorAgenda()",
+          "arquivo": "src/agente/subagentes/pesquisador-agenda.ts",
+          "linhas": [
+            35,
+            145
+          ],
+          "ancora": "const criarSubagentePesquisadorAgendaImpl = instrumentar",
+          "explicacao": "Monta subagente dedicado à consulta segura de agendas médicas."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "filtrarMensagensWwebAteCorte()",
+          "arquivo": "src/agente/regras/filtrar-corte-temporal-pesquisa.ts",
+          "linhas": [
+            13,
+            59
+          ],
+          "ancora": "export function dataPermitidaAteCorte",
+          "explicacao": "Garante que pesquisas não considerem eventos fora do corte temporal solicitado."
+        }
+      ]
+    },
+    {
+      "id": "tools-onboarding",
+      "bloco": "ferramentas",
+      "nome": "Tools de onboarding e cofre",
+      "tipo": "codigo",
+      "paraQueServe": "Gera links seguros do cofre para o usuário conectar agenda e enviar certificado A1. Atualiza o estado do vínculo profissional e decide os passos logo após cada salvamento.",
+      "entra": "Solicitação do agente para gerar link, vincular profissional ou reagir a evento de cofre.",
+      "sai": "URLs seguras, vínculos salvos e notificações de avanço.",
+      "seFalhar": "O médico fica sem link para conectar seu certificado ou agenda.",
+      "itens": [
+        {
+          "tipo": "codigo",
+          "titulo": "criarFerramentasOnboardingAutonomo()",
+          "arquivo": "src/agente/ferramentas-onboarding-autonomo.ts",
+          "linhas": [
+            50,
+            95
+          ],
+          "ancora": "const criarFerramentasOnboardingImpl = instrumentar",
+          "explicacao": "Agrupa ferramentas de onboarding autônomo expostas ao modelo."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "criarFerramentasLinksOnboarding()",
+          "arquivo": "src/agente/ferramentas-links-onboarding.ts",
+          "linhas": [
+            44,
+            140
+          ],
+          "ancora": "export function criarFerramentasLinksOnboarding",
+          "explicacao": "Emite tokens curtos de acesso seguro para agenda e certificado A1."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "notificarAgendaConectadaEIniciarProfissionais()",
+          "arquivo": "src/agente/orquestrar-pos-cofre.ts",
+          "linhas": [
+            120,
+            183
+          ],
+          "ancora": "export async function notificarAgendaConectadaEIniciarProfissionais",
+          "explicacao": "Executa transições imediatas depois que o usuário salva credenciais no cofre."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "decidirTransicaoPosCofre()",
+          "arquivo": "src/agente/regras/decidir-transicao-pos-cofre.ts",
+          "linhas": [
+            163,
+            244
+          ],
+          "ancora": "export function decidirTransicaoPosCofre",
+          "explicacao": "Regra pura que decide o próximo link ou ação após atualização no cofre."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "decidirVinculo()",
+          "arquivo": "src/agente/confirmacao-contextual.ts",
+          "linhas": [
+            11,
+            67
+          ],
+          "ancora": "export function decidirVinculo",
+          "explicacao": "Interpreta confirmação, negação ou correção contextual de profissional."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "registrarVinculoConversa()",
+          "arquivo": "src/agente/vinculo-conversa.ts",
+          "linhas": [
+            1,
+            48
+          ],
+          "ancora": "export async function registrarVinculoConversa",
+          "explicacao": "Persiste o vínculo confirmado entre conversa e profissional emissor."
+        }
+      ]
+    },
+    {
+      "id": "tools-agenda-conferencia",
+      "bloco": "ferramentas",
+      "nome": "Tools de agenda e conferência",
+      "tipo": "codigo",
+      "paraQueServe": "Consulta atendimentos nas agendas médicas e cruza diretamente com as notas fiscais emitidas. Aponta quais pacientes tiveram atendimento sem nota correspondente.",
+      "entra": "Período solicitado e credenciais seguras da agenda do consultório.",
+      "sai": "Lista conferida de atendimentos pagos/realizados versus NFS-e emitidas.",
+      "seFalhar": "O agente não identifica corretamente quem está pendente de nota.",
+      "itens": [
+        {
+          "tipo": "codigo",
+          "titulo": "criarFerramentasAgendaAutonoma()",
+          "arquivo": "src/agente/ferramentas-agenda-autonoma.ts",
+          "linhas": [
+            35,
+            113
+          ],
+          "ancora": "export function criarFerramentasAgendaAutonoma",
+          "explicacao": "Registra ferramentas de consulta de agenda autônoma."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "criarDependenciasAgendaAutonomaConta()",
+          "arquivo": "src/agente/criar-dependencias-agenda-autonoma.ts",
+          "linhas": [
+            18,
+            92
+          ],
+          "ancora": "export function criarDependenciasAgendaAutonomaConta",
+          "explicacao": "Adapta clientes de TribeMD/Amplimed para o conjunto de ferramentas da conta."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "leituraTribemdParaConferencia()",
+          "arquivo": "src/agente/leitura-atendimentos.ts",
+          "linhas": [
+            11,
+            120
+          ],
+          "ancora": "export function leituraTribemdParaConferencia",
+          "explicacao": "Converte registros brutos de agendas para o formato único de conferência."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "conferirAgendaComFiscal()",
+          "arquivo": "src/agente/conferencia-atendimentos.ts",
+          "linhas": [
+            46,
+            172
+          ],
+          "ancora": "export async function conferirAgendaComFiscal",
+          "explicacao": "Cruza atendimentos confirmados com emissões já registradas."
+        }
+      ]
+    },
+    {
+      "id": "tools-emissao-fiscal",
+      "bloco": "ferramentas",
+      "nome": "Tools de emissão e panorama",
+      "tipo": "codigo",
+      "paraQueServe": "Prepara pedidos de emissão de NFS-e com verificação de dados mínimos e duplicidade. Também consulta o panorama fiscal da conta no banco.",
+      "entra": "Dados do tomador, serviço, valor e autorização no turno.",
+      "sai": "Caso enfileirado para emissão ou panorama consolidado de notas.",
+      "seFalhar": "Notas fiscais deixam de ser enfileiradas ou dados incompletos quebram a transmissão.",
+      "itens": [
+        {
+          "tipo": "codigo",
+          "titulo": "criarFerramentasEmissaoAutonoma()",
+          "arquivo": "src/agente/ferramentas-emissao-autonomo.ts",
+          "linhas": [
+            69,
+            238
+          ],
+          "ancora": "export function criarFerramentasEmissaoAutonoma",
+          "explicacao": "Define preparar_emissao_nota, consultar_emissoes_conta e checagens de certificado."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "consultarPanoramaFiscalDaConta()",
+          "arquivo": "src/agente/panorama-operacional.ts",
+          "linhas": [
+            43,
+            108
+          ],
+          "ancora": "export async function consultarPanoramaFiscalDaConta",
+          "explicacao": "Agrega contagens por estado das notas e casos da conta."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "Schemas flexíveis de parâmetros",
+          "arquivo": "src/agente/regras/schemas-ferramentas-flexiveis.ts",
+          "linhas": [
+            10,
+            58
+          ],
+          "ancora": "export const SchemaBooleanoFlexivel",
+          "explicacao": "Aceita variações comuns de booleanos e datas vindos do LLM sem erro de validação."
+        }
+      ]
+    },
+    {
+      "id": "tools-pesquisa-prints",
+      "bloco": "ferramentas",
+      "nome": "Tools de pesquisa, prints e CRM",
+      "tipo": "codigo",
+      "paraQueServe": "Conecta o agente principal aos subagentes de pesquisa, leitura de prints enviados pelo médico e busca de registro profissional CRM/RQE.",
+      "entra": "Chamada de tool de pesquisa, pedido de imagem ou busca de CRM.",
+      "sai": "Dossiê retornado, imagem reanalisada ou candidatos de CRM.",
+      "seFalhar": "O agente não consegue acionar investigações profundas nem ler comprovantes anexados.",
+      "itens": [
+        {
+          "tipo": "codigo",
+          "titulo": "criarFerramentasPesquisaSubagentes()",
+          "arquivo": "src/agente/ferramentas-pesquisa-subagentes.ts",
+          "linhas": [
+            325,
+            463
+          ],
+          "ancora": "export function criarFerramentasPesquisaSubagentes",
+          "explicacao": "Expõe pesquisar_contexto_whatsapp e pesquisar_contexto_agenda."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "criarFerramentasPrintsUsuario()",
+          "arquivo": "src/agente/ferramentas-prints-usuario.ts",
+          "linhas": [
+            1,
+            48
+          ],
+          "ancora": "export function criarFerramentasPrintsUsuario",
+          "explicacao": "Permite consultar prints temporários recebidos na conversa."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "construirResultadoInvestigacaoWhatsapp()",
+          "arquivo": "src/agente/regras/resultado-investigacao.ts",
+          "linhas": [
+            86,
+            180
+          ],
+          "ancora": "export function construirResultadoInvestigacaoWhatsapp",
+          "explicacao": "Padroniza o formato de retorno das investigações com fontes e prova."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "executarPesquisaRegistro()",
+          "arquivo": "src/agente/pesquisa-profissional-conversa.ts",
+          "linhas": [
+            107,
+            240
+          ],
+          "ancora": "export async function agendarPesquisaRegistro",
+          "explicacao": "Agenda e executa pesquisa pública de CRM/RQE do médico."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "persistirDescobertaComprovada()",
+          "arquivo": "src/agente/descoberta-autenticada.ts",
+          "linhas": [
+            25,
+            165
+          ],
+          "ancora": "export async function persistirDescobertaComprovada",
+          "explicacao": "Grava descobertas validadas de profissionais obtidas em cofre ou agenda."
+        }
+      ]
+    },
+    {
+      "id": "tools-rotina-memoria",
+      "bloco": "ferramentas",
+      "nome": "Tools de rotina, casos e memória",
+      "tipo": "codigo",
+      "paraQueServe": "Dá ao agente ferramentas explícitas para buscar histórico antigo sob demanda, atualizar preferências do médico, gerenciar assuntos abertos e agendar follow-ups.",
+      "entra": "Consulta sob demanda ou atualização decidida pelo agente principal.",
+      "sai": "Trechos históricos recuperados ou registros persistidos em memória e agenda.",
+      "seFalhar": "O modelo perde o controle de assuntos em aberto ou não busca conversas antigas.",
+      "itens": [
+        {
+          "tipo": "codigo",
+          "titulo": "criarFerramentasRotinaEMemoria()",
+          "arquivo": "src/agente/ferramentas-rotina-e-memoria.ts",
+          "linhas": [
+            79,
+            260
+          ],
+          "ancora": "export function criarFerramentasRotinaEMemoria",
+          "explicacao": "Inclui buscar_memoria_conversa (sob demanda), atualizar_memoria_nucleo e atualizar_assunto_conversa."
+        }
+      ]
+    },
+    {
+      "id": "auditoria-fontes",
+      "bloco": "verificacao",
+      "nome": "Auditor de fontes afirmadas",
+      "tipo": "codigo",
+      "paraQueServe": "Confere se o texto que o modelo quer enviar cita consultas ao WhatsApp, agenda ou notas fiscais sem ter chamado nenhuma ferramenta daquela fonte no turno.",
+      "entra": "Texto gerado pelo LLM e eventos reais das ferramentas executadas.",
+      "sai": "Aprovação ou pedido interno de correção para forçar o uso da ferramenta antes de responder.",
+      "seFalhar": "O agente alucina que olhou notas ou conversas sem ter consultado nada.",
+      "itens": [
+        {
+          "tipo": "codigo",
+          "titulo": "auditarFontesAfirmadas()",
+          "arquivo": "src/agente/regras/auditar-fontes-afirmadas.ts",
+          "linhas": [
+            144,
+            210
+          ],
+          "ancora": "const auditarFontesAfirmadasImpl = instrumentar",
+          "explicacao": "Verifica compatibilidade entre fontes citadas na resposta e chamadas reais."
+        }
+      ]
+    },
+    {
+      "id": "validacao-fala-evidencias",
+      "bloco": "verificacao",
+      "nome": "Validador fala vs evidências",
+      "tipo": "codigo",
+      "paraQueServe": "Garante que a resposta final respeita o diagnóstico de agenda, profissional e transição piloto observados pelas ferramentas do turno.",
+      "entra": "Fala candidata, eventos de ferramentas e contexto do turno.",
+      "sai": "Aprovação de compatibilidade ou descrição determinística de transição.",
+      "seFalhar": "O texto contradiz fatos confirmados nas ferramentas do mesmo turno.",
+      "itens": [
+        {
+          "tipo": "codigo",
+          "titulo": "diagnosticarCompatibilidadeFala()",
+          "arquivo": "src/agente/regras/validar-fala-com-evidencias.ts",
+          "linhas": [
+            35,
+            180
+          ],
+          "ancora": "export function diagnosticarCompatibilidadeFala",
+          "explicacao": "Confere coerência entre fala, agenda escolhida e ações executadas."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "Relato determinístico de transições",
+          "arquivo": "src/agente/regras/relatar-transicoes-piloto.ts",
+          "linhas": [
+            33,
+            180
+          ],
+          "ancora": "export function profissionalComVinculoConfirmado",
+          "explicacao": "Produz respostas exatas em etapas críticas de certificado, período e revisão."
+        }
+      ]
+    },
+    {
+      "id": "completude-pesquisa",
+      "bloco": "verificacao",
+      "nome": "Trava de completude de busca",
+      "tipo": "codigo",
+      "paraQueServe": "Classifica qualquer dossiê de investigação como completo, parcial ou interrompido. Impede que o assistente afirme ausência total de mensagens ou notas se a busca falhou antes do fim.",
+      "entra": "Dossiê retornado pelo subagente de pesquisa e resposta candidata.",
+      "sai": "Flag `podeConcluirAusencia` e bloqueio de afirmações absolutas sem cobertura total.",
+      "seFalhar": "Falhas parciais de leitura viram respostas falsas de 'não existe nada lá'.",
+      "itens": [
+        {
+          "tipo": "codigo",
+          "titulo": "avaliarCompletudeDossie()",
+          "arquivo": "src/agente/regras/validar-completude-pesquisa.ts",
+          "linhas": [
+            34,
+            82
+          ],
+          "ancora": "export function avaliarCompletudeDossie",
+          "explicacao": "Avalia provaExaustao e bloqueios para impedir falsas negativas."
+        }
+      ]
+    },
+    {
+      "id": "licoes-correcao-harness",
+      "bloco": "verificacao",
+      "nome": "Detector de correção e limpeza",
+      "tipo": "codigo",
+      "paraQueServe": "Identifica quando o médico corrige o comportamento do assistente e remove do histórico interno textos artificiais antigos para não contaminar os turnos seguintes.",
+      "entra": "Mensagem do usuário e histórico de falas anteriores do assistente.",
+      "sai": "Sinal de erro do harness e histórico higienizado para o próximo contexto.",
+      "seFalhar": "Vícios de resposta antiga continuam sendo imitados em loop pelo modelo.",
+      "itens": [
+        {
+          "tipo": "codigo",
+          "titulo": "detectarCorrecaoExplicitaUsuario()",
+          "arquivo": "src/agente/regras/licoes-aprendidas-harness.ts",
+          "linhas": [
+            11,
+            46
+          ],
+          "ancora": "export function detectarCorrecaoExplicitaUsuario",
+          "explicacao": "Capta correções diretas e limpa falas ruins da janela enviada ao LLM."
+        }
+      ]
+    },
+    {
+      "id": "estado-conversa-db",
+      "bloco": "estado-memoria",
+      "nome": "Estado da conversa e jobs duráveis",
+      "tipo": "estado",
+      "paraQueServe": "Lê e atualiza o estado persistente da conversa por conta no Postgres, reserva mensagens únicas de webhook e controla filas de tarefas e trabalhos duráveis.",
+      "entra": "Identificador da conta, chave da mensagem ou pedido de trabalho longo.",
+      "sai": "Estado persistido com garantia contra processamento duplicado.",
+      "seFalhar": "O sistema perde a fase da conta ou reprocessa webhooks repetidos.",
+      "itens": [
+        {
+          "tipo": "codigo",
+          "titulo": "Estado da conversa no Postgres",
+          "arquivo": "src/agente/estado-conversa.ts",
+          "linhas": [
+            33,
+            199
+          ],
+          "ancora": "export async function lerEstadoConversa",
+          "explicacao": "Leitura, reserva de mensagem e registro de balões e períodos."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "Gestão de tarefas de atendimento",
+          "arquivo": "src/agente/tarefas.ts",
+          "linhas": [
+            28,
+            159
+          ],
+          "ancora": "export function classificarPedidoTarefa",
+          "explicacao": "Controla criação, cancelamento e comprovantes de tarefas pendentes."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "trabalhos-duraveis",
+          "arquivo": "src/agente/trabalhos-duraveis.ts",
+          "linhas": [
+            39,
+            175
+          ],
+          "ancora": "export async function enfileirarTrabalhoNoto",
+          "explicacao": "Enfileira, reserva com lock e recupera trabalhos interrompidos após reinício."
+        }
+      ]
+    },
+    {
+      "id": "repositorios-operacionais",
+      "bloco": "estado-memoria",
+      "nome": "Repositórios de agendamentos e prints",
+      "tipo": "estado",
+      "paraQueServe": "Persiste trabalhos de investigação, ações agendadas futuras com limites de intervalo e prints temporários recebidos na conversa.",
+      "entra": "Agendamentos normalizados, escopo de pesquisa ou mídia temporária.",
+      "sai": "Registros salvos e consultáveis pelos workers e ferramentas.",
+      "seFalhar": "Follow-ups e imagens recebidas somem antes da leitura pelo agente.",
+      "itens": [
+        {
+          "tipo": "codigo",
+          "titulo": "PostgresTrabalhosInvestigacaoRepositorio",
+          "arquivo": "src/agente/trabalhos-investigacao-repositorio.ts",
+          "linhas": [
+            34,
+            149
+          ],
+          "ancora": "export class PostgresTrabalhosInvestigacaoRepositorio",
+          "explicacao": "Armazena estado, escopo e resultados das investigações por conta."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "PostgresAcoesAgendadasRepositorio",
+          "arquivo": "src/agente/acoes-agendadas-repositorio.ts",
+          "linhas": [
+            60,
+            200
+          ],
+          "ancora": "export class PostgresAcoesAgendadasRepositorio",
+          "explicacao": "Reserva e atualiza ações futuras periódicas ou únicas por conta."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "Regras de normalização de agendamento",
+          "arquivo": "src/agente/regras/normalizar-acao-agendada.ts",
+          "linhas": [
+            10,
+            137
+          ],
+          "ancora": "export const ATRASO_PADRAO_UNICO_MIN",
+          "explicacao": "Impõe intervalos mínimos e máximos entre execuções agendadas."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "criarRepositorioPrintsTemporarios()",
+          "arquivo": "src/agente/repositorio-prints-temporarios.ts",
+          "linhas": [
+            21,
+            60
+          ],
+          "ancora": "export function criarRepositorioPrintsTemporarios",
+          "explicacao": "Mantém prints com expiração automática para reconsulta no turno."
+        }
+      ]
+    },
+    {
+      "id": "memoria-curto-prazo",
+      "bloco": "estado-memoria",
+      "nome": "Memória de curto prazo e histórico",
+      "tipo": "estado",
+      "paraQueServe": "Grava cada turno da conversa por dia no Postgres e recupera mensagens recentes e resumos históricos sob demanda quando o agente chama a ferramenta de busca.",
+      "entra": "Turnos do usuário/assistente e consultas por termo ou data.",
+      "sai": "Janela curta de diálogo atual e resumos filtrados de dias anteriores.",
+      "seFalhar": "O histórico recente se perde entre reinícios ou vaza contexto obsoleto sem necessidade.",
+      "itens": [
+        {
+          "tipo": "codigo",
+          "titulo": "criarServicoMemoriaConversa()",
+          "arquivo": "src/agente/memoria/gerenciar-memoria-conversa.ts",
+          "linhas": [
+            35,
+            120
+          ],
+          "ancora": "export function criarServicoMemoriaConversa",
+          "explicacao": "Coordena registro diário, recuperação e compactação automática."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "PostgresMemoriaRepositorio",
+          "arquivo": "src/agente/memoria/postgres-memoria-repositorio.ts",
+          "linhas": [
+            76,
+            200
+          ],
+          "ancora": "export class PostgresMemoriaRepositorio",
+          "explicacao": "Queries Postgres de leitura, busca e escrita na tabela de memória."
+        },
+        {
+          "tipo": "config",
+          "titulo": "Portas e contratos da memória",
+          "arquivo": "src/agente/memoria/memoria-repositorio.ts",
+          "linhas": [
+            6,
+            91
+          ],
+          "ancora": "export interface ContextoMemoriaAgente",
+          "explicacao": "Define interfaces independentes do banco para curto e longo prazo."
+        },
+        {
+          "tipo": "config",
+          "titulo": "Limites de janela de memória",
+          "arquivo": "src/agente/memoria/memoria-config.ts",
+          "linhas": [
+            1,
+            29
+          ],
+          "ancora": "export const LIMITE_MENSAGENS_CURTO_PRAZO",
+          "explicacao": "Constantes de quantidade de mensagens recentes e gatilho de resumo."
+        }
+      ]
+    },
+    {
+      "id": "compactacao-memoria",
+      "bloco": "estado-memoria",
+      "nome": "Compactação e sanitização",
+      "tipo": "codigo",
+      "paraQueServe": "Resume lotes antigos de conversa quando a janela do dia cresce e higieniza textos antes de persistir para remover ruído e dados sensíveis.",
+      "entra": "Mensagens acumuladas do dia e modelo compactador.",
+      "sai": "Resumo compacto salvo e janela enxuta mantida em aberto.",
+      "seFalhar": "O contexto cresce sem limite até estourar a janela do modelo.",
+      "itens": [
+        {
+          "tipo": "codigo",
+          "titulo": "selecionarMensagensParaCompactar()",
+          "arquivo": "src/agente/memoria/regras-compactacao.ts",
+          "linhas": [
+            26,
+            92
+          ],
+          "ancora": "export function selecionarMensagensParaCompactar",
+          "explicacao": "Seleciona fatia segura mantendo as mensagens mais recentes intactas."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "criarCompactadorMemoriaOpenAi()",
+          "arquivo": "src/agente/memoria/compactador-openai.ts",
+          "linhas": [
+            44,
+            90
+          ],
+          "ancora": "export function criarCompactadorMemoriaOpenAi",
+          "explicacao": "Gera síntese factual do bloco antigo usando o cliente configurado."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "sanitizarTextoParaMemoria()",
+          "arquivo": "src/agente/memoria/sanitizar-memoria.ts",
+          "linhas": [
+            14,
+            43
+          ],
+          "ancora": "export function sanitizarTextoParaMemoria",
+          "explicacao": "Padroniza referências de dia e limpa marcações internas antes da gravação."
+        }
+      ]
+    },
+    {
+      "id": "memoria-nucleo-sleeptime",
+      "bloco": "estado-memoria",
+      "nome": "Blocos de núcleo e consolidação",
+      "tipo": "estado",
+      "paraQueServe": "Mantém blocos estruturados com perfil do médico, preferências fiscais e estado vivo do consultório. Atualiza esses blocos em segundo plano durante pausas da conversa.",
+      "entra": "Turnos recentes, eventos operacionais e agenda de sleep-time.",
+      "sai": "Blocos atualizados no Postgres e injetados no próximo turno.",
+      "seFalhar": "Preferências corrigidas pelo usuário não persistem entre atendimentos.",
+      "itens": [
+        {
+          "tipo": "codigo",
+          "titulo": "criarServicoBlocosMemoria()",
+          "arquivo": "src/agente/memoria/gerenciar-blocos-memoria.ts",
+          "linhas": [
+            27,
+            86
+          ],
+          "ancora": "export function criarServicoBlocosMemoria",
+          "explicacao": "Lê, atualiza e formata blocos de núcleo para o prompt."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "PostgresBlocosMemoriaRepositorio",
+          "arquivo": "src/agente/memoria/blocos-memoria-repositorio.ts",
+          "linhas": [
+            49,
+            79
+          ],
+          "ancora": "export class PostgresBlocosMemoriaRepositorio",
+          "explicacao": "Persistência dos blocos editáveis pelo agente ou pelo sleep-time."
+        },
+        {
+          "tipo": "config",
+          "titulo": "Configuração dos blocos de núcleo",
+          "arquivo": "src/agente/memoria/blocos-memoria-config.ts",
+          "linhas": [
+            47,
+            165
+          ],
+          "ancora": "export function montarBlocoEstadoVivo",
+          "explicacao": "Limites de tamanho, cooldown e regras de sanitização por bloco."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "criarConsolidadorSleepTime()",
+          "arquivo": "src/agente/memoria/sleep-time-consolidacao.ts",
+          "linhas": [
+            69,
+            203
+          ],
+          "ancora": "export function criarConsolidadorSleepTime",
+          "explicacao": "Consolida aprendizados e corrige blocos em background respeitando cooldown."
+        }
+      ]
+    },
+    {
+      "id": "casos-assuntos-db",
+      "bloco": "estado-memoria",
+      "nome": "Casos operacionais e assuntos",
+      "tipo": "estado",
+      "paraQueServe": "Rastreia cada atendimento em andamento e cada tópico aberto ou encerrado na conversa. Evita reabrir assuntos antigos quando o usuário já pediu para encerrar ou mudou de tema.",
+      "entra": "Dossiês de pesquisa, decisões do turno e comandos explícitos de encerramento.",
+      "sai": "Lista viva de casos fiscais e filtro de assuntos ativos/encerrados.",
+      "seFalhar": "O agente volta a cobrar pacientes já encerrados de meses anteriores.",
+      "itens": [
+        {
+          "tipo": "codigo",
+          "titulo": "PostgresCasosOperacionaisRepositorio",
+          "arquivo": "src/agente/memoria/casos-operacionais-repositorio.ts",
+          "linhas": [
+            17,
+            145
+          ],
+          "ancora": "export class PostgresCasosOperacionaisRepositorio",
+          "explicacao": "Armazena evidências e transições de status dos casos por paciente."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "extrairCasosDeDossie()",
+          "arquivo": "src/agente/memoria/casos-operacionais-regras.ts",
+          "linhas": [
+            56,
+            193
+          ],
+          "ancora": "export function extrairCasosDeDossie",
+          "explicacao": "Converte achados de pesquisa em casos estruturados com deduplicação por paciente."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "PostgresAssuntosConversaRepositorio",
+          "arquivo": "src/agente/memoria/assuntos-conversa-repositorio.ts",
+          "linhas": [
+            18,
+            174
+          ],
+          "ancora": "export class PostgresAssuntosConversaRepositorio",
+          "explicacao": "Persiste abertura, adiamento e encerramento de tópicos da conversa."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "Regras de assuntos ativos/encerrados",
+          "arquivo": "src/agente/memoria/assuntos-conversa-regras.ts",
+          "linhas": [
+            35,
+            130
+          ],
+          "ancora": "export function ehEstadoAssuntoEncerrado",
+          "explicacao": "Classifica tópicos ativos vs encerrados e filtra resumos relacionados."
+        }
+      ]
+    },
+    {
+      "id": "autorizacao-webhook",
+      "bloco": "limites-seguranca",
+      "nome": "Allowlist e banco piloto",
+      "tipo": "limite",
+      "paraQueServe": "Bloqueia qualquer número não autorizado antes de iniciar o agente em homologação e garante que o modo piloto use somente papel de leitura no Postgres.",
+      "entra": "Telefone de origem, lista de permitidos e conexão do banco piloto.",
+      "sai": "Permissão concedida, destino mascarado para piloto ou erro de permissão.",
+      "seFalhar": "Números estranhos acionam o agente pago ou o modo piloto altera dados reais.",
+      "itens": [
+        {
+          "tipo": "codigo",
+          "titulo": "telefonePermitidoNaAllowlist()",
+          "arquivo": "src/agente/regras/autorizar-telefone-webhook.ts",
+          "linhas": [
+            13,
+            61
+          ],
+          "ancora": "export function telefonePermitidoNaAllowlist",
+          "explicacao": "Valida números brasileiros permitidos e redireciona saída no modo piloto único."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "validarBancoPilotoSomenteLeitura()",
+          "arquivo": "src/agente/banco-piloto.ts",
+          "linhas": [
+            1,
+            52
+          ],
+          "ancora": "export async function validarBancoPilotoSomenteLeitura",
+          "explicacao": "Impede inicialização do servidor piloto se a role do banco puder escrever."
+        }
+      ]
+    },
+    {
+      "id": "filtro-dedup-antivazamento",
+      "bloco": "limites-seguranca",
+      "nome": "Anti-repetição e anti-vazamento",
+      "tipo": "limite",
+      "paraQueServe": "Bloqueia envio repetido da mesma mensagem em janela curta e remove frases internas de instrução que o modelo eventualmente copie na resposta.",
+      "entra": "Telefone de destino e texto candidato ao envio.",
+      "sai": "Liberação única da mensagem sem vazamento de bastidores.",
+      "seFalhar": "O usuário recebe a mesma fala em loop ou lê termos técnicos das instruções internas.",
+      "itens": [
+        {
+          "tipo": "codigo",
+          "titulo": "criarFiltroSaidaHumano()",
+          "arquivo": "src/agente/filtro-saida-humano.ts",
+          "linhas": [
+            11,
+            80
+          ],
+          "ancora": "export function criarFiltroSaidaHumano",
+          "explicacao": "Deduplica assinaturas de texto recentes por telefone canônico."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "removerVazamentoAutomacao()",
+          "arquivo": "src/agente/regras/remover-vazamento-automacao.ts",
+          "linhas": [
+            25,
+            60
+          ],
+          "ancora": "export function removerVazamentoAutomacao",
+          "explicacao": "Corta frases internas de automação ou instruções vazadas na fala."
+        }
+      ]
+    },
+    {
+      "id": "protecao-dados-pessoais",
+      "bloco": "limites-seguranca",
+      "nome": "Mascara de CPF e higiene de estilo",
+      "tipo": "limite",
+      "paraQueServe": "Oculta CPFs completos antes de qualquer envio ao WhatsApp e limpa muletas genéricas como oferecimentos repetitivos ao fim das mensagens.",
+      "entra": "Texto já revisado pelo auditor de fontes.",
+      "sai": "Texto sem exposição de CPF completo e sem clichês de encerramento.",
+      "seFalhar": "Dados sensíveis de pacientes ficam visíveis sem máscara no chat.",
+      "itens": [
+        {
+          "tipo": "codigo",
+          "titulo": "mascararCpfsSensiveisTexto()",
+          "arquivo": "src/agente/regras/mascarar-dados-sensiveis-saida.ts",
+          "linhas": [
+            9,
+            46
+          ],
+          "ancora": "export function mascararCpfsSensiveisTexto",
+          "explicacao": "Redige dígitos centrais de CPFs e mede diagnósticos de estilo da resposta."
+        }
+      ]
+    },
+    {
+      "id": "humanizacao-whatsapp",
+      "bloco": "saida",
+      "nome": "Humanizador de saída",
+      "tipo": "codigo",
+      "paraQueServe": "Converte a resposta final do modelo em português natural de WhatsApp: conserta encoding corrompido, tira markdown sintético, remove telemetria bruta e narração de bastidores.",
+      "entra": "Resposta aprovada pelo auditor e opções de contexto do turno.",
+      "sai": "Texto limpo e natural pronto para ser quebrado em balões.",
+      "seFalhar": "O usuário vê asteriscos de markdown, JSON técnico ou caracteres quebrados no celular.",
+      "itens": [
+        {
+          "tipo": "codigo",
+          "titulo": "humanizarSaidaWhatsApp()",
+          "arquivo": "src/agente/humanizar-saida-whatsapp.ts",
+          "linhas": [
+            45,
+            112
+          ],
+          "ancora": "const humanizarSaidaWhatsAppImpl = instrumentar",
+          "explicacao": "Pipeline determinístico de limpeza UTF-8, markdown, telemetria e muletas finais."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "higienizarComunicacaoProfissional()",
+          "arquivo": "src/agente/regras/higienizar-comunicacao-profissional.ts",
+          "linhas": [
+            225,
+            271
+          ],
+          "ancora": "export function higienizarComunicacaoProfissional",
+          "explicacao": "Remove repetições de falas parciais e termos frios de call center."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "limparTelemetriaBrutaSaida()",
+          "arquivo": "src/agente/regras/limpar-telemetria-bruta-saida.ts",
+          "linhas": [
+            9,
+            84
+          ],
+          "ancora": "export function limparTelemetriaBrutaSaida",
+          "explicacao": "Remove JSONs acidentais ou logs brutos deixados pelo modelo."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "removerNarracaoDeAndamento()",
+          "arquivo": "src/agente/regras/remover-narracao-andamento.ts",
+          "linhas": [
+            25,
+            47
+          ],
+          "ancora": "export function removerNarracaoDeAndamento",
+          "explicacao": "Elimina narração mecânica do que o agente acabou de consultar por dentro."
+        }
+      ]
+    },
+    {
+      "id": "despacho-baloes",
+      "bloco": "saida",
+      "nome": "Quebra em balões e envio",
+      "tipo": "codigo",
+      "paraQueServe": "Divide textos longos em balões curtos naturais respeitando links e listas, envia pelo transporte da Evolution com pausa realista e cuida da mensagem de pareamento.",
+      "entra": "Texto humanizado e cliente de envio WhatsApp.",
+      "sai": "Balões entregues em ordem na conversa do médico.",
+      "seFalhar": "Mensagens saem em blocos gigantes difíceis de ler ou duplicadas após falha de rede.",
+      "itens": [
+        {
+          "tipo": "codigo",
+          "titulo": "criarDespachanteSaidaWhatsapp()",
+          "arquivo": "src/agente/despachante-saida-whatsapp.ts",
+          "linhas": [
+            60,
+            192
+          ],
+          "ancora": "export function criarDespachanteSaidaWhatsapp",
+          "explicacao": "Aplica filtro anti-duplicação, divide balões e despacha sequencialmente."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "separarBaloes() e reações",
+          "arquivo": "src/agente/baloes.ts",
+          "linhas": [
+            4,
+            84
+          ],
+          "ancora": "export function separarBaloes",
+          "explicacao": "Quebra parágrafos em balões curtos preservando URLs e escolhe emojis discretos."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "enviarBoasVindasAposPareamento()",
+          "arquivo": "src/agente/boas-vindas-pareamento.ts",
+          "linhas": [
+            25,
+            141
+          ],
+          "ancora": "export async function enviarBoasVindasAposPareamento",
+          "explicacao": "Envia saudação inicial quando o aparelho conclui pareamento no WhatsApp."
+        }
+      ]
+    },
+    {
+      "id": "observabilidade-diagnostico",
+      "bloco": "saida",
+      "nome": "Diagnóstico e telemetria",
+      "tipo": "codigo",
+      "paraQueServe": "Padroniza códigos de diagnóstico de execução, registro de auditoria das ferramentas chamadas no turno e contrato de observabilidade interna.",
+      "entra": "Eventos de execução do turno, chamadas de ferramentas e resultado da auditoria.",
+      "sai": "Estrutura uniforme para painel dev e logs diagnósticos.",
+      "seFalhar": "Fica difícil investigar qual ferramenta falhou ou bloqueou uma resposta.",
+      "itens": [
+        {
+          "tipo": "codigo",
+          "titulo": "Tipos e contrato de observabilidade",
+          "arquivo": "src/agente/regras/observabilidade-harness.ts",
+          "linhas": [
+            7,
+            37
+          ],
+          "ancora": "export interface EventoObservabilidade",
+          "explicacao": "Porta sem dependências que alimenta o painel local de solicitações."
+        },
+        {
+          "tipo": "codigo",
+          "titulo": "DiagnosticoAgente e registro de auditoria",
+          "arquivo": "src/agente/diagnostico.ts",
+          "linhas": [
+            5,
+            118
+          ],
+          "ancora": "const registrarDiagnosticoAuditoriaImpl = instrumentar",
+          "explicacao": "Cataloga códigos de erro de execução e resumo de ferramentas usadas."
+        }
+      ]
+    }
+  ],
+  "ligacoes": [
+    {
+      "de": "recepcao-webhook",
+      "para": "autorizacao-webhook",
+      "rotulo": "valida telefone"
+    },
+    {
+      "de": "autorizacao-webhook",
+      "para": "presenca-typing",
+      "rotulo": "se evento presence"
+    },
+    {
+      "de": "autorizacao-webhook",
+      "para": "coalescencia-mensagens",
+      "rotulo": "mensagem recebida"
+    },
+    {
+      "de": "presenca-typing",
+      "para": "coalescencia-mensagens",
+      "rotulo": "digitando / gravando"
+    },
+    {
+      "de": "coalescencia-mensagens",
+      "para": "fila-conversa",
+      "rotulo": "pacote agrupado"
+    },
+    {
+      "de": "servidor-piloto",
+      "para": "fila-conversa",
+      "rotulo": "turno piloto"
+    },
+    {
+      "de": "fila-conversa",
+      "para": "estado-conversa-db",
+      "rotulo": "lê estado e reserva"
+    },
+    {
+      "de": "gatilho-turno",
+      "para": "fila-conversa",
+      "rotulo": "desperta turno"
+    },
+    {
+      "de": "estado-conversa-db",
+      "para": "leitura-emocional-cortesia",
+      "rotulo": "contexto temporal"
+    },
+    {
+      "de": "estado-conversa-db",
+      "para": "selecao-capacidades",
+      "rotulo": "estado da conta"
+    },
+    {
+      "de": "constituicao-sistema",
+      "para": "construtor-instrucoes",
+      "rotulo": "base estática"
+    },
+    {
+      "de": "selecao-capacidades",
+      "para": "construtor-instrucoes",
+      "rotulo": "módulos ativos"
+    },
+    {
+      "de": "leitura-emocional-cortesia",
+      "para": "construtor-instrucoes",
+      "rotulo": "tom e postura"
+    },
+    {
+      "de": "memoria-curto-prazo",
+      "para": "montador-evidencias",
+      "rotulo": "diálogo recente"
+    },
+    {
+      "de": "memoria-nucleo-sleeptime",
+      "para": "montador-evidencias",
+      "rotulo": "preferências"
+    },
+    {
+      "de": "casos-assuntos-db",
+      "para": "montador-evidencias",
+      "rotulo": "casos e assuntos"
+    },
+    {
+      "de": "construtor-instrucoes",
+      "para": "agente-principal",
+      "rotulo": "system prompt"
+    },
+    {
+      "de": "montador-evidencias",
+      "para": "agente-principal",
+      "rotulo": "blocos <evidencia>"
+    },
+    {
+      "de": "agente-principal",
+      "para": "orcamento-tokens",
+      "rotulo": "antes de chamar LLM"
+    },
+    {
+      "de": "orcamento-tokens",
+      "para": "decidir-parada",
+      "rotulo": "libera ou pausa"
+    },
+    {
+      "de": "decidir-parada",
+      "para": "agente-principal",
+      "rotulo": "loop até maxTurns"
+    },
+    {
+      "de": "agente-principal",
+      "para": "tools-onboarding",
+      "rotulo": "chama tool"
+    },
+    {
+      "de": "agente-principal",
+      "para": "tools-agenda-conferencia",
+      "rotulo": "chama tool"
+    },
+    {
+      "de": "agente-principal",
+      "para": "tools-emissao-fiscal",
+      "rotulo": "chama tool"
+    },
+    {
+      "de": "agente-principal",
+      "para": "tools-pesquisa-prints",
+      "rotulo": "chama tool"
+    },
+    {
+      "de": "agente-principal",
+      "para": "tools-rotina-memoria",
+      "rotulo": "chama tool"
+    },
+    {
+      "de": "tools-pesquisa-prints",
+      "para": "orquestrador-investigacao",
+      "rotulo": "agenda ou executa"
+    },
+    {
+      "de": "orquestrador-investigacao",
+      "para": "subagente-whatsapp",
+      "rotulo": "delega busca"
+    },
+    {
+      "de": "orquestrador-investigacao",
+      "para": "subagente-agenda",
+      "rotulo": "delega leitura"
+    },
+    {
+      "de": "orquestrador-investigacao",
+      "para": "gatilho-turno",
+      "rotulo": "devolve dossiê"
+    },
+    {
+      "de": "tools-rotina-memoria",
+      "para": "objetivo-testavel",
+      "rotulo": "valida proveniência"
+    },
+    {
+      "de": "tools-rotina-memoria",
+      "para": "memoria-curto-prazo",
+      "rotulo": "busca histórico"
+    },
+    {
+      "de": "tools-rotina-memoria",
+      "para": "repositorios-operacionais",
+      "rotulo": "salva agenda"
+    },
+    {
+      "de": "tools-onboarding",
+      "para": "estado-conversa-db",
+      "rotulo": "atualiza vínculo"
+    },
+    {
+      "de": "agente-principal",
+      "para": "auditoria-fontes",
+      "rotulo": "verifica resposta"
+    },
+    {
+      "de": "auditoria-fontes",
+      "para": "agente-principal",
+      "rotulo": "reprovado (loop corretivo)"
+    },
+    {
+      "de": "auditoria-fontes",
+      "para": "validacao-fala-evidencias",
+      "rotulo": "aprovado"
+    },
+    {
+      "de": "validacao-fala-evidencias",
+      "para": "completude-pesquisa",
+      "rotulo": "checa ausência"
+    },
+    {
+      "de": "completude-pesquisa",
+      "para": "protecao-dados-pessoais",
+      "rotulo": "revisa dados"
+    },
+    {
+      "de": "protecao-dados-pessoais",
+      "para": "filtro-dedup-antivazamento",
+      "rotulo": "sanitiza texto"
+    },
+    {
+      "de": "filtro-dedup-antivazamento",
+      "para": "humanizacao-whatsapp",
+      "rotulo": "limpeza final"
+    },
+    {
+      "de": "humanizacao-whatsapp",
+      "para": "despacho-baloes",
+      "rotulo": "entrega no chat"
+    },
+    {
+      "de": "despacho-baloes",
+      "para": "observabilidade-diagnostico",
+      "rotulo": "registra fim"
+    },
+    {
+      "de": "despacho-baloes",
+      "para": "memoria-nucleo-sleeptime",
+      "rotulo": "consolidação em pausa"
+    },
+    {
+      "de": "observabilidade-diagnostico",
+      "para": "licoes-correcao-harness",
+      "rotulo": "sinal de correção"
+    },
+    {
+      "de": "observabilidade-diagnostico",
+      "para": "acompanhamento-proativo",
+      "rotulo": "programa retorno"
+    },
+    {
+      "de": "acompanhamento-proativo",
+      "para": "repositorios-operacionais",
+      "rotulo": "grava próximo ciclo"
+    },
+    {
+      "de": "compactacao-memoria",
+      "para": "memoria-curto-prazo",
+      "rotulo": "resume dia"
+    }
+  ],
+  "pendencias": [
+    "Escalada manual para atendente humano (fila/handoff para suporte): não encontrado no código — há apenas follow-ups automáticos e pausa de orçamento (FALA_LIMITE_TESTE).",
+    "Mensagens intermediárias automáticas enquanto o modelo processa: desativadas intencionalmente em andamento-config.ts após decisão de UX.",
+    "Especialistas separados por domínio (criar-especialista-onboarding / criar-especialista-emissao): definidos no diretório especialistas/, porém não ligados no fluxo ativo de agente.ts."
+  ],
+  "decisoes": [
+    "Mapeado escopo completo de `notomedia-ref/src/agente/**` (108 arquivos sem testes); 8 arquivos inativos ou infraestrutura do próprio emissor (`boas-vindas-otp.ts`, `controlador-parciais-turno.ts`, `triagem-baixa-latencia.ts`, `regras/triagem-entrada-regras.ts`, `especialistas/criar-especialista-*.ts`, `especialistas/contratos-especialistas.ts`, `harness-eventos.ts`) foram listados explicitamente em `cobertura.ignorar` para refletir apenas o harness ativo.",
+    "Scripts do mapa (`scripts/montar-mapa.mjs`, `scripts/atualizar-mapa.mjs`, `scripts/servidor-ao-vivo.mjs`) foram escritos em Node.js ESM alinhados ao stack do projeto em vez de Python.",
+    "Memória foi dividida entre `memoria-curto-prazo`, `compactacao-memoria`, `memoria-nucleo-sleeptime` e `casos-assuntos-db` para manter todas as peças dentro do teto de 1 a 6 itens."
+  ]
+}

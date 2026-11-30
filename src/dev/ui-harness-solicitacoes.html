@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Noto Dev — Harness de Solicitações</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --panel: #121932;
+      --border: #232f57;
+      --text: #e6ecff;
+      --muted: #8ea0cc;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --err: #ef4444;
+      --info: #38bdf8;
+      --purple: #a78bfa;
+      --slate: #64748b;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: var(--bg); color: var(--text); }
+    header { padding: 14px 20px; border-bottom: 1px solid var(--border); background: #0f162d; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
+    .title { font-size: 16px; font-weight: 700; display: flex; align-items: center; gap: 10px; }
+    .live-pill { font-size: 11px; padding: 3px 9px; border-radius: 999px; background: rgba(34,197,94,.16); color: #86efac; border: 1px solid rgba(34,197,94,.4); }
+    .live-pill.off { background: rgba(239,68,68,.16); color: #fca5a5; border-color: rgba(239,68,68,.4); }
+    .meta { font-size: 12px; color: var(--muted); }
+    .stats { display: flex; gap: 8px; flex-wrap: wrap; padding: 10px 20px; border-bottom: 1px solid var(--border); background: #0e1529; }
+    .stat { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; font-size: 12px; display: flex; gap: 8px; align-items: center; }
+    .stat strong { font-size: 14px; }
+    .controls { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 20px; align-items: center; border-bottom: 1px solid var(--border); }
+    .pill-btn { background: var(--panel); color: var(--muted); border: 1px solid var(--border); border-radius: 999px; padding: 5px 11px; font-size: 12px; cursor: pointer; font-weight: 600; }
+    .pill-btn.active { background: #1e3a8a; color: #fff; border-color: #60a5fa; }
+    select, input[type="text"] { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; font-size: 12px; }
+    input[type="text"] { min-width: 220px; flex: 1; max-width: 340px; }
+    .action-btn { background: #1a2444; color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 6px 11px; font-size: 12px; cursor: pointer; }
+    .action-btn:hover { border-color: #60a5fa; }
+    main { display: grid; grid-template-columns: 1fr 340px; gap: 14px; padding: 14px 20px; align-items: start; }
+    @media (max-width: 1020px) { main { grid-template-columns: 1fr; } }
+    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+    .card-hdr { padding: 10px 14px; border-bottom: 1px solid var(--border); font-size: 13px; font-weight: 600; display: flex; justify-content: space-between; align-items: center; }
+    .lista { max-height: calc(100vh - 230px); overflow-y: auto; }
+    .row { display: grid; grid-template-columns: 88px 86px 94px 102px 1fr 68px; gap: 8px; align-items: start; padding: 9px 14px; border-bottom: 1px solid rgba(35,47,87,.55); font-size: 12px; cursor: pointer; }
+    .row:hover { background: rgba(56,189,248,.06); }
+    .row.status-erro { background: rgba(239,68,68,.07); }
+    .row.status-rejeitado { background: rgba(245,158,11,.06); }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; color: var(--muted); }
+    .trace-chip { font-family: ui-monospace, monospace; font-size: 11px; color: #93c5fd; background: rgba(59,130,246,.12); padding: 2px 6px; border-radius: 5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .tag { font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 5px; text-align: center; letter-spacing: .3px; }
+    .tag-WEBHOOK { background: rgba(56,189,248,.16); color: #7dd3fc; }
+    .tag-VALIDACAO { background: rgba(167,139,250,.16); color: #c4b5fd; }
+    .tag-AGENTE { background: rgba(59,130,246,.22); color: #93c5fd; }
+    .tag-SUBAGENTE { background: rgba(236,72,153,.18); color: #f9a8d4; }
+    .tag-FERRAMENTA { background: rgba(245,158,11,.16); color: #fcd34d; }
+    .tag-JOB { background: rgba(148,163,184,.18); color: #cbd5e1; }
+    .tag-ENVIO { background: rgba(34,197,94,.16); color: #86efac; }
+    .tag-SISTEMA { background: rgba(239,68,68,.18); color: #fca5a5; }
+    .st { font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 999px; text-align: center; text-transform: uppercase; }
+    .st-recebido { background: rgba(56,189,248,.15); color: #7dd3fc; }
+    .st-aprovado, .st-concluido { background: rgba(34,197,94,.16); color: #86efac; }
+    .st-processando { background: rgba(245,158,11,.18); color: #fde68a; }
+    .st-rejeitado { background: rgba(249,115,22,.18); color: #fdba74; }
+    .st-erro { background: rgba(239,68,68,.24); color: #fecaca; }
+    .msg-titulo { font-weight: 600; color: var(--text); }
+    .msg-detalhe { color: var(--muted); margin-top: 2px; word-break: break-word; }
+    .detail-box { margin-top: 6px; padding: 8px; border-radius: 6px; background: #090e1c; border: 1px solid var(--border); font-family: ui-monospace, monospace; font-size: 11px; color: #cbd5e1; white-space: pre-wrap; word-break: break-word; display: none; }
+    .row.expanded .detail-box { display: block; }
+    .side-list { padding: 10px 14px; display: flex; flex-direction: column; gap: 8px; max-height: calc(100vh - 230px); overflow-y: auto; }
+    .job-item { padding: 8px 10px; border-radius: 8px; background: #0d1428; border: 1px solid var(--border); font-size: 12px; }
+    .empty { padding: 24px; text-align: center; color: var(--muted); font-size: 13px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <div class="title">
+        <span>Noto Dev — Harness de Solicitações</span>
+        <span id="livePill" class="live-pill off">CONECTANDO...</span>
+      </div>
+      <div id="metaInfo" class="meta">Carregando status do servidor local...</div>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center;">
+      <button class="action-btn" id="btnRecarregarJobs">Atualizar Jobs</button>
+      <button class="action-btn" id="btnLimpar">Limpar Lista</button>
+    </div>
+  </header>
+
+  <section class="stats" id="statsBar"></section>
+
+  <section class="controls">
+    <div id="tagPills" style="display:flex;gap:6px;flex-wrap:wrap;"></div>
+    <select id="statusSelect">
+      <option value="">Todos os status</option>
+      <option value="recebido">recebido</option>
+      <option value="aprovado">aprovado</option>
+      <option value="processando">processando</option>
+      <option value="concluido">concluido</option>
+      <option value="rejeitado">rejeitado</option>
+      <option value="erro">erro</option>
+    </select>
+    <input type="text" id="buscaInput" placeholder="Filtrar por traceId, texto, ferramenta ou erro..." />
+    <button class="action-btn" id="btnLimparTrace" style="display:none;">Sair do trace</button>
+  </section>
+
+  <main>
+    <section class="card">
+      <div class="card-hdr">
+        <span>Linha do Tempo de Eventos (clique numa linha para ver detalhes)</span>
+        <span class="mono" id="countLabel">0 eventos</span>
+      </div>
+      <div class="lista" id="listaEventos">
+        <div class="empty">Aguardando eventos... Envie uma mensagem ou rode um teste.</div>
+      </div>
+    </section>
+
+    <aside class="card">
+      <div class="card-hdr">
+        <span>Jobs e Agendamentos no Banco</span>
+        <span class="mono" id="jobsUpdated">-</span>
+      </div>
+      <div class="side-list" id="listaJobs">
+        <div class="empty">Carregando fila de trabalhos e retentativas...</div>
+      </div>
+    </aside>
+  </main>
+
+  <script>
+    const TAGS = ['TODOS', 'WEBHOOK', 'VALIDACAO', 'AGENTE', 'SUBAGENTE', 'FERRAMENTA', 'JOB', 'ENVIO', 'SISTEMA'];
+    const estado = {
+      eventos: [],
+      tag: 'TODOS',
+      status: '',
+      busca: '',
+      traceId: '',
+      expandidos: new Set()
+    };
+
+    const $ = id => document.getElementById(id);
+
+    function esc(s) {
+      return String(s ?? '')
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    function horaCurta(iso) {
+      try {
+        const d = new Date(iso);
+        return d.toLocaleTimeString('pt-BR', { hour12: false }) + '.' + String(d.getMilliseconds()).padStart(3, '0');
+      } catch { return iso; }
+    }
+
+    function montarTagPills() {
+      $('tagPills').innerHTML = TAGS.map(t =>
+        `<button class="pill-btn ${estado.tag === t ? 'active' : ''}" data-tag="${t}">${t}</button>`
+      ).join('');
+      $('tagPills').querySelectorAll('button').forEach(btn => {
+        btn.onclick = () => { estado.tag = btn.dataset.tag; montarTagPills(); renderizar(); };
+      });
+    }
+
+    function renderizarStats() {
+      const porStatus = { recebido: 0, aprovado: 0, processando: 0, concluido: 0, rejeitado: 0, erro: 0 };
+      for (const e of estado.eventos) if (porStatus[e.status] !== undefined) porStatus[e.status]++;
+      $('statsBar').innerHTML = `
+        <div class="stat"><span>Total:</span><strong>${estado.eventos.length}</strong></div>
+        <div class="stat"><span class="st st-processando">Processando</span><strong>${porStatus.processando}</strong></div>
+        <div class="stat"><span class="st st-aprovado">Aprovados</span><strong>${porStatus.aprovado}</strong></div>
+        <div class="stat"><span class="st st-concluido">Concluídos</span><strong>${porStatus.concluido}</strong></div>
+        <div class="stat"><span class="st st-rejeitado">Rejeitados</span><strong>${porStatus.rejeitado}</strong></div>
+        <div class="stat"><span class="st st-erro">Erros</span><strong>${porStatus.erro}</strong></div>
+      `;
+    }
+
+    function renderizar() {
+      renderizarStats();
+      const q = estado.busca.trim().toLowerCase();
+      const filtrados = estado.eventos.filter(e => {
+        if (estado.tag !== 'TODOS' && e.tag !== estado.tag) return false;
+        if (estado.status && e.status !== estado.status) return false;
+        if (estado.traceId && e.traceId !== estado.traceId) return false;
+        if (q) {
+          const alvo = `${e.traceId} ${e.tag} ${e.status} ${e.titulo} ${e.detalhe || ''} ${JSON.stringify(e.dados || {})}`.toLowerCase();
+          if (!alvo.includes(q)) return false;
+        }
+        return true;
+      });
+      $('countLabel').textContent = `${filtrados.length} evento(s)`;
+      $('btnLimparTrace').style.display = estado.traceId ? 'inline-block' : 'none';
+      if (!filtrados.length) {
+        $('listaEventos').innerHTML = '<div class="empty">Nenhum evento corresponde ao filtro atual.</div>';
+        return;
+      }
+      $('listaEventos').innerHTML = filtrados.slice(0, 250).map(e => {
+        const exp = estado.expandidos.has(e.id) ? 'expanded' : '';
+        const dur = e.duracaoMs !== null ? `${e.duracaoMs} ms` : '-';
+        const dadosJson = e.dados ? JSON.stringify(e.dados, null, 2) : '';
+        return `
+          <div class="row status-${esc(e.status)} ${exp}" data-id="${e.id}">
+            <div class="mono">${esc(horaCurta(e.em))}</div>
+            <div class="trace-chip" data-trace="${esc(e.traceId)}" title="Filtrar trace ${esc(e.traceId)}">${esc(e.traceId)}</div>
+            <div><span class="tag tag-${esc(e.tag)}">${esc(e.tag)}</span></div>
+            <div><span class="st st-${esc(e.status)}">${esc(e.status)}</span></div>
+            <div>
+              <div class="msg-titulo">${esc(e.titulo)}${e.telefoneRef ? ` <span class="mono">(${esc(e.telefoneRef)})</span>` : ''}</div>
+              ${e.detalhe ? `<div class="msg-detalhe">${esc(e.detalhe)}</div>` : ''}
+              ${dadosJson ? `<pre class="detail-box">${esc(dadosJson)}</pre>` : ''}
+            </div>
+            <div class="mono" style="text-align:right;">${esc(dur)}</div>
+          </div>
+        `;
+      }).join('');
+
+      $('listaEventos').querySelectorAll('.row').forEach(el => {
+        el.onclick = ev => {
+          const traceEl = ev.target.closest('[data-trace]');
+          if (traceEl) {
+            estado.traceId = traceEl.dataset.trace;
+            renderizar();
+            return;
+          }
+          const id = Number(el.dataset.id);
+          if (estado.expandidos.has(id)) estado.expandidos.delete(id);
+          else estado.expandidos.add(id);
+          renderizar();
+        };
+      });
+    }
+
+    function adicionarEvento(ev) {
+      if (estado.eventos.some(x => x.id === ev.id)) return;
+      estado.eventos.unshift(ev);
+      if (estado.eventos.length > 500) estado.eventos.length = 500;
+      renderizar();
+    }
+
+    function renderizarJobs(jobs) {
+      $('jobsUpdated').textContent = new Date().toLocaleTimeString('pt-BR', { hour12: false });
+      const html = [];
+      for (const t of (jobs?.trabalhos || [])) {
+        html.push(`
+          <div class="job-item">
+            <div style="display:flex;justify-content:space-between;gap:6px;">
+              <span class="tag tag-SUBAGENTE">${esc(t.gatilho)}</span>
+              <span class="st st-${t.erroMotivo ? 'erro' : t.estado === 'concluido' ? 'concluido' : 'processando'}">${esc(t.estado)}</span>
+            </div>
+            <div class="msg-detalhe" style="margin-top:5px;">${esc(t.objetivo || '-')}</div>
+            ${t.erroMotivo ? `<div class="msg-detalhe" style="color:#fca5a5;">Erro: ${esc(t.erroMotivo)}</div>` : ''}
+            <div class="mono" style="margin-top:4px;">${esc(horaCurta(t.atualizadoEm))}</div>
+          </div>
+        `);
+      }
+      for (const a of (jobs?.agendamentos || [])) {
+        html.push(`
+          <div class="job-item">
+            <div style="display:flex;justify-content:space-between;gap:6px;">
+              <span class="tag tag-JOB">${esc(a.motivo || a.tipo)}</span>
+              <span class="st st-${a.ultimoErro ? 'erro' : a.estado === 'pendente' ? 'processando' : 'concluido'}">${esc(a.estado)} (${a.execucoesRealizadas}/${a.maxExecucoes})</span>
+            </div>
+            <div class="msg-detalhe" style="margin-top:5px;">${esc(a.objetivo || '-')}</div>
+            ${a.ultimoErro ? `<div class="msg-detalhe" style="color:#fca5a5;">Último erro: ${esc(a.ultimoErro)}</div>` : ''}
+            <div class="mono" style="margin-top:4px;">Próx: ${esc(horaCurta(a.proximaExecucaoEm))}</div>
+          </div>
+        `);
+      }
+      $('listaJobs').innerHTML = html.length ? html.join('') : '<div class="empty">Nenhum trabalho ou agendamento recente.</div>';
+    }
+
+    async function carregarSnapshot() {
+      const r = await fetch('/api/dev/harness/eventos?limite=250').then(x => x.json()).catch(() => null);
+      if (!r?.ok) return;
+      estado.eventos = r.eventos || [];
+      $('metaInfo').textContent = `Instância: ${r.info?.instanciaAgente || '-'} (${r.info?.numeroAgente || '-'}) | Orquestrador: ${r.info?.modeloTexto || '-'} | Pesquisa: ${r.info?.modeloPesquisa || '-'}`;
+      renderizarJobs(r.jobs);
+      renderizar();
+    }
+
+    function conectarSse() {
+      const es = new EventSource('/api/dev/harness/stream');
+      es.onopen = () => {
+        $('livePill').textContent = 'AO VIVO';
+        $('livePill').classList.remove('off');
+      };
+      es.onerror = () => {
+        $('livePill').textContent = 'RECONECTANDO...';
+        $('livePill').classList.add('off');
+      };
+      es.onmessage = msg => {
+        try {
+          const ev = JSON.parse(msg.data);
+          adicionarEvento(ev);
+          if (ev.tag === 'JOB' || ev.status === 'erro') void carregarJobsApenas();
+        } catch {}
+      };
+    }
+
+    async function carregarJobsApenas() {
+      const r = await fetch('/api/dev/harness/eventos?limite=1').then(x => x.json()).catch(() => null);
+      if (r?.ok && r.jobs) renderizarJobs(r.jobs);
+    }
+
+    $('statusSelect').onchange = e => { estado.status = e.target.value; renderizar(); };
+    $('buscaInput').oninput = e => { estado.busca = e.target.value; renderizar(); };
+    $('btnLimparTrace').onclick = () => { estado.traceId = ''; renderizar(); };
+    $('btnRecarregarJobs').onclick = () => void carregarJobsApenas();
+    $('btnLimpar').onclick = async () => {
+      await fetch('/api/dev/harness/limpar', { method: 'POST' });
+      estado.eventos = [];
+      estado.expandidos.clear();
+      renderizar();
+    };
+
+    montarTagPills();
+    void carregarSnapshot();
+    conectarSse();
+    setInterval(() => void carregarJobsApenas(), 10000);
+  </script>
+</body>
+</html>

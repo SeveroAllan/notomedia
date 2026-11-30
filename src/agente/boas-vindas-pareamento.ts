@@ -1,20 +1,16 @@
 import type pg from 'pg';
-import { gerarVariantesTelefoneBrasileiro } from '../whatsapp/variantes-telefone-brasileiro.js';
+import {
+  resolverDestinoAutorizado,
+  type ModoAutorizacaoTelefone
+} from './regras/autorizar-telefone-webhook.js';
 
 export interface BoasVindasPareamentoDeps {
   pool: Pick<pg.Pool, 'query'>;
   ativo: boolean;
   nomeInstancia: string;
   allowlist: readonly string[];
+  modoAutorizacao?: ModoAutorizacaoTelefone;
   enviar: (telefone: string, texto: string) => Promise<boolean>;
-}
-
-function telefoneAutorizado(telefone: string, allowlist: readonly string[]): string | null {
-  if (allowlist.length !== 1) return null;
-  const autorizado = gerarVariantesTelefoneBrasileiro(allowlist[0]!);
-  const variantes = gerarVariantesTelefoneBrasileiro(telefone);
-  if (!variantes.some(v => autorizado.includes(v))) return null;
-  return variantes.find(v => /^55\d{10,11}$/.test(v)) ?? null;
 }
 
 function primeiroNomeConfiavel(nome: string | null): string | null {
@@ -26,10 +22,31 @@ function primeiroNomeConfiavel(nome: string | null): string | null {
 }
 
 /** Texto exclusivo do primeiro pareamento. Não infere últimas notas, agenda nem autorização fiscal. */
-export function mensagemBoasVindasPareamento(nome: string | null): string {
+export function mensagemBoasVindasPareamento(
+  nome: string | null,
+  agenda?: { informada?: boolean; usaAgendaFisica?: boolean; nomeAgenda?: string | null }
+): string {
   const primeiro = primeiroNomeConfiavel(nome);
+  const saudacao = primeiro ? `Olá, ${primeiro}! Sou o Noto.` : 'Olá! Sou o Noto.';
+  if (agenda?.informada && agenda.usaAgendaFisica) {
+    return [
+      saudacao,
+      'Seu WhatsApp Web está conectado ao Noto.',
+      'Como o consultório atende direto pelo WhatsApp, já consigo ler o histórico completo para organizar suas notas.',
+      'A emissão ainda depende do cadastro e das confirmações necessárias.',
+      'Qual é o nome completo do médico para eu preparar o cadastro?'
+    ].join('\n');
+  }
+  if (agenda?.informada && !agenda.usaAgendaFisica) {
+    return [
+      saudacao,
+      'Seu WhatsApp está conectado ao Noto.',
+      `Como você usa ${agenda.nomeAgenda || 'agenda digital'}, o próximo passo é conectar sua agenda ou cadastrar o profissional.`,
+      'Quer conectar sua agenda agora?'
+    ].join('\n');
+  }
   return [
-    primeiro ? `Olá, ${primeiro}! Sou o Noto.` : 'Olá! Sou o Noto.',
+    saudacao,
     'Vou te ajudar a organizar as notas do consultório.',
     'Seu WhatsApp está conectado ao Noto.',
     'A emissão ainda depende das informações e autorizações necessárias.',
@@ -44,13 +61,20 @@ export function mensagemBoasVindasPareamento(nome: string | null): string {
  * sem idempotency key no provedor não há como prometer entrega exatamente uma vez.
  */
 export async function enviarBoasVindasAposPareamento(deps: BoasVindasPareamentoDeps): Promise<boolean> {
-  if (!deps.ativo || deps.allowlist.length !== 1 || !deps.nomeInstancia) return false;
+  const modo = deps.modoAutorizacao ?? 'piloto_unico';
+  if (!deps.ativo || !deps.nomeInstancia) return false;
+  if (modo === 'piloto_unico' && deps.allowlist.length !== 1) return false;
+  if (modo === 'allowlist' && deps.allowlist.length === 0) return false;
   try {
     const identificacao = await deps.pool.query(
-      `select w.conta_id, u.nome, u.telefone
+      `select w.conta_id, u.nome, u.telefone,
+              coalesce(p.agenda_inicial_informada, false) as agenda_inicial_informada,
+              coalesce(p.usa_agenda_fisica, false) as usa_agenda_fisica,
+              p.nome_agenda_informada
          from whatsapp_instancias w
          join medicos m on m.id = w.medico_id and m.conta_id = w.conta_id
          join usuarios u on u.id = m.usuario_id and u.conta_id = w.conta_id
+         left join public.conta_preferencias_emissao p on p.conta_id = w.conta_id
         where w.nome_instancia = $1 and w.status = 'conectado'
           and w.conectado_em is not null and w.oficial = false
           and u.ativo = true and u.auth_user_id is not null
@@ -60,10 +84,19 @@ export async function enviarBoasVindasAposPareamento(deps: BoasVindasPareamentoD
     // Nunca escolher identidade arbitrária se a relação ficar ambígua.
     if (identificacao.rows.length !== 1) return false;
     const registro = identificacao.rows[0] as {
-      conta_id?: string; nome?: string | null; telefone?: string | null;
+      conta_id?: string;
+      nome?: string | null;
+      telefone?: string | null;
+      agenda_inicial_informada?: boolean;
+      usa_agenda_fisica?: boolean;
+      nome_agenda_informada?: string | null;
     };
     if (!registro.conta_id || !registro.telefone) return false;
-    const destino = telefoneAutorizado(registro.telefone, deps.allowlist);
+    const destino = resolverDestinoAutorizado({
+      telefone: registro.telefone,
+      allowlist: deps.allowlist,
+      modo
+    });
     if (!destino) return false;
 
     // Um INSERT é o limite de concorrência: conflito não gera segunda mensagem.
@@ -81,7 +114,14 @@ export async function enviarBoasVindasAposPareamento(deps: BoasVindasPareamentoD
     // Após reservar, nunca repetir envio automaticamente, mesmo se der timeout.
     let enviado = false;
     try {
-      enviado = await deps.enviar(destino, mensagemBoasVindasPareamento(registro.nome ?? null));
+      const agenda = registro.agenda_inicial_informada === undefined
+        ? undefined
+        : {
+            informada: Boolean(registro.agenda_inicial_informada),
+            usaAgendaFisica: Boolean(registro.usa_agenda_fisica),
+            nomeAgenda: registro.nome_agenda_informada ?? null
+          };
+      enviado = await deps.enviar(destino, mensagemBoasVindasPareamento(registro.nome ?? null, agenda));
     } catch {
       enviado = false;
     }

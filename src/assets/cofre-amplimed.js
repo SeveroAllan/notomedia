@@ -41,7 +41,16 @@
     if (ocupado) return; ocupado = true; avisar(''); renderizar(atual);
     try { const d = await fn(); renderizar(d.cofre); agendar(); } catch (e) { avisar(e.message); } finally { ocupado = false; renderizar(atual); }
   }
-  el('btnCofreAmplimed').onclick = () => { form.reset(); el('cofreAmplimedModalMensagem').textContent = ''; modal.showModal(); };
+  const iconeCadeadoAberto = '<svg class="vault-badge-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 6.8-2.8"/></svg>';
+  const iconeCheck = '<svg class="vault-badge-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+  function atualizarBadgeModal(salvo) {
+    const badge = el('badgeModalCofreAmplimed');
+    if (!badge) return;
+    badge.setAttribute('data-estado-cofre', salvo ? 'salvo' : 'pendente');
+    badge.setAttribute('aria-label', salvo ? 'Salvo no cofre' : 'Não preenchido');
+    badge.innerHTML = salvo ? iconeCheck : iconeCadeadoAberto;
+  }
+  el('btnCofreAmplimed').onclick = () => { form.reset(); el('cofreAmplimedModalMensagem').textContent = ''; atualizarBadgeModal(Boolean(atual?.salvo)); modal.showModal(); };
   el('fecharModalCofreAmplimed').onclick = () => modal.close();
   el('btnCofreAmplimedReverificar').onclick = () => void agir(() => api('POST', '/reconectar', {}));
   el('btnCofreAmplimedExcluir').onclick = () => { if (confirm('Excluir o acesso do Amplimed? O e-mail e a senha salvos serão apagados.')) void agir(() => api('DELETE', '', {})); };

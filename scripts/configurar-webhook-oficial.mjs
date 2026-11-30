@@ -26,7 +26,7 @@ async function main() {
           'x-webhook-secret': webhookSecret
         },
         webhookByEvents: false,
-        events: ['MESSAGES_UPSERT', 'CONNECTION_UPDATE']
+        events: ['MESSAGES_UPSERT', 'MESSAGES_UPDATE', 'CONNECTION_UPDATE', 'PRESENCE_UPDATE']
       }
     })
   });
