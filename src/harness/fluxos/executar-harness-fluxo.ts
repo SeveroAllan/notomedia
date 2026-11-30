@@ -167,10 +167,10 @@ export async function executarHarnessFluxo(
 
   const tPlanner = Date.now();
   const externos = [
-    ...estadoTrabalho.em_andamento,
-    ...estadoTrabalho.concluido_aguardando_resposta,
-    ...estadoTrabalho.finalizado
-  ].map(t => ({ subtarefa_id: t.subtarefa_id, permissoes: t.permissoes, titulo: t.titulo, objetivo: t.objetivo }));
+    ...estadoTrabalho.em_andamento.map(t => ({ ...t, pronto: false })),
+    ...estadoTrabalho.concluido_aguardando_resposta.map(t => ({ ...t, pronto: true })),
+    ...estadoTrabalho.finalizado.map(t => ({ ...t, pronto: true }))
+  ].map(t => ({ subtarefa_id: t.subtarefa_id, permissoes: t.permissoes, titulo: t.titulo, objetivo: t.objetivo, pronto: t.pronto }));
   const ctxValidacao = { baloes: turno.mensagens_acumuladas.map(m => m.texto), externos, contexto: contextoUsuario };
   // Validador determinístico: correção mecânica, rejeição com feedback e retry; plano seguro no limite.
   const planejado = await planejarComValidacao({

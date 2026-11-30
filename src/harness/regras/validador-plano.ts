@@ -18,6 +18,8 @@ export interface TrabalhoExterno {
   readonly permissoes: readonly string[];
   readonly titulo?: string;
   readonly objetivo?: string;
+  /** Trabalho com resultado pronto (concluída/finalizada) conta como dado confirmado. */
+  readonly pronto?: boolean;
 }
 
 export interface ContextoValidacao {
@@ -176,7 +178,9 @@ export function validarPlano(p: PlannerDecisao, ctx: ContextoValidacao): string[
       const alvo = p.subtarefas.find(x => x.id === d);
       return alvo ? alvo.permissoes.includes('ler') : false;
     });
-    const dadoConfirmadoExterno = deps.some(d => externos.get(d)?.permissoes.includes('ler'));
+    const dadoConfirmadoExterno =
+      deps.some(d => externos.get(d)?.permissoes.includes('ler') || externos.get(d)?.pronto === true) ||
+      (deps.length === 0 && ctx.externos.some(e => e.pronto === true));
     const excluirRascunho = s.permissoes.length === 1 && s.permissoes[0] === 'excluir' && mudancaDeIdeia;
     if (!leituraNoPlano && !dadoConfirmadoExterno && !excluirRascunho) {
       erros.push(`${s.id} escreve/executa/exclui sem depender de uma subtarefa de leitura (ou de leitura já concluída no estado_trabalho). Agir sem dado confirmado não é permitido.`);

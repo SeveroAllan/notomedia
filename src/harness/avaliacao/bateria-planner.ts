@@ -387,6 +387,7 @@ export interface ResultadoTurnoBateria {
   readonly falhas_cru?: string[];
   readonly tentativas?: number;
   readonly plano_seguro?: boolean;
+  readonly erros_validador?: ReadonlyArray<readonly string[]>;
 }
 
 export interface ResultadoCenarioBateria {
@@ -427,7 +428,7 @@ async function rodarCenario(c: Cenario, deps: DependenciasBateria, rodada = 1): 
     });
     try {
       const ctxContexto = montarContextoUsuarioParaPlanner(montarContexto(t.contexto));
-      const externos = (t.trabalho ?? []).map(w => ({ subtarefa_id: w.subtarefa_id, permissoes: w.permissoes, titulo: w.titulo, objetivo: w.objetivo }));
+      const externos = (t.trabalho ?? []).map(w => ({ subtarefa_id: w.subtarefa_id, permissoes: w.permissoes, titulo: w.titulo, objetivo: w.objetivo, pronto: w.status !== 'em_execucao' }));
       const ctxVal = { baloes: [...t.baloes], externos, contexto: ctxContexto };
       const plan = await planejarComValidacao({
         ctx: ctxVal,
@@ -459,7 +460,8 @@ async function rodarCenario(c: Cenario, deps: DependenciasBateria, rodada = 1): 
         aprovado_cru: falhasCru.length === 0,
         falhas_cru: falhasCru,
         tentativas: plan.tentativas,
-        plano_seguro: plan.plano_seguro
+        plano_seguro: plan.plano_seguro,
+        erros_validador: plan.errosPorTentativa
       });
       if (deps.checkpointer) {
         for (const b of t.baloes) deps.checkpointer.registrarMensagemMemoria(threadId, 'contratante', b);
@@ -513,7 +515,7 @@ export function resumirTaxas(res: readonly ResultadoCenarioBateria[]): TaxaCenar
     const rs = res.filter(r => r.id === id);
     const turnos = rs.flatMap(r => r.turnos);
     const cont = new Map<string, number>();
-    for (const t of turnos) for (const f of [...t.falhas, ...(t.falhas_cru ?? [])]) cont.set(f, (cont.get(f) ?? 0) + 1);
+    for (const t of turnos) for (const f of [...t.falhas, ...(t.falhas_cru ?? []), ...(t.erros_validador ?? []).flat()]) cont.set(f, (cont.get(f) ?? 0) + 1);
     return {
       id,
       rodadas: rs.length,
