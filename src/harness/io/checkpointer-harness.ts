@@ -4,6 +4,7 @@
  * direito e interrupts de aprovação humana (HITL).
  */
 
+import type { MensagemRecebidaRef } from './adaptador-evolution-docker.js';
 import { EventEmitter } from 'node:events';
 import type { EstadoVisualFluxo } from '../regras/construir-estado-studio.js';
 import { construirNosStudio } from '../regras/construir-estado-studio.js';
@@ -150,6 +151,21 @@ export class CheckpointerHarness {
   }
 
   /** Trabalho ainda sem resposta final ao contratante (em execução ou concluído e não entregue). */
+  private readonly recebidasNaoLidas = new Map<string, MensagemRecebidaRef[]>();
+
+  registrarRecebida(threadId: string, ref: MensagemRecebidaRef): void {
+    const lista = this.recebidasNaoLidas.get(threadId) ?? [];
+    lista.push(ref);
+    this.recebidasNaoLidas.set(threadId, lista.slice(-50));
+  }
+
+  /** Entrega e esquece as mensagens recebidas que ainda não foram marcadas como lidas. */
+  retirarRecebidasNaoLidas(threadId: string): MensagemRecebidaRef[] {
+    const lista = this.recebidasNaoLidas.get(threadId) ?? [];
+    this.recebidasNaoLidas.delete(threadId);
+    return lista;
+  }
+
   obterTrabalhoAberto(threadId: string): TrabalhoThread[] {
     return this.obterOuCriar(threadId).trabalho.filter(t => t.status !== 'finalizada');
   }

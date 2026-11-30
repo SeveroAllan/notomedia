@@ -13,6 +13,7 @@ import {
   MAX_ESPERA_COALESCENCIA_MS,
   TTL_DIGITANDO_MS
 } from '../regras/harness-config.js';
+import { ehPreambuloCurto } from '../regras/preambulo.js';
 import type { TurnoEntrada } from '../regras/harness-schemas.js';
 
 export interface BalaoRecebido {
@@ -50,17 +51,6 @@ export interface BufferBaloesWhatsapp {
   enfileirar(balao: BalaoRecebido): { aceito: boolean; motivo?: string };
   registrarPresencaDigitando(tenantId: string, remetenteWhatsapp: string, digitando: boolean): void;
   encerrar(): void;
-}
-
-const REGEX_PREAMBULO = /^(?:oi+|ol[áa]+|bom\s+dia|boa\s+tarde|boa\s+noite|tudo\s+bem\??|e\s+a[íi]|opa)\b[!.,?\s]*$/i;
-const REGEX_PEDIDO_COMPLETO = /(?:nota|nfse|emit|reenvi|consult|ana|paciente|quais|hoje|ontem|qr|c[óo]digo|\?)/i;
-
-export function ehPreambuloCurto(texto: string): boolean {
-  const limpo = texto.trim();
-  if (!limpo || limpo.length > 60) return false;
-  if (REGEX_PREAMBULO.test(limpo)) return true;
-  if (REGEX_PEDIDO_COMPLETO.test(limpo)) return false;
-  return limpo.split(/\s+/).length <= 4;
 }
 
 export function criarBufferBaloesWhatsapp(
@@ -164,9 +154,10 @@ export function criarBufferBaloesWhatsapp(
       if (existente) {
         existente.mensagens.push(balao);
         existente.ultimaMensagemMs = agora;
-        existente.janelaBaseMs = janelaRajadaMs;
+        const soPreambulos = existente.mensagens.every(m => ehPreambuloCurto(m.texto));
+        existente.janelaBaseMs = soPreambulos ? janelaPreambuloMs : janelaRajadaMs;
         existente.digitando = digitandoAtivo;
-        agendar(chaveChat, existente, digitandoAtivo ? Math.max(janelaRajadaMs, ttlDigitandoMs) : janelaRajadaMs);
+        agendar(chaveChat, existente, digitandoAtivo ? Math.max(existente.janelaBaseMs, ttlDigitandoMs) : existente.janelaBaseMs);
         return { aceito: true };
       }
 

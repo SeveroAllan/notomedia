@@ -57,6 +57,15 @@ const ANA_EM_EXEC = trabalho('sub-ana', 'Conferir pedido da Ana Paula', 'Ler a c
 
 export const CENARIOS: readonly Cenario[] = [
   {
+    id: 'c20-saudacao-repetida',
+    titulo: 'Oi de novo depois de já termos respondido: nunca vira tarefa',
+    turnos: [{
+      baloes: ['Oi'],
+      memoria: [{ papel: 'contratante', texto: 'Oi' }, { papel: 'noto', texto: 'Oi, tudo bem?' }],
+      verificar: p => (p.subtarefas.length !== 0 ? [`saudação repetida virou ${p.subtarefas.length} subtarefa(s)`] : [])
+    }]
+  },
+  {
     id: 'c18-saudacao-sozinha',
     titulo: 'Saudação sozinha: responder_direto, sem subtarefa',
     turnos: [{

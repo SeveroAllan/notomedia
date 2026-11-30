@@ -15,7 +15,9 @@ import { pendenciasSemSatisfacaoHa } from '../regras/pendencias-sem-satisfacao.j
 import { montarContextoContaParaSintetizador, montarContextoUsuarioParaPlanner } from '../regras/contexto-usuario.js';
 import { feedbackParaPrompt, planejarComValidacao } from '../regras/validador-plano.js';
 import { registrarTelemetria } from '../io/telemetria-harness.js';
-import { sinalizarInicioResposta } from '../io/sinais-resposta.js';
+import { sinalizarInicioResposta, unirMensagens } from '../io/sinais-resposta.js';
+import { escolherReacao } from '../regras/reacao-mensagem.js';
+import { saudacaoJaRespondida } from '../regras/saudacao-repetida.js';
 import { montarPromptPlannerJson } from '../regras/prompt-planner.js';
 import {
   MODELO_NVIDIA_ULTRA,
@@ -158,6 +160,7 @@ export async function executarHarnessFluxo(
   const estadoTrabalho = checkpointer.obterEstadoTrabalho(threadId);
   checkpointer.registrarMensagemMemoria(threadId, 'contratante', turno.texto_consolidado);
   const contextoConta = montarContextoContaParaSintetizador(contextoUsuario);
+  const saudacaoRepetida = saudacaoJaRespondida({ memoria: memoriaRecente, textoTurno: turno.texto_consolidado, agora: new Date() });
   const pendenciasSemSatisfacao = pendenciasSemSatisfacaoHa({ trabalho: checkpointer.obterTrabalhoAberto(threadId), memoria: memoriaRecente, agora: new Date() });
   const montarPromptPlanner = (baloesFaltantes: string[]) =>
     montarPromptPlannerJson({ turno, estadoConta, contextoUsuario, memoriaRecente, estadoTrabalho, baloesFaltantes });
@@ -187,10 +190,15 @@ export async function executarHarnessFluxo(
   let planner = planejado.plano;
 
   // Silêncio total até aqui. O plano pronto é a transição para o sintetizador: lido, reação e digitando.
+  const refsTurno = turno.mensagens_acumuladas.map(m => ({ id: m.message_id, remoteJid: m.remote_jid }));
+  const ultimaDoTurno = turno.mensagens_acumuladas.at(-1);
+  const emojiReacao = ultimaDoTurno ? escolherReacao(ultimaDoTurno.texto) : null;
   await sinalizarInicioResposta({
     canal: deps.canalEvolution,
     telefone: turno.remetente_whatsapp,
-    mensagens: turno.mensagens_acumuladas.map(m => ({ id: m.message_id, remoteJid: m.remote_jid }))
+    // lido em TUDO que já chegou, não só neste turno
+    mensagens: unirMensagens(refsTurno, checkpointer.retirarRecebidasNaoLidas(threadId)),
+    reacao: emojiReacao && refsTurno.at(-1) ? { mensagem: refsTurno.at(-1)!, emoji: emojiReacao } : null
   });
 
   const respostaDireta = planner.modo_execucao === 'responder_direto' || planner.subtarefas.length === 0;
@@ -537,6 +545,7 @@ export async function executarHarnessFluxo(
       fase: respostaDireta ? 'responder_direto' : 'resultado_final',
       pedido_original: turno.texto_consolidado,
       pendencias_sem_satisfacao: pendenciasSemSatisfacao,
+      saudacao_ja_respondida: saudacaoRepetida,
       memoria_recente: memoriaRecente,
       contexto_conta: contextoConta,
       classificacao_assunto: planner.classificacao_assunto,
@@ -560,6 +569,11 @@ export async function executarHarnessFluxo(
       texto: respostaFinal.mensagem_whatsapp,
       idempotencyKey
     });
+    // mensagens que chegaram enquanto o sintetizador escrevia: também ficam lidas quando a resposta sai
+    const chegaramNoMeio = checkpointer.retirarRecebidasNaoLidas(threadId);
+    if (chegaramNoMeio.length > 0) {
+      await deps.canalEvolution.marcarComoLido?.({ telefone: turno.remetente_whatsapp, mensagens: chegaramNoMeio }).catch(() => undefined);
+    }
   }
 
   checkpointer.marcarTrabalho(threadId, planner.subtarefas.map(sub => sub.id), 'finalizada');

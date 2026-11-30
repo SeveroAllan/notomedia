@@ -291,6 +291,9 @@ export function criarManipuladorRotasHarnessStudio(deps: DependenciasRotasHarnes
         return true;
       }
       const enfileirado = deps.bufferBaloes.enfileirar(balao);
+      if (enfileirado.aceito) {
+        deps.checkpointer.registrarRecebida(`${balao.tenantId}:${balao.remetenteWhatsapp}`, { id: balao.messageId, remoteJid: balao.remoteJid });
+      }
       responderJson(res, 202, { ok: true, ...enfileirado, thread_id: `${balao.tenantId}:${balao.remetenteWhatsapp}` });
       return true;
     }
