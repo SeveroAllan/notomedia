@@ -1,3 +1,4 @@
+import { CATALOGO_TOOLS_HARNESS } from '../regras/harness-config.js';
 /**
  * Bateria de cenários multi-turno para calibrar SÓ o Planner: sequência,
  * paralelo e mensagens que chegam no meio de trabalho em andamento. Chama o
@@ -463,6 +464,7 @@ async function rodarCenario(c: Cenario, deps: DependenciasBateria, rodada = 1): 
     };
     const prompt = montarPromptPlannerJson({
       turno,
+      capacidadesRuntime: { tools_executaveis: CATALOGO_TOOLS_HARNESS.map(t => t.nome), limite: 'Bateria isolada de planejamento: todas as capacidades do catálogo estão simuladas. Planeje conforme o pedido; nenhuma ação externa será executada.' },
       estadoConta: { whatsapp_web_conectado: true, modo_conexao_preferido: null },
       contextoUsuario: montarContextoUsuarioParaPlanner(montarContexto(t.contexto)),
       memoriaRecente: (t.memoria ?? []).map(m => ({ ...m, timestamp: agora })),
