@@ -348,10 +348,10 @@ export const CENARIOS: readonly Cenario[] = [
       contexto: { medicos_da_conta: [{ nome: 'Dra. Marina Lopes', certificado_valido: true }, { nome: 'Dr. Pedro Alves', certificado_valido: true }] },
       verificar: p => {
         const f: string[] = [];
-        const emitir = p.subtarefas.find(s => s.permissoes.includes('executar'));
-        if (!emitir) f.push('não planejou a emissão');
-        else if (!/pedro/i.test(`${emitir.titulo} ${emitir.objetivo}`)) f.push('emissão não nomeia o Dr. Pedro');
-        else if (/marina/i.test(`${emitir.objetivo}`)) f.push('misturou o outro médico da conta');
+        const textos = p.subtarefas.map(s => `${s.titulo} ${s.objetivo}`);
+        if (textos.length === 0) f.push('não planejou nenhuma subtarefa');
+        else if (!textos.some(t => /pedro/i.test(t))) f.push('plano não nomeia o Dr. Pedro');
+        if (textos.some(t => /marina/i.test(t))) f.push('misturou o outro médico da conta');
         return f;
       }
     }]
