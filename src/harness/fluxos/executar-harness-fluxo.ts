@@ -11,6 +11,7 @@
  * contextos.
  */
 
+import { montarPromptPlannerJson } from '../regras/prompt-planner.js';
 import {
   MODELO_NVIDIA_ULTRA,
   MODELO_SINTETIZADOR_PADRAO,
@@ -168,28 +169,9 @@ export async function executarHarnessFluxo(
   }
   const estadoConta = checkpointer.obterOuCriar(threadId).estado_conta;
 
+  const trabalhoEmAndamento = checkpointer.obterTrabalho(threadId);
   const montarPromptPlanner = (baloesFaltantes: string[]) =>
-    JSON.stringify({
-      agora_iso: new Date().toISOString(),
-      tenant_id: turno.tenant_id,
-      mensagens_acumuladas: turno.mensagens_acumuladas,
-      estado_conta: estadoConta,
-      skills_disponiveis: [
-        {
-          id: 'triagem-whatsapp-nf',
-          descricao: 'Localiza conversa no WhatsApp Web, extrai histórico e cruza pedidos de NF com registros fiscais.'
-        }
-      ],
-      memoria_recente: memoriaRecente,
-      pedido_consolidado: turno.texto_consolidado,
-      ...(baloesFaltantes.length > 0
-        ? {
-            correcao_cobertura: `Na resposta anterior estes balões ficaram SEM atribuição: ${JSON.stringify(
-              baloesFaltantes
-            )}. Regra obrigatória: todo balão precisa aparecer em exatamente uma atribuição. Refaça o plano cobrindo todos.`
-          }
-        : {})
-    });
+    montarPromptPlannerJson({ turno, estadoConta, memoriaRecente, trabalhoEmAndamento, baloesFaltantes });
 
   const tPlanner = Date.now();
   let respPlanner = await modelo.gerarJson({
@@ -251,6 +233,18 @@ export async function executarHarnessFluxo(
     duracao_ms: Date.now() - tPlanner,
     dados_estruturados: planner as unknown as Record<string, unknown>
   });
+
+  checkpointer.registrarTrabalho(
+    threadId,
+    planner.subtarefas.map(sub => ({
+      subtarefa_id: sub.id,
+      titulo: sub.titulo,
+      objetivo: sub.objetivo,
+      permissoes: sub.permissoes,
+      status: 'em_execucao' as const,
+      resumo_resultado: null
+    }))
+  );
 
   const baseIdempotency = `${threadId}:${turno.mensagens_acumuladas.at(-1)?.message_id ?? Date.now()}`;
   if (!respostaDireta && atribuicoesImediatas.length > 0) {
@@ -536,6 +530,7 @@ export async function executarHarnessFluxo(
     });
   }
 
+  checkpointer.concluirTrabalho(threadId, planner.subtarefas.map(sub => sub.id));
   checkpointer.registrarMensagemMemoria(threadId, 'contratante', turno.texto_consolidado);
   checkpointer.registrarMensagemMemoria(threadId, 'noto', respostaFinal.mensagem_whatsapp);
 

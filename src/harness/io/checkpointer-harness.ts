@@ -24,6 +24,15 @@ export interface MensagemMemoriaRecente {
   readonly timestamp: string;
 }
 
+export interface TrabalhoThread {
+  readonly subtarefa_id: string;
+  readonly titulo: string;
+  readonly objetivo: string;
+  readonly permissoes: readonly string[];
+  readonly status: 'em_execucao' | 'concluida';
+  readonly resumo_resultado: string | null;
+}
+
 export interface EstadoContaThread {
   whatsapp_web_conectado: boolean;
   modo_conexao_preferido: 'qr' | 'codigo' | null;
@@ -37,6 +46,7 @@ export interface EstadoThreadStudio {
   etapas: StudioPainelEtapa[];
   interrupts: InterruptHitlPendente[];
   memoria_recente: MensagemMemoriaRecente[];
+  trabalho: TrabalhoThread[];
   estado_conta: EstadoContaThread;
 }
 
@@ -56,6 +66,7 @@ export class CheckpointerHarness {
       etapas: [],
       interrupts: [],
       memoria_recente: [],
+      trabalho: [],
       estado_conta: { whatsapp_web_conectado: false, modo_conexao_preferido: null }
     };
     this.threads.set(threadId, criado);
@@ -72,6 +83,24 @@ export class CheckpointerHarness {
   obterMemoriaRecente(threadId: string, limite = 8): MensagemMemoriaRecente[] {
     const estado = this.obterOuCriar(threadId);
     return estado.memoria_recente.slice(-limite);
+  }
+
+  obterTrabalho(threadId: string): TrabalhoThread[] {
+    return [...this.obterOuCriar(threadId).trabalho].slice(-12);
+  }
+
+  registrarTrabalho(threadId: string, itens: TrabalhoThread[]): void {
+    const estado = this.obterOuCriar(threadId);
+    estado.trabalho.push(...itens);
+  }
+
+  concluirTrabalho(threadId: string, ids: readonly string[], resumoPorId: Record<string, string> = {}): void {
+    const estado = this.obterOuCriar(threadId);
+    estado.trabalho = estado.trabalho.map(t =>
+      ids.includes(t.subtarefa_id) && t.status === 'em_execucao'
+        ? { ...t, status: 'concluida' as const, resumo_resultado: resumoPorId[t.subtarefa_id] ?? null }
+        : t
+    );
   }
 
   registrarMensagemMemoria(threadId: string, papel: 'contratante' | 'noto', texto: string): void {

@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "node --import tsx src/harness/io/servidor-harness-studio.ts",
+    "bateria": "node --env-file=.env --import tsx src/harness/avaliacao/rodar-bateria-cli.ts",
     "test": "node --import tsx --test src/harness/**/*.test.ts"
   },
   "dependencies": {

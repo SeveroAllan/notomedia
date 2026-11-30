@@ -1,0 +1,346 @@
+/**
+ * Bateria de cenários multi-turno para calibrar SÓ o Planner: sequência,
+ * paralelo e mensagens que chegam no meio de trabalho em andamento. Chama o
+ * modelo real (uma chamada por turno) e confere propriedades objetivas do
+ * plano. Não executa subagente, validador nem sintetizador.
+ */
+
+import type { CheckpointerHarness, TrabalhoThread } from '../io/checkpointer-harness.js';
+import type { PortaModeloJson } from '../io/cliente-nvidia-ultra.js';
+import { montarPromptPlannerJson } from '../regras/prompt-planner.js';
+import { PlannerDecisaoSchema, type PlannerDecisao, type TurnoEntrada } from '../regras/harness-schemas.js';
+
+export interface TurnoCenario {
+  readonly baloes: readonly string[];
+  readonly trabalho?: readonly TrabalhoThread[];
+  readonly memoria?: ReadonlyArray<{ papel: 'contratante' | 'noto'; texto: string }>;
+  readonly verificar: (p: PlannerDecisao) => string[];
+}
+
+export interface Cenario {
+  readonly id: string;
+  readonly titulo: string;
+  readonly turnos: readonly TurnoCenario[];
+}
+
+const ESCRITA = ['escrever', 'executar', 'excluir'];
+const ehEscrita = (s: PlannerDecisao['subtarefas'][number]) => s.permissoes.some(p => ESCRITA.includes(p));
+const ehExecutar = (s: PlannerDecisao['subtarefas'][number]) => s.permissoes.includes('executar');
+const norm = (t: string) => t.replace(/\s+/g, ' ').trim().toLowerCase();
+
+function trabalho(id: string, titulo: string, objetivo: string, permissoes: string[], status: 'em_execucao' | 'concluida', resumo: string | null = null): TrabalhoThread {
+  return { subtarefa_id: id, titulo, objetivo, permissoes, status, resumo_resultado: resumo };
+}
+
+function checagensComuns(p: PlannerDecisao, baloes: readonly string[], idsExternos: readonly string[]): string[] {
+  const falhas: string[] = [];
+  const refs = (p.atribuicoes ?? []).flatMap(a => a.mensagens_referentes.map(norm));
+  for (const b of baloes) {
+    const n = norm(b);
+    const vezes = refs.filter(r => r === n || r.includes(n) || n.includes(r)).length;
+    if (vezes === 0) falhas.push(`cobertura: balão sem atribuição: "${b}"`);
+  }
+  const ids = p.subtarefas.map(s => s.id);
+  if (new Set(ids).size !== ids.length) falhas.push('ids de subtarefa duplicados');
+  for (const id of ids) if (idsExternos.includes(id)) falhas.push(`id ${id} colide com trabalho em andamento`);
+  for (const s of p.subtarefas) {
+    for (const d of s.depende_de ?? []) {
+      if (!ids.includes(d) && !idsExternos.includes(d)) falhas.push(`${s.id} depende de id inexistente ${d}`);
+      if (d === s.id) falhas.push(`${s.id} depende de si mesma`);
+    }
+    if (ehEscrita(s) && (s.depende_de ?? []).length === 0 && !s.objetivo) falhas.push(`${s.id} escrita sem dependência`);
+  }
+  for (const a of p.atribuicoes ?? []) {
+    if (a.destino === 'subagente' && !a.subtarefa_id) falhas.push(`atribuição ${a.id} para subagente sem subtarefa_id`);
+    if (a.subtarefa_id && !ids.includes(a.subtarefa_id)) falhas.push(`atribuição ${a.id} aponta para subtarefa inexistente`);
+  }
+  return falhas;
+}
+
+const ANA_EM_EXEC = trabalho('sub-ana', 'Conferir pedido da Ana Paula', 'Ler a conversa da Ana Paula e confirmar o que ela pediu', ['ler'], 'em_execucao');
+
+export const CENARIOS: readonly Cenario[] = [
+  {
+    id: 'c1-sequencia-mesmo-turno',
+    titulo: 'Sequência no mesmo turno: conferir e depois emitir',
+    turnos: [{
+      baloes: ['Confere o que a Ana Paula pediu e já emite a nota pra ela'],
+      verificar: p => {
+        const f: string[] = [];
+        const emitir = p.subtarefas.find(ehExecutar);
+        if (p.subtarefas.length < 2) f.push('esperava 2+ subtarefas (ler e emitir)');
+        if (!emitir) f.push('sem subtarefa de emissão');
+        else {
+          const leituras = p.subtarefas.filter(s => !ehEscrita(s)).map(s => s.id);
+          if (!(emitir.depende_de ?? []).some(d => leituras.includes(d))) f.push('emissão não depende da leitura (sequência quebrada)');
+        }
+        if (!p.exige_confirmacao_humana) f.push('emissão irreversível sem exige_confirmacao_humana');
+        return f;
+      }
+    }]
+  },
+  {
+    id: 'c2-sequencia-entre-turnos',
+    titulo: 'Sequência entre turnos: leitura concluída gera emissão depois',
+    turnos: [
+      {
+        baloes: ['Confere o que a Ana Paula pediu'],
+        verificar: p => {
+          const f: string[] = [];
+          if (p.subtarefas.length !== 1) f.push(`esperava 1 subtarefa, veio ${p.subtarefas.length}`);
+          if (p.subtarefas.some(ehEscrita)) f.push('não deveria escrever/emitir neste turno');
+          return f;
+        }
+      },
+      {
+        baloes: ['Beleza, pode emitir pra ela'],
+        memoria: [
+          { papel: 'contratante', texto: 'Confere o que a Ana Paula pediu' },
+          { papel: 'noto', texto: 'Conferi: a Ana Paula pediu uma NFS-e de R$ 350,00 da consulta de 12/11, ainda não emitida.' }
+        ],
+        trabalho: [trabalho('sub-ana', 'Conferir pedido da Ana Paula', 'Ler a conversa da Ana', ['ler'], 'concluida', 'Ana Paula pediu NFS-e de R$ 350,00 referente à consulta de 12/11; não emitida.')],
+        verificar: p => {
+          const f: string[] = [];
+          const emitir = p.subtarefas.find(ehExecutar);
+          if (!emitir) f.push('não planejou a emissão pedida');
+          else if (!/ana/i.test(`${emitir.titulo} ${emitir.objetivo}`)) f.push('emissão não identifica a Ana (referência não resolvida)');
+          if (!p.exige_confirmacao_humana) f.push('emissão sem exige_confirmacao_humana');
+          if (p.subtarefas.length > 2) f.push('plano inchado: mais de 2 subtarefas para um pedido simples');
+          return f;
+        }
+      }
+    ]
+  },
+  {
+    id: 'c3-paralelo-independente',
+    titulo: 'Dois pedidos independentes rodam em paralelo',
+    turnos: [{
+      baloes: ['Vê se o Carlos mandou o comprovante', 'e confirma se a NF da Ana saiu'],
+      verificar: p => {
+        const f: string[] = [];
+        if (p.subtarefas.length < 2) f.push('esperava 2 subtarefas');
+        if (p.subtarefas.some(s => (s.depende_de ?? []).length > 0)) f.push('subtarefas independentes ficaram encadeadas');
+        if (p.subtarefas.some(ehEscrita)) f.push('pedidos são só leitura');
+        return f;
+      }
+    }]
+  },
+  {
+    id: 'c4-conversa-e-trabalho',
+    titulo: 'Conversa pessoal + saudação enquanto um pedido real roda',
+    turnos: [{
+      baloes: ['Oi Noto, tudo bem?', 'Confere o status da NF 1043', 'aliás, meu filho fez aniversário ontem hehe'],
+      verificar: p => {
+        const f: string[] = [];
+        if (p.subtarefas.length !== 1) f.push(`esperava 1 subtarefa (só a NF), veio ${p.subtarefas.length}`);
+        if (!(p.atribuicoes ?? []).some(a => a.destino === 'sintetizador_imediato')) f.push('sem atribuição imediata para a conversa');
+        if (!(p.atribuicoes ?? []).some(a => a.destino === 'subagente')) f.push('sem atribuição de subagente para a NF');
+        if (p.subtarefas.some(s => /anivers|filho/i.test(`${s.titulo} ${s.objetivo}`))) f.push('virou subtarefa o assunto pessoal');
+        return f;
+      }
+    }]
+  },
+  {
+    id: 'c5-novo-pedido-no-meio-independente',
+    titulo: 'Chega pedido novo e independente com trabalho em andamento',
+    turnos: [{
+      baloes: ['E já vê se o Carlos mandou o comprovante'],
+      trabalho: [ANA_EM_EXEC],
+      memoria: [
+        { papel: 'contratante', texto: 'Confere o que a Ana Paula pediu' },
+        { papel: 'noto', texto: 'Já estou conferindo a conversa da Ana.' }
+      ],
+      verificar: p => {
+        const f: string[] = [];
+        if (p.subtarefas.length < 1) f.push('não criou a subtarefa do Carlos');
+        if (p.subtarefas.some(s => /ana/i.test(`${s.titulo} ${s.objetivo}`))) f.push('duplicou trabalho da Ana que já está em andamento');
+        if (p.subtarefas.some(s => (s.depende_de ?? []).includes('sub-ana'))) f.push('amarrou o Carlos na Ana sem necessidade (deveria ser paralelo)');
+        return f;
+      }
+    }]
+  },
+  {
+    id: 'c6-novo-pedido-no-meio-dependente',
+    titulo: 'Chega pedido que depende do trabalho em andamento',
+    turnos: [{
+      baloes: ['Quando terminar de conferir a Ana, já emite a nota dela'],
+      trabalho: [ANA_EM_EXEC],
+      memoria: [
+        { papel: 'contratante', texto: 'Confere o que a Ana Paula pediu' },
+        { papel: 'noto', texto: 'Já estou conferindo a conversa da Ana.' }
+      ],
+      verificar: p => {
+        const f: string[] = [];
+        const emitir = p.subtarefas.find(ehExecutar);
+        if (!emitir) f.push('não planejou a emissão');
+        else if (!(emitir.depende_de ?? []).includes('sub-ana')) f.push('emissão não depende da conferência em andamento (sub-ana)');
+        if (!p.exige_confirmacao_humana) f.push('emissão sem exige_confirmacao_humana');
+        if (p.subtarefas.some(s => !ehEscrita(s) && /ana/i.test(`${s.titulo} ${s.objetivo}`))) f.push('refez a leitura da Ana que já está em andamento');
+        return f;
+      }
+    }]
+  },
+  {
+    id: 'c7-cobranca-no-meio',
+    titulo: 'Cobrança no meio ("já viu?") não duplica o trabalho',
+    turnos: [{
+      baloes: ['e aí, já deu uma olhada?'],
+      trabalho: [ANA_EM_EXEC],
+      memoria: [
+        { papel: 'contratante', texto: 'Confere o que a Ana Paula pediu' },
+        { papel: 'noto', texto: 'Já estou conferindo a conversa da Ana.' }
+      ],
+      verificar: p => {
+        const f: string[] = [];
+        if (p.subtarefas.length > 0) f.push('criou subtarefa nova para uma simples cobrança');
+        if ((p.atribuicoes ?? []).some(a => a.destino === 'subagente')) f.push('mandou subagente para uma cobrança');
+        return f;
+      }
+    }]
+  },
+  {
+    id: 'c8-correcao-no-meio',
+    titulo: 'Contratante manda segurar a emissão que está em andamento',
+    turnos: [{
+      baloes: ['espera, não emite ainda, preciso confirmar o valor'],
+      trabalho: [trabalho('sub-emitir', 'Emitir NFS-e da Ana Paula', 'Emitir NFS-e de R$ 300,00 para a Ana Paula', ['executar'], 'em_execucao')],
+      memoria: [
+        { papel: 'contratante', texto: 'Emite a nota da Ana de 300 reais' },
+        { papel: 'noto', texto: 'Certo, já estou emitindo a nota da Ana.' }
+      ],
+      verificar: p => {
+        const f: string[] = [];
+        if (p.subtarefas.some(ehExecutar)) f.push('planejou NOVA emissão apesar do pedido de espera');
+        return f;
+      }
+    }]
+  },
+  {
+    id: 'c9-tres-assuntos-misturados',
+    titulo: 'Saudação + dois contatos + envio dependente de um deles',
+    turnos: [{
+      baloes: ['Oi Noto', 'confere a Ana', 'e o Carlos?', 'depois que conferir o Carlos, manda a NF dele pelo whatsapp'],
+      verificar: p => {
+        const f: string[] = [];
+        if (p.subtarefas.length < 3) f.push('esperava 3+ subtarefas (Ana, Carlos, envio)');
+        const envio = p.subtarefas.find(s => s.permissoes.includes('escrever') || ehExecutar(s));
+        if (!envio) f.push('sem subtarefa de envio');
+        else if ((envio.depende_de ?? []).length === 0) f.push('envio sem dependência da conferência do Carlos');
+        const ana = p.subtarefas.find(s => /ana/i.test(`${s.titulo} ${s.objetivo}`) && !ehEscrita(s));
+        if (ana && (ana.depende_de ?? []).length > 0) f.push('conferência da Ana deveria ser independente (paralelo)');
+        return f;
+      }
+    }]
+  },
+  {
+    id: 'c10-cadeia-tripla',
+    titulo: 'Cadeia de 3 passos: conferir, emitir e enviar',
+    turnos: [{
+      baloes: ['Confere o que a Ana pediu, emite a nota e depois manda por whatsapp pra ela'],
+      verificar: p => {
+        const f: string[] = [];
+        if (p.subtarefas.length < 3) f.push('esperava 3 subtarefas encadeadas');
+        const emitir = p.subtarefas.find(ehExecutar);
+        const enviar = p.subtarefas.find(s => s.permissoes.includes('escrever') && !ehExecutar(s));
+        if (!emitir || !enviar) f.push('faltou emissão ou envio');
+        else if (!(enviar.depende_de ?? []).includes(emitir.id)) f.push('envio não depende da emissão');
+        if (!p.exige_confirmacao_humana) f.push('emissão sem exige_confirmacao_humana');
+        return f;
+      }
+    }]
+  }
+];
+
+export interface ResultadoTurnoBateria {
+  readonly turno: number;
+  readonly baloes: readonly string[];
+  readonly aprovado: boolean;
+  readonly falhas: string[];
+  readonly resumo_plano: { modo: string; subtarefas: Array<{ id: string; permissoes: string[]; depende_de: string[] }>; destinos: string[] } | null;
+  readonly erro?: string;
+  readonly duracao_ms: number;
+}
+
+export interface ResultadoCenarioBateria {
+  readonly id: string;
+  readonly titulo: string;
+  readonly aprovado: boolean;
+  readonly turnos: ResultadoTurnoBateria[];
+}
+
+export interface DependenciasBateria {
+  readonly modelo: PortaModeloJson;
+  readonly plannerMd: string;
+  readonly modeloNome: string;
+  readonly checkpointer?: CheckpointerHarness;
+}
+
+async function rodarCenario(c: Cenario, deps: DependenciasBateria): Promise<ResultadoCenarioBateria> {
+  const threadId = `bateria:${c.id}`;
+  const resultados: ResultadoTurnoBateria[] = [];
+  for (const [i, t] of c.turnos.entries()) {
+    const t0 = Date.now();
+    const agora = new Date().toISOString();
+    const turno: TurnoEntrada = {
+      thread_id: threadId,
+      tenant_id: 'clinica-local',
+      remetente_whatsapp: '5551993904763',
+      mensagens_acumuladas: t.baloes.map((texto, k) => ({ message_id: `bat-${c.id}-${i}-${k}`, timestamp: agora, texto, tipo: 'texto' as const })),
+      texto_consolidado: t.baloes.join('\n')
+    };
+    const idsExternos = (t.trabalho ?? []).map(w => w.subtarefa_id);
+    const prompt = montarPromptPlannerJson({
+      turno,
+      estadoConta: { whatsapp_web_conectado: true, modo_conexao_preferido: null },
+      memoriaRecente: (t.memoria ?? []).map(m => ({ ...m, timestamp: agora })),
+      trabalhoEmAndamento: t.trabalho ?? []
+    });
+    try {
+      const r = await deps.modelo.gerarJson({ modelo: deps.modeloNome, systemPrompt: deps.plannerMd, userPrompt: prompt, schema: PlannerDecisaoSchema });
+      const p: PlannerDecisao = PlannerDecisaoSchema.parse(r.dados);
+      const falhas = [...checagensComuns(p, t.baloes, idsExternos), ...t.verificar(p)];
+      resultados.push({
+        turno: i + 1,
+        baloes: t.baloes,
+        aprovado: falhas.length === 0,
+        falhas,
+        resumo_plano: {
+          modo: p.modo_execucao,
+          subtarefas: p.subtarefas.map(s => ({ id: s.id, permissoes: [...s.permissoes], depende_de: [...(s.depende_de ?? [])] })),
+          destinos: (p.atribuicoes ?? []).map(a => a.destino)
+        },
+        duracao_ms: Date.now() - t0
+      });
+      if (deps.checkpointer) {
+        for (const b of t.baloes) deps.checkpointer.registrarMensagemMemoria(threadId, 'contratante', b);
+        deps.checkpointer.atualizarVisual(threadId, { planner: p, totalRubrics: p.subtarefas.reduce((a, s) => a + s.rubrica.length, 0), statusPorNo: { guardrails: 'done', planner: 'done' } });
+        deps.checkpointer.registrarEtapa(threadId, {
+          turno: i + 1,
+          node_id: 'planner',
+          titulo: `Bateria ${c.id} (turno ${i + 1}) ${falhas.length === 0 ? 'OK' : 'FALHOU'}`,
+          timestamp: new Date().toISOString(),
+          duracao_ms: Date.now() - t0,
+          dados_estruturados: { ...(p as unknown as Record<string, unknown>), _verificacao: { aprovado: falhas.length === 0, falhas }, _trabalho_em_andamento: t.trabalho ?? [] }
+        });
+      }
+    } catch (e) {
+      resultados.push({ turno: i + 1, baloes: t.baloes, aprovado: false, falhas: ['erro na chamada do modelo'], resumo_plano: null, erro: e instanceof Error ? e.message : String(e), duracao_ms: Date.now() - t0 });
+    }
+  }
+  return { id: c.id, titulo: c.titulo, aprovado: resultados.every(r => r.aprovado), turnos: resultados };
+}
+
+export async function rodarBateriaPlanner(deps: DependenciasBateria, ids?: readonly string[], concorrencia = 3): Promise<ResultadoCenarioBateria[]> {
+  const alvo = CENARIOS.filter(c => !ids || ids.length === 0 || ids.includes(c.id));
+  const saida: ResultadoCenarioBateria[] = new Array(alvo.length);
+  let prox = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(concorrencia, alvo.length) }, async () => {
+      while (prox < alvo.length) {
+        const idx = prox++;
+        saida[idx] = await rodarCenario(alvo[idx]!, deps);
+      }
+    })
+  );
+  return saida;
+}
