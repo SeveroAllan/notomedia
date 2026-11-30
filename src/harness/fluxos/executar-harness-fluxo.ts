@@ -1,3 +1,5 @@
+import type { PortaConexaoHarness, ResultadoConexaoHarness } from '../io/conexao-whatsapp-harness.js';
+import { modoConexaoSolicitado } from '../regras/intencao-conexao.js';
 import { TOOLS_EXECUTAVEIS_HARNESS } from '../regras/capacidades-runtime.js';
 import { validarAncorasNaFonte } from '../regras/validar-ancoras-na-fonte.js';
 /**
@@ -76,6 +78,7 @@ export interface DependenciasExecutarHarness {
   readonly prompts: PromptsHarness;
   readonly canalEvolution?: PortaCanalEvolution;
   readonly cacheWpp?: RepositorioHistoricoWppCache;
+  readonly conexaoHarness?: PortaConexaoHarness;
   readonly contaHarness?: PortaContaHarness;
   readonly opcoesGuardrails?: OpcoesGuardrailEntrada;
   readonly whatsappWebConectadoPadrao?: boolean;
@@ -192,6 +195,10 @@ export async function executarHarnessFluxo(
   if (deps.whatsappWebConectadoPadrao !== undefined) {
     checkpointer.atualizarEstadoConta(threadId, { whatsapp_web_conectado: deps.whatsappWebConectadoPadrao });
   }
+  if (deps.conexaoHarness) {
+    const conectado = await deps.conexaoHarness.consultar(turno.remetente_whatsapp).catch(() => false);
+    checkpointer.atualizarEstadoConta(threadId, { whatsapp_web_conectado: conectado });
+  }
   const estadoConta = checkpointer.obterOuCriar(threadId).estado_conta;
 
   const contextoUsuario = montarContextoUsuarioParaPlanner(checkpointer.obterOuCriar(threadId).contexto_usuario);
@@ -203,6 +210,13 @@ export async function executarHarnessFluxo(
   const montarPromptPlanner = (baloesFaltantes: string[]) =>
     montarPromptPlannerJson({ turno, estadoConta, contextoUsuario, memoriaRecente, estadoTrabalho, baloesFaltantes });
 
+  let conexaoWhatsapp: ResultadoConexaoHarness | null = null;
+  const modoConexao = modoConexaoSolicitado(turno.texto_consolidado, memoriaRecente);
+  // O pareamento é uma porta de onboarding, nunca uma emissão fiscal nem ferramenta simulada.
+  if (deps.conexaoHarness && modoConexao) {
+    conexaoWhatsapp = await deps.conexaoHarness.iniciar(turno.remetente_whatsapp, modoConexao);
+    if (conexaoWhatsapp.status === 'conectado') checkpointer.atualizarEstadoConta(threadId, { whatsapp_web_conectado: true });
+  }
   const tPlanner = Date.now();
   const externos = [
     ...estadoTrabalho.em_andamento.map(t => ({ ...t, pronto: false })),
@@ -217,7 +231,7 @@ export async function executarHarnessFluxo(
       const r = await modelo.gerarJson({
         modelo: modeloPrincipal,
         systemPrompt: prompts.plannerMd,
-        userPrompt: montarPromptPlanner([]) + (feedback.length > 0 ? `\n${feedbackParaPrompt(feedback)}` : ''),
+        userPrompt: montarPromptPlanner([]) + (conexaoWhatsapp ? `\nconexao_whatsapp_executada_pelo_codigo: ${JSON.stringify({ ...conexaoWhatsapp, printBase64: undefined, codigo: undefined })}. O sistema entrega o código ou print separadamente. Responda diretamente, sem delegar conexão ou prometer reenvio.` : '') + (feedback.length > 0 ? `\n${feedbackParaPrompt(feedback)}` : ''),
         schema: PlannerDecisaoSchema,
         raciocinio: 'maximo'
       });
@@ -226,6 +240,15 @@ export async function executarHarnessFluxo(
   });
   registrarTelemetria('planner', { tentativas: planejado.tentativas, plano_seguro: planejado.plano_seguro, erros_por_tentativa: planejado.errosPorTentativa, duracao_s: (Date.now() - tPlanner) / 1000 });
   let planner = planejado.plano;
+  if (conexaoWhatsapp) {
+    const orientacao = conexaoWhatsapp.status === 'conectado' ? 'Conexão confirmada pela Evolution. Informe isso de forma curta.'
+      : conexaoWhatsapp.status === 'erro' ? conexaoWhatsapp.detalhe!
+      : 'O pareamento está pronto e será entregue pelo sistema em mensagem separada. Ainda aguarda o usuário parear. Não peça nova confirmação e não diga que já conectou.';
+    planner = { ...planner, classificacao_assunto: 'onboarding_conexao_wpp', modo_execucao: 'responder_direto',
+      subtarefas: [], exige_confirmacao_humana: false, orientacao_resposta_direta: orientacao,
+      atribuicoes: [{ id: 'atr-pareamento', mensagens_referentes: turno.mensagens_acumuladas.map(m => m.texto),
+        tipo: 'pre_requisito_conta', destino: 'sintetizador_imediato', subtarefa_id: null, orientacao_natural: orientacao }] };
+  }
 
   // Silêncio total até aqui. O plano pronto é a transição para o sintetizador: lido, reação e digitando.
   const refsTurno = turno.mensagens_acumuladas.map(m => ({ id: m.message_id, remoteJid: m.remote_jid }));
@@ -591,6 +614,7 @@ export async function executarHarnessFluxo(
       pendencias_sem_satisfacao: pendenciasSemSatisfacao,
       saudacao_ja_respondida: saudacaoRepetida,
       conta_contratante: resultadoConta,
+      conexao_whatsapp: conexaoWhatsapp ? { ...conexaoWhatsapp, codigo: undefined, printBase64: undefined } : null,
       skill_onboarding: skillOnboardingSeNecessaria({ classificacao: planner.classificacao_assunto, conta: contextoConta, skillMd: prompts.skillOnboardingMd }),
       memoria_recente: checkpointer.obterOuCriar(threadId).memoria_recente,
       contexto_conta: contextoConta,
@@ -610,6 +634,16 @@ export async function executarHarnessFluxo(
   const respostaFinal = respSint.dados;
 
   if (deps.canalEvolution) {
+    if (conexaoWhatsapp?.status === 'codigo' && conexaoWhatsapp.codigo) {
+      const entrega = await deps.canalEvolution.enviarTexto({ telefone: turno.remetente_whatsapp,
+        texto: `Seu código de pareamento é ${conexaoWhatsapp.codigo}. No WhatsApp, abra Aparelhos conectados > Conectar um aparelho > Conectar com número de telefone. Use o código enquanto estiver válido.`, idempotencyKey: `${baseIdempotency}:pareamento-codigo` });
+      if (!entrega.ok) throw new Error('Falha ao entregar código de pareamento.');
+    }
+    if (conexaoWhatsapp?.status === 'qr' && conexaoWhatsapp.printBase64) {
+      const entrega = await deps.canalEvolution.enviarMidiaBase64({ telefone: turno.remetente_whatsapp,
+        base64: conexaoWhatsapp.printBase64, legenda: 'Escaneie o QR Code para conectar a sessão de teste.', idempotencyKey: `${baseIdempotency}:pareamento-print` });
+      if (!entrega.ok) throw new Error('Falha ao entregar print de pareamento.');
+    }
     await deps.canalEvolution.enviarTexto({
       telefone: turno.remetente_whatsapp,
       texto: respostaFinal.mensagem_whatsapp,

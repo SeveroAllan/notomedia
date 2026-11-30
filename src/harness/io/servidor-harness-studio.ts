@@ -1,3 +1,5 @@
+import { criarConexaoWhatsappHarness } from './conexao-whatsapp-harness.js';
+import { capturarTelaPareamento } from './capturar-tela-pareamento.js';
 /**
  * Servidor HTTP standalone do Noto Harness Studio (porta padrão 38950).
  * Carrega variáveis de `noto/.env` (e opcionalmente chaves NVIDIA de
@@ -71,6 +73,7 @@ export async function iniciarServidorHarnessStudio(porta = Number(process.env['H
     modelo,
     fontes,
     contaHarness: criarContaEmMemoria(),
+    conexaoHarness: criarConexaoWhatsappHarness({ urlBase: process.env['EVOLUTION_API_URL'], apiKey: process.env['EVOLUTION_GLOBAL_API_KEY'], capturarQr: capturarTelaPareamento }),
     prompts,
     opcoesGuardrails: { telefonesAllowlist },
     modeloPlannerExecutor: MODELO_NVIDIA_ULTRA,
