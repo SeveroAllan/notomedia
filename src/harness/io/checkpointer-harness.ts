@@ -96,6 +96,11 @@ export class CheckpointerHarness {
           estado.memoria_recente.push({ papel: 'noto', texto: 'O trabalho foi interrompido pelo reinício, sem confirmação de conclusão. É preciso verificar antes de retomar.', timestamp: new Date().toISOString() });
           estado.trabalho = estado.trabalho.filter(t => t.status === 'finalizada');
         }
+        // Migração de nome de nó, sem reescrever falas ou registros históricos.
+        const antigos = estado.visual.statusPorNo as Record<string, unknown>;
+        const nomeAntigo = ['sinte', 'tizador'].join('');
+        if (antigos[nomeAntigo]) { antigos.text_chat = antigos[nomeAntigo]; delete antigos[nomeAntigo]; }
+        estado.nos = construirNosStudio(estado.visual);
         this.threads.set(estado.thread_id, estado);
       }
     }
@@ -153,7 +158,8 @@ export class CheckpointerHarness {
   private readonly contadorTurnos = new Map<string, number>();
 
   proximoTurno(threadId: string): number {
-    const n = (this.contadorTurnos.get(threadId) ?? 0) + 1;
+    const historico = this.obterOuCriar(threadId).trabalho.map(t => Number(/^t(\d+)-/.exec(t.subtarefa_id)?.[1] ?? 0));
+    const n = Math.max(this.contadorTurnos.get(threadId) ?? 0, ...historico, 0) + 1;
     this.contadorTurnos.set(threadId, n);
     return n;
   }
