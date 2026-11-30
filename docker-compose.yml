@@ -1,0 +1,84 @@
+# Evolution API + dependencias para o Noto Harness Studio standalone.
+# Sobe a Evolution em 127.0.0.1:8080, que e onde o Studio procura por padrao.
+#
+# Uso:
+#   docker compose up -d
+#   npm install && npm start
+#
+# A chave padrao (notowhats_secret_key) ja bate com o padrao do Studio.
+# Para trocar, defina EVOLUTION_GLOBAL_API_KEY no .env (mesmo valor nos dois lados).
+
+services:
+  evolution:
+    image: atendai/evolution-api:v2.3.7
+    container_name: noto-evolution
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    ports:
+      - "8080:8080"
+    extra_hosts:
+      # Permite que o container chame o Studio que roda no host (npm start, porta 38950)
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - evolution_instances:/evolution/instances
+      - evolution_store:/evolution/store
+    environment:
+      SERVER_TYPE: http
+      SERVER_PORT: "8080"
+      LOG_LEVEL: "INFO"
+      LOG_COLOR: "true"
+      DEL_INSTANCE: "false"
+      # Banco (Postgres interno do compose)
+      DATABASE_ENABLED: "true"
+      DATABASE_PROVIDER: postgresql
+      DATABASE_CONNECTION_URI: postgresql://evolution:evolution@postgres:5432/evolution
+      DATABASE_CONNECTION_CLIENT_NAME: noto_harness_standalone
+      DATABASE_SAVE_DATA_INSTANCE: "true"
+      DATABASE_SAVE_DATA_NEW_MESSAGE: "true"
+      DATABASE_SAVE_MESSAGE_UPDATE: "true"
+      DATABASE_SAVE_DATA_CONTACTS: "true"
+      DATABASE_SAVE_DATA_CHATS: "true"
+      # Cache (Redis interno do compose)
+      CACHE_REDIS_ENABLED: "true"
+      CACHE_REDIS_URI: redis://redis:6379/0
+      CACHE_REDIS_PREFIX_KEY: evolution
+      CACHE_REDIS_SAVE_INSTANCES: "false"
+      CACHE_LOCAL_ENABLED: "false"
+      # Autenticacao — mesmo valor que o Studio usa em EVOLUTION_GLOBAL_API_KEY
+      AUTHENTICATION_API_KEY: ${EVOLUTION_GLOBAL_API_KEY:-notowhats_secret_key}
+      AUTHENTICATION_EXPOSE_IN_FETCH_INSTANCES: "true"
+      # Identificacao da sessao WhatsApp
+      CONFIG_SESSION_PHONE_CLIENT: "Noto Harness Studio"
+      CONFIG_SESSION_PHONE_NAME: Chrome
+      QRCODE_LIMIT: "30"
+      LANGUAGE: pt-BR
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: noto-evolution-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: evolution
+      POSTGRES_PASSWORD: evolution
+      POSTGRES_DB: evolution
+    volumes:
+      - evolution_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U evolution"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  redis:
+    image: redis:7-alpine
+    container_name: noto-evolution-redis
+    restart: unless-stopped
+
+volumes:
+  evolution_instances:
+  evolution_store:
+  evolution_pgdata:
