@@ -7,6 +7,7 @@
 import { EventEmitter } from 'node:events';
 import type { EstadoVisualFluxo } from '../regras/construir-estado-studio.js';
 import { construirNosStudio } from '../regras/construir-estado-studio.js';
+import { CONTEXTO_USUARIO_HOMOLOGACAO, type ContextoUsuario } from '../regras/contexto-usuario.js';
 import type { StudioNode, StudioPainelEtapa } from '../regras/harness-schemas.js';
 
 export interface InterruptHitlPendente {
@@ -47,6 +48,7 @@ export interface EstadoThreadStudio {
   interrupts: InterruptHitlPendente[];
   memoria_recente: MensagemMemoriaRecente[];
   trabalho: TrabalhoThread[];
+  contexto_usuario: ContextoUsuario;
   estado_conta: EstadoContaThread;
 }
 
@@ -67,6 +69,7 @@ export class CheckpointerHarness {
       interrupts: [],
       memoria_recente: [],
       trabalho: [],
+      contexto_usuario: structuredClone(CONTEXTO_USUARIO_HOMOLOGACAO),
       estado_conta: { whatsapp_web_conectado: false, modo_conexao_preferido: null }
     };
     this.threads.set(threadId, criado);
@@ -78,6 +81,17 @@ export class CheckpointerHarness {
     estado.estado_conta = { ...estado.estado_conta, ...patch };
     this.emitir(threadId, estado);
     return estado.estado_conta;
+  }
+
+  atualizarContextoUsuario(threadId: string, patch: Partial<ContextoUsuario>): ContextoUsuario {
+    const estado = this.obterOuCriar(threadId);
+    const novo = { ...estado.contexto_usuario, ...patch } as ContextoUsuario;
+    novo.onboarding = { ...estado.contexto_usuario.onboarding, ...(patch.onboarding ?? {}) };
+    novo.preferencias = { ...estado.contexto_usuario.preferencias, ...(patch.preferencias ?? {}) };
+    novo.liberado_para_emitir = Object.values(novo.onboarding).every(Boolean);
+    estado.contexto_usuario = novo;
+    this.emitir(threadId, estado);
+    return novo;
   }
 
   obterMemoriaRecente(threadId: string, limite = 8): MensagemMemoriaRecente[] {

@@ -261,7 +261,12 @@ export function criarManipuladorRotasHarnessStudio(deps: DependenciasRotasHarnes
           ? { modo_conexao_preferido: body['modo_conexao_preferido'] }
           : {})
       });
-      responderJson(res, 200, { ok: true, estado_conta: atualizado });
+      const ctxPatch = body['contexto_usuario'];
+      const contexto =
+        ctxPatch && typeof ctxPatch === 'object'
+          ? deps.checkpointer.atualizarContextoUsuario(threadId, ctxPatch as Record<string, never>)
+          : deps.checkpointer.obterOuCriar(threadId).contexto_usuario;
+      responderJson(res, 200, { ok: true, estado_conta: atualizado, contexto_usuario: contexto });
       return true;
     }
 

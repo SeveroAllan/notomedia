@@ -11,6 +11,7 @@
  * contextos.
  */
 
+import { montarContextoUsuarioParaPlanner } from '../regras/contexto-usuario.js';
 import { montarPromptPlannerJson } from '../regras/prompt-planner.js';
 import {
   MODELO_NVIDIA_ULTRA,
@@ -169,10 +170,11 @@ export async function executarHarnessFluxo(
   }
   const estadoConta = checkpointer.obterOuCriar(threadId).estado_conta;
 
+  const contextoUsuario = montarContextoUsuarioParaPlanner(checkpointer.obterOuCriar(threadId).contexto_usuario);
   const estadoTrabalho = checkpointer.obterEstadoTrabalho(threadId);
   checkpointer.registrarMensagemMemoria(threadId, 'contratante', turno.texto_consolidado);
   const montarPromptPlanner = (baloesFaltantes: string[]) =>
-    montarPromptPlannerJson({ turno, estadoConta, memoriaRecente, estadoTrabalho, baloesFaltantes });
+    montarPromptPlannerJson({ turno, estadoConta, contextoUsuario, memoriaRecente, estadoTrabalho, baloesFaltantes });
 
   const tPlanner = Date.now();
   let respPlanner = await modelo.gerarJson({

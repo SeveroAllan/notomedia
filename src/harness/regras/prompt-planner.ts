@@ -8,6 +8,7 @@ import type { TurnoEntrada } from './harness-schemas.js';
 export interface EntradaPromptPlanner {
   readonly turno: TurnoEntrada;
   readonly estadoConta: unknown;
+  readonly contextoUsuario?: unknown;
   readonly memoriaRecente: unknown;
   readonly estadoTrabalho: unknown;
   readonly baloesFaltantes?: readonly string[];
@@ -21,6 +22,7 @@ export function montarPromptPlannerJson(e: EntradaPromptPlanner): string {
     tenant_id: e.turno.tenant_id,
     mensagens_acumuladas: e.turno.mensagens_acumuladas,
     estado_conta: e.estadoConta,
+    contexto_usuario: e.contextoUsuario ?? null,
     skills_disponiveis: [
       {
         id: 'triagem-whatsapp-nf',

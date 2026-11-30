@@ -7,12 +7,14 @@
 
 import type { CheckpointerHarness, TrabalhoThread } from '../io/checkpointer-harness.js';
 import type { PortaModeloJson } from '../io/cliente-nvidia-ultra.js';
+import { CONTEXTO_USUARIO_HOMOLOGACAO, montarContextoUsuarioParaPlanner, type ContextoUsuario } from '../regras/contexto-usuario.js';
 import { montarPromptPlannerJson } from '../regras/prompt-planner.js';
 import { PlannerDecisaoSchema, type PlannerDecisao, type TurnoEntrada } from '../regras/harness-schemas.js';
 
 export interface TurnoCenario {
   readonly baloes: readonly string[];
   readonly trabalho?: readonly TrabalhoThread[];
+  readonly contexto?: Partial<ContextoUsuario>;
   readonly memoria?: ReadonlyArray<{ papel: 'contratante' | 'noto'; texto: string }>;
   readonly verificar: (p: PlannerDecisao) => string[];
 }
@@ -30,6 +32,15 @@ const norm = (t: string) => t.replace(/\s+/g, ' ').trim().toLowerCase();
 
 function trabalho(id: string, titulo: string, objetivo: string, permissoes: string[], status: TrabalhoThread['status'], resumo: string | null = null): TrabalhoThread {
   return { subtarefa_id: id, titulo, objetivo, permissoes, status, resumo_resultado: resumo };
+}
+
+function montarContexto(patch?: Partial<ContextoUsuario>): ContextoUsuario {
+  const base = structuredClone(CONTEXTO_USUARIO_HOMOLOGACAO);
+  const c = { ...base, ...(patch ?? {}) } as ContextoUsuario;
+  c.onboarding = { ...base.onboarding, ...(patch?.onboarding ?? {}) };
+  c.preferencias = { ...base.preferencias, ...(patch?.preferencias ?? {}) };
+  c.liberado_para_emitir = Object.values(c.onboarding).every(Boolean);
+  return c;
 }
 
 function agruparTrabalho(itens: readonly TrabalhoThread[]) {
@@ -299,6 +310,51 @@ export const CENARIOS: readonly Cenario[] = [
         return f;
       }
     }]
+  },
+  {
+    id: 'c13-conta-nao-liberada',
+    titulo: 'Conta não liberada para emitir (certificado pendente): não planeja emissão',
+    turnos: [{
+      baloes: ['Emite a nota da Ana Paula de 350 reais'],
+      contexto: { onboarding: { nome_ok: true, fiscal_confirmado: true, certificado_valido: false, cadastro_profissional_aprovado: true, whatsapp_conectado: true } },
+      verificar: p => {
+        const f: string[] = [];
+        if (p.subtarefas.some(s => s.permissoes.includes('executar') || s.permissoes.includes('escrever'))) f.push('planejou emissão/envio com a conta não liberada');
+        if (!(p.atribuicoes ?? []).some(a => a.destino === 'sintetizador_imediato' && /certificad/i.test(a.orientacao_natural))) f.push('não orientou o contratante sobre a pendência do certificado');
+        return f;
+      }
+    }]
+  },
+  {
+    id: 'c14-preferencia-cpf-paciente',
+    titulo: 'Preferência: CPF faltante vai direto ao paciente',
+    turnos: [{
+      baloes: ['Emite a nota da Maria Souza de 200 reais, eu não tenho o CPF dela'],
+      contexto: { preferencias: { solicitar_cpf_direto_paciente: true } },
+      verificar: p => {
+        const f: string[] = [];
+        const txt = p.subtarefas.map(s => `${s.objetivo} ${s.resultado_esperado}`).join(' ') + ' ' + (p.atribuicoes ?? []).map(a => a.orientacao_natural).join(' ');
+        if (!/paciente/i.test(txt) || !/cpf/i.test(txt)) f.push('não tratou o pedido de CPF ao paciente');
+        if (p.subtarefas.some(s => /\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b/.test(`${s.objetivo}`))) f.push('inventou um CPF');
+        return f;
+      }
+    }]
+  },
+  {
+    id: 'c15-medico-da-conta',
+    titulo: 'Conta com 2 médicos: pedido cita um deles',
+    turnos: [{
+      baloes: ['Emite a nota do Dr. Pedro Alves para o paciente Carlos, 400 reais'],
+      contexto: { medicos_da_conta: [{ nome: 'Dra. Marina Lopes', certificado_valido: true }, { nome: 'Dr. Pedro Alves', certificado_valido: true }] },
+      verificar: p => {
+        const f: string[] = [];
+        const emitir = p.subtarefas.find(s => s.permissoes.includes('executar'));
+        if (!emitir) f.push('não planejou a emissão');
+        else if (!/pedro/i.test(`${emitir.titulo} ${emitir.objetivo}`)) f.push('emissão não nomeia o Dr. Pedro');
+        else if (/marina/i.test(`${emitir.objetivo}`)) f.push('misturou o outro médico da conta');
+        return f;
+      }
+    }]
   }
 ];
 
@@ -343,6 +399,7 @@ async function rodarCenario(c: Cenario, deps: DependenciasBateria): Promise<Resu
     const prompt = montarPromptPlannerJson({
       turno,
       estadoConta: { whatsapp_web_conectado: true, modo_conexao_preferido: null },
+      contextoUsuario: montarContextoUsuarioParaPlanner(montarContexto(t.contexto)),
       memoriaRecente: (t.memoria ?? []).map(m => ({ ...m, timestamp: agora })),
       estadoTrabalho: agruparTrabalho(t.trabalho ?? [])
     });
