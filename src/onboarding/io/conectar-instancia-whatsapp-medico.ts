@@ -5,6 +5,11 @@
  */
 
 import type pg from 'pg';
+import type { CanalWhatsappTipo } from '../../whatsapp-web/whatsapp-web-tipos.js';
+import {
+  buscarCanalWhatsappDoMedico,
+  type PortaWhatsappWebOnboarding
+} from './conectar-canal-whatsapp-conta.js';
 import { configurarSincronizacaoHistorico } from './configurar-sincronizacao-historico.js';
 
 export type IniciarConexaoWhatsappInput = {
@@ -15,7 +20,9 @@ export type IniciarConexaoWhatsappInput = {
   evolutionApiKey: string;
   appWebhookUrl: string;
   webhookSecret: string;
-  aoConectar?: (medicoId: string) => void;
+  exigirWebhookHttps?: boolean;
+  whatsappWeb?: PortaWhatsappWebOnboarding;
+  aoConectar?: (medicoId: string) => Promise<void> | void;
 };
 
 export type ResultadoConexaoWhatsapp = {
@@ -25,6 +32,8 @@ export type ResultadoConexaoWhatsapp = {
   qrcodeBase64?: string | null;
   pairingCode?: string | null;
   detalhe?: string;
+  canalWhatsapp?: CanalWhatsappTipo;
+  conectado?: boolean;
   diagnostico?: {
     etapa: 'instance/create' | 'instance/connect' | 'settings/set';
     codigo: 'HTTP_ERRO' | 'CONEXAO_FALHOU' | 'CODIGO_NAO_GERADO';
@@ -45,9 +54,29 @@ export async function conectarInstanciaWhatsappMedico(
   pool: pg.Pool,
   input: IniciarConexaoWhatsappInput
 ): Promise<ResultadoConexaoWhatsapp> {
+  if (input.whatsappWeb) {
+    const { canalWhatsapp } = await buscarCanalWhatsappDoMedico(pool, input.medicoId);
+    if (canalWhatsapp === 'whatsapp_web') {
+      const res = await input.whatsappWeb.iniciarPareamento({
+        medicoId: input.medicoId,
+        modoConexao: input.modoConexao,
+        telefoneConsultorio: input.telefoneConsultorio
+      });
+      return { ...res, canalWhatsapp: 'whatsapp_web' };
+    }
+  }
   const { medicoId, evolutionUrl, evolutionApiKey, appWebhookUrl, webhookSecret } = input;
   const baseUrl = evolutionUrl.replace(/\/+$/, '');
   const nomeInstancia = `medico_${medicoId.replace(/-/g, '').slice(0, 12)}`;
+  if (input.exigirWebhookHttps && (!appWebhookUrl || !/^https:\/\/[^/]+$/i.test(appWebhookUrl))) {
+    return {
+      ok: false,
+      nomeInstancia,
+      status: 'erro',
+      canalWhatsapp: 'evolution',
+      detalhe: 'APP_PUBLIC_ORIGIN HTTPS é obrigatório para pareamento.'
+    };
+  }
   const porQrCode = input.modoConexao === 'qrcode';
   const falhar = (diagnostico: NonNullable<ResultadoConexaoWhatsapp['diagnostico']>): ResultadoConexaoWhatsapp => ({
     ok: false, nomeInstancia, status: 'erro', diagnostico,
@@ -80,7 +109,8 @@ export async function conectarInstanciaWhatsappMedico(
     const bodyCreate: Record<string, any> = {
       instanceName: nomeInstancia,
       integration: 'WHATSAPP-BAILEYS',
-      qrcode: !telefonePareamento,
+      // Na Evolution esta flag inicia o socket. O número seleciona o pareamento por código.
+      qrcode: true,
       syncFullHistory: true
     };
     if (telefonePareamento) {
@@ -103,8 +133,9 @@ export async function conectarInstanciaWhatsappMedico(
     if (resCreate.ok && dataCreate.qrcode?.base64) {
       qrcodeBase64 = dataCreate.qrcode.base64;
     }
-    if (resCreate.ok && !porQrCode && dataCreate.pairingCode) {
-      pairingCode = dataCreate.pairingCode;
+    if (resCreate.ok && !porQrCode) {
+      pairingCode = dataCreate.qrcode?.pairingCode || dataCreate.pairingCode || null;
+      if (pairingCode) qrcodeBase64 = null;
     }
   } catch (err) {
     diagnostico = { etapa: 'instance/create', codigo: 'CONEXAO_FALHOU' };
@@ -176,7 +207,7 @@ export async function conectarInstanciaWhatsappMedico(
     }
   }
 
-  // 5. Configura o webhook na Evolution para receber os comandos /agendado e /emissao
+  // 5. Configura webhook exclusivo de conexão; mensagens de pacientes não acionam IA
   let webhookConfigurado = false;
   try {
     const resWebhook = await fetch(`${baseUrl}/webhook/set/${nomeInstancia}`, {
@@ -189,7 +220,7 @@ export async function conectarInstanciaWhatsappMedico(
       body: JSON.stringify({
         webhook: {
           enabled: true,
-          url: `${appWebhookUrl.replace(/\/+$/, '')}/webhook/evolution`,
+          url: `${appWebhookUrl.replace(/\/+$/, '')}/webhook/evolution/pareamento`,
           headers: {
             'apikey': evolutionApiKey,
             'x-webhook-secret': webhookSecret || evolutionApiKey
@@ -200,7 +231,8 @@ export async function conectarInstanciaWhatsappMedico(
             'MESSAGES_UPSERT',
             'CHATS_SET',
             'CONTACTS_SET',
-            'CONNECTION_UPDATE'
+            'CONNECTION_UPDATE',
+            'QRCODE_UPDATED'
           ]
         }
       })
@@ -210,14 +242,14 @@ export async function conectarInstanciaWhatsappMedico(
     // Falha silenciosa no setWebhook
   }
 
-  // 6. Salva ou atualiza a instância em whatsapp_instancias (coluna status com enum status_conexao_whatsapp)
+  // 6. Salva ou atualiza a instância em whatsapp_instancias (coluna status com CHECK de valores permitidos)
   const statusDb = status === 'open' ? 'conectado' : 'pendente';
   const conectadoEm = status === 'open' ? new Date() : null;
   const sql = `
     insert into whatsapp_instancias (
       medico_id, conta_id, nome_instancia, oficial, status, conectado_em, webhook_configurado
     ) values (
-      $1, (select conta_id from medicos where id = $1), $2, false, $3::status_conexao_whatsapp, $4, $5
+      $1, (select conta_id from medicos where id = $1), $2, false, $3, $4, $5
     )
     on conflict (nome_instancia) do update set
       status = excluded.status,
@@ -234,7 +266,7 @@ export async function conectarInstanciaWhatsappMedico(
     return falhar(diagnostico || { etapa: 'instance/connect', codigo: 'CODIGO_NAO_GERADO' });
   }
 
-  if (status === 'open') input.aoConectar?.(medicoId);
+  if (status === 'open') await input.aoConectar?.(medicoId);
 
   return {
     ok: true,

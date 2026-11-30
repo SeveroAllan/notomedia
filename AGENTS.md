@@ -23,3 +23,4 @@ Como se protegem: a 1 limita a 2 (não enxuga o que não está travado por teste
 11. Sem tamanho sagrado, mas com direção: função acima de ~50 linhas ou com muitos desvios aninhados é candidata a dividir. Arquivo novo só se não couber num existente.
 12. Primeiro correto e claro, depois rápido. Otimize só com evidência concreta (query em loop, await serial que podia ser paralelo). Nada de otimização especulativa.
 13. Comentário só para o "porquê" não óbvio (regra fiscal, decisão, workaround). Se o código precisa de comentário para ser entendido, simplifique o código.
+14. **Mapa visual do harness obrigatório:** Ao criar, apagar, renomear ou mover qualquer peça do harness ou da aplicação (`src/agente/**`, função, prompt, ferramenta, fluxo, configuração), atualize `harness-map.json` e rode `node scripts/atualizar-mapa.mjs` na mesma mudança. Mudança sem o mapa atualizado não está pronta.

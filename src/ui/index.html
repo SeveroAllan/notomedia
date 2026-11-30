@@ -10,7 +10,8 @@
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@100..900&display=swap" rel="stylesheet">
   <style>
     :root {
-      --bg: #F4F4F5;
+      --bg: #FFFFFF;
+      --surface: #F4F4F5;
       --text: #121C22;
       --text-secondary: rgba(18, 28, 34, 0.72);
       --text-muted: rgba(18, 28, 34, 0.45);
@@ -58,6 +59,7 @@
       font-optical-sizing: auto;
       -webkit-font-smoothing: antialiased;
       -moz-osx-font-smoothing: grayscale;
+      -webkit-tap-highlight-color: transparent;
     }
 
     input, button, select, textarea {
@@ -135,7 +137,7 @@
     .phone-input-wrapper {
       width: 100%;
       height: 58px;
-      background: #FFFFFF;
+      background: var(--surface);
       border: none;
       border-radius: 12px; /* radium médio não 100% */
       display: flex;
@@ -143,12 +145,11 @@
       padding: 0 1.25rem;
       gap: 0.85rem;
       box-sizing: border-box;
-      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
-      transition: box-shadow 0.2s ease;
     }
 
     .phone-input-wrapper:focus-within {
-      box-shadow: 0 0 0 2px var(--primary), 0 1px 3px rgba(0, 0, 0, 0.05);
+      outline: none;
+      border: none;
     }
 
     .flag-icon-container {
@@ -163,7 +164,7 @@
       height: 18px;
       border-radius: 2px;
       object-fit: cover;
-      box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.12);
+      border: 1px solid rgba(0, 0, 0, 0.1);
       display: block;
     }
 
@@ -258,7 +259,7 @@
       color: #121C22;
     }
 
-    .hidden {
+    .hidden, [hidden] {
       display: none !important;
     }
 
@@ -275,16 +276,15 @@
       height: 58px;
       text-align: center;
       color: var(--text);
-      background: #FFFFFF;
+      background: var(--surface);
       border: none;
       border-radius: 12px; /* radium médio não 100% */
       outline: none;
-      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
-      transition: box-shadow 0.15s ease;
     }
 
     .otp-inputs input:focus {
-      box-shadow: 0 0 0 2px var(--primary), 0 1px 3px rgba(0, 0, 0, 0.05);
+      outline: none;
+      border: none;
     }
 
     .btn-link {
@@ -341,36 +341,35 @@
       width: 100%;
       height: 58px;
       padding: 0 1.25rem;
-      background: #FFFFFF;
+      background: var(--surface);
       border: none;
       border-radius: 12px; /* radium médio não 100% */
       font-family: inherit;
       color: var(--text);
       outline: none;
       box-sizing: border-box;
-      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
-      transition: box-shadow 0.2s ease;
       text-align: left;
     }
 
     .input-text:focus {
-      box-shadow: 0 0 0 2px var(--primary), 0 1px 3px rgba(0, 0, 0, 0.05);
+      outline: none;
+      border: none;
     }
 
     .drop-zone {
       width: 100%;
-      border: 1px dashed var(--border-line);
-      border-radius: 20px;
-      padding: 2rem 1.25rem;
+      border: 1.5px dashed rgba(18, 28, 34, 0.2);
+      border-radius: 12px;
+      padding: 1.5rem 1.25rem;
       text-align: center;
       cursor: pointer;
-      background: #FFFFFF;
-      transition: background-color 0.2s ease, border-color 0.2s ease;
+      background: var(--surface);
+      transition: border-color 0.2s ease;
       box-sizing: border-box;
     }
 
     .drop-zone:hover {
-      background: #FAF8F5;
+      border-color: var(--primary);
     }
 
     .drop-zone .icon {
@@ -395,11 +394,62 @@
 
     .params-card {
       width: 100%;
-      background: #FFFFFF;
-      border: 1px solid var(--border-line);
-      border-radius: 20px;
+      background: var(--surface);
+      border: none;
+      border-radius: 12px;
       padding: 1.25rem;
       box-sizing: border-box;
+    }
+
+    .agenda-escolha-grid {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+    }
+
+    .agenda-escolha-btn {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 0.2rem;
+      padding: 0.95rem 1.1rem;
+      background: var(--surface);
+      border: 1.5px solid rgba(18, 28, 34, 0.1);
+      border-radius: 12px;
+      text-align: left;
+      cursor: pointer;
+      font-family: inherit;
+      color: var(--text);
+      transition: border-color 0.16s ease, background-color 0.16s ease;
+    }
+
+    .agenda-escolha-btn:hover {
+      border-color: var(--primary);
+      background: #ffffff;
+    }
+
+    .agenda-escolha-btn strong {
+      font-weight: 600;
+      font-size: 0.95rem;
+    }
+
+    .agenda-escolha-btn span {
+      color: var(--text-muted);
+      font-size: 0.85rem;
+    }
+
+    .agenda-escolha-btn--destaque {
+      border-color: rgba(18, 28, 34, 0.2);
+    }
+
+    .agenda-outro-box {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+      margin-top: 0.25rem;
     }
 
     .param-item {
@@ -428,10 +478,10 @@
       width: 220px;
       height: 220px;
       margin: 0.5rem auto 1rem auto;
-      background: #FFFFFF;
-      border: 1px solid var(--border-line);
-      border-radius: 20px;
-      padding: 12px;
+      background: var(--surface);
+      border: none;
+      border-radius: 16px;
+      padding: 14px;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -451,8 +501,8 @@
     }
 
     .code-box {
-      background: #FFFFFF;
-      border: 1px solid var(--border-line);
+      background: var(--surface);
+      border: none;
       padding: 0.85rem 1rem;
       border-radius: 12px;
       font-family: monospace;
@@ -633,8 +683,8 @@
 
     .input-data-field.is-editing,
     .input-data-field:not([readonly]) {
-      background: #FFFFFF;
-      box-shadow: 0 0 0 2px var(--primary), 0 1px 3px rgba(0, 0, 0, 0.05);
+      background: var(--surface);
+      box-shadow: none;
     }
 
     .btn-input-action {
@@ -1063,14 +1113,69 @@
     .cofre-logo { object-fit:cover; border-radius:10px; flex-shrink:0; }
     .cofre-provedor { display:flex;align-items:center;gap:12px; }
     .cofre-provedor h2,.cofre-provedor h3 { margin:0; }
-    .cofre-acoes { display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:18px 0; }
-    .cofre-dialog { box-sizing:border-box;width:min(480px,calc(100vw - 32px));max-height:90vh;overflow:auto;padding:28px;border:0;border-radius:16px;background:var(--bg-card,#fff);color:var(--text);font:inherit;box-shadow:0 12px 60px #0003; }
+    .cofre-acoes { display:flex;flex-direction:column;gap:0.75rem;align-items:center;margin:1.25rem 0 0;width:100%; }
+    .cofre-dialog { box-sizing:border-box;width:min(420px,calc(100vw - 32px));max-height:90vh;overflow:auto;padding:2rem 1.75rem;border:1px solid rgba(18,28,34,0.08);border-radius:16px;background:var(--bg);color:var(--text);font:inherit;box-shadow:none; }
     .cofre-dialog::backdrop { background:rgba(18,28,34,.48); }
-    .cofre-dialog form>label:not(.cofre-autorizacao) { display:block;margin:14px 0 6px; }
-    .cofre-dialog input.input-data-field { box-sizing:border-box;width:100%; }
-    .cofre-autorizacao { display:flex;align-items:flex-start;gap:10px;margin-top:18px; }
-    .cofre-autorizacao input { flex-shrink:0;margin-top:4px; }
+    .cofre-dialog form { display:flex;flex-direction:column;gap:1rem;width:100%;margin-top:1.25rem; }
+    .cofre-dialog label.field-label { display:block;margin:0 0 0.45rem; }
+    .cofre-dialog h2, .cofre-dialog .vault-subtitle { text-align:center !important;width:100%; }
+    .vault-site-header { display:flex;flex-direction:column;align-items:center;gap:0.65rem;width:100%;margin-bottom:1rem; }
+    .vault-favicon-wrap { position:relative;width:64px;height:64px;display:flex;align-items:center;justify-content:center; }
+    .vault-favicon-tile { width:64px;height:64px;border-radius:16px;background:var(--bg);border:1px solid rgba(18,28,34,0.1);display:flex;align-items:center;justify-content:center;overflow:hidden; }
+    .vault-favicon-img { width:36px;height:36px;object-fit:contain;border-radius:8px;display:block; }
+    .vault-favicon-fallback { font-size:20px;font-weight:600;color:var(--text); }
+    .vault-status-badge { position:absolute;right:-5px;bottom:-5px;width:24px;height:24px;border-radius:9999px;background:var(--primary);color:#FFFFFF;border:2.5px solid var(--bg);display:flex;align-items:center;justify-content:center; }
+    .vault-site-slug { font-size:var(--body-md-size);line-height:var(--body-md-line);color:var(--text-muted);font-weight:500;text-align:center; }
+    .vault-subtitle { color:var(--text-secondary);margin:0.35rem 0 1.25rem; }
+    .input-shell { position:relative;width:100%;height:58px;background:var(--surface);border:none;border-radius:12px;display:flex;align-items:center; }
+    .input-shell:focus-within { outline:none;border:none; }
+    .input-shell input { width:100%;height:100%;border:none;background:transparent !important;box-shadow:none !important;outline:none !important;padding:0 1.25rem;color:var(--text); }
+    .input-shell--senha input { padding-right:3.25rem; }
+    .input-shell--senha input::-ms-reveal, .input-shell--senha input::-ms-clear { display:none; }
+    button.btn-toggle-senha, button.btn-toggle-senha:hover, button.btn-toggle-senha:focus, button.btn-toggle-senha:focus-visible, button.btn-toggle-senha:active { position:absolute;right:6px;top:50%;transform:translateY(-50%);width:44px;height:44px;border:none;outline:none !important;background:transparent !important;color:var(--text-muted) !important;border-radius:10px;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0;box-shadow:none !important; }
+    button.btn-toggle-senha:hover { color:var(--text) !important; }
+    body p.consentimento-nota, .cofre-dialog p.consentimento-nota { width:100%;text-align:center !important;font-size:var(--body-sm-size);line-height:var(--body-sm-line);color:var(--text-muted);margin:0; }
+    p.consentimento-nota a { color:var(--text-secondary);text-decoration:underline;text-underline-offset:2px; }
+    p.consentimento-nota a:hover { color:var(--text); }
     #cofreMensagem,#cofreCardMensagem,#cofreAmplimedMensagem { color:#b42318; }
+    /* Experiência enxuta de 2 telas: Login/OTP → Conectar WhatsApp → Continue pelo WhatsApp. */
+    #tabsNavigation, .painel-layout { display: none !important; }
+    .wa-conectado-card {
+      width: 100%;
+      max-width: 380px;
+      margin: 1rem auto 0;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      text-align: left;
+      gap: 1.25rem;
+    }
+    .wa-conectado-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.45rem 0.9rem;
+      border-radius: 999px;
+      background: var(--surface);
+      color: var(--text);
+      font-size: var(--body-md-size);
+      font-weight: 500;
+    }
+    .wa-conectado-acoes {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+      margin-top: 0.5rem;
+    }
+    .wa-conectado-links {
+      width: 100%;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 1rem;
+      margin-top: 0.25rem;
+    }
   </style>
 </head>
 <body class="onboarding-active">
@@ -1153,7 +1258,7 @@
       </form>
     </main>
 
-    <!-- PAINEL / ONBOARDING SEQUENCIAL (APÓS LOGIN) -->
+    <!-- PAINEL / ACESSO: OTP → conectar WhatsApp → painel. Fiscal via conversa posteriormente. -->
     <section class="onboarding-card hidden" id="cardOnboarding">
       <!-- TABS DE NAVEGAÇÃO SEGMENTADAS (RADIUM 100%) -->
       <div class="tabs-wrapper hidden" id="tabsNavigation">
@@ -1196,31 +1301,74 @@
 
         <div class="field-wrapper hidden" id="senhaCertWrapper">
           <label class="field-label" for="inputSenhaCert">Senha do Certificado Digital</label>
-          <input type="password" id="inputSenhaCert" class="input-text" placeholder="Digite a senha do certificado A1" />
-          <p class="legal-disclaimer" id="consentimentoFiscalTexto" style="margin-top: 0.75rem;">Ao clicar no botão "Continuar" você concorda com os <a href="#" id="linkConsentimentoFiscal">termos de consentimento fiscal</a>.</p>
+          <div class="input-shell input-shell--senha">
+            <input type="password" id="inputSenhaCert" class="input-text" placeholder="Digite a senha do certificado A1" />
+            <button type="button" class="btn-toggle-senha" data-toggle-senha aria-label="Visualizar senha" aria-pressed="false">
+              <svg class="icone-olho-abrir" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+              <svg class="icone-olho-ocultar" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><path d="M9.9 4.24A10.9 10.9 0 0 1 12 4c6.4 0 10 8 10 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><path d="M10.73 5.08A10.4 10.4 0 0 1 12 5c6.4 0 10 7 10 7"/><path d="M6.61 6.61A13.5 13.5 0 0 0 2 12s3.6 7 10 7a9.7 9.7 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/></svg>
+            </button>
+          </div>
         </div>
 
-        <button type="button" class="btn-action" id="btnSalvarCertificado">
-          Continuar
-        </button>
+        <div class="cofre-acoes" style="margin-top: 0;">
+          <button type="button" class="btn-action" id="btnSalvarCertificado">
+            Continuar
+          </button>
+          <p class="consentimento-nota" id="consentimentoFiscalTexto">Ao clicar, você aceita <a href="/termos" id="linkConsentimentoFiscal">termos de consentimento</a></p>
+        </div>
       </div>
 
-      <!-- REVISÃO PROFISSIONAL: após A1 e antes do WhatsApp -->
+      <!-- Revisão profissional legada: não bloqueia nem antecede o pareamento inicial. -->
       <div id="stepProfissionalView" class="step-view hidden">
         <div id="revisaoProfissionalOnboarding" style="width:100%;"></div>
       </div>
 
-      <!-- ETAPA 4: WHATSAPP DO CONSULTÓRIO -->
+      <!-- PRIMEIRA ETAPA APÓS O OTP: QUAL AGENDA O CONSULTÓRIO USA -->
+      <div id="stepAgendaView" class="step-view hidden">
+        <div class="access-header">
+          <h2 class="access-title">Qual agenda você usa?</h2>
+          <p class="access-subtitle">
+            Escolha como o consultório organiza os atendimentos antes de conectar o WhatsApp. Assim o Noto prepara o canal certo para ler o histórico com segurança.
+          </p>
+        </div>
+
+        <div class="agenda-escolha-grid" id="agendaEscolhaGrid">
+          <button type="button" class="agenda-escolha-btn" data-agenda-fisica="false" data-agenda-nome="TribeMD">
+            <strong>TribeMD</strong>
+            <span>Agenda digital · conexão rápida pela Evolution</span>
+          </button>
+          <button type="button" class="agenda-escolha-btn" data-agenda-fisica="false" data-agenda-nome="Amplimed">
+            <strong>Amplimed</strong>
+            <span>Agenda digital · conexão rápida pela Evolution</span>
+          </button>
+          <button type="button" class="agenda-escolha-btn" data-agenda-outra="true">
+            <strong>iClinic / GestãoDS / Outra digital</strong>
+            <span>Outro software ou agenda online no consultório</span>
+          </button>
+          <button type="button" class="agenda-escolha-btn agenda-escolha-btn--destaque" data-agenda-fisica="true" data-agenda-nome="WhatsApp / Agenda física">
+            <strong>Não uso agenda digital (direto pelo WhatsApp / papel)</strong>
+            <span>Conecta pelo WhatsApp Web para ler conversas mais antigas</span>
+          </button>
+        </div>
+
+        <div id="boxOutraAgendaDigital" class="agenda-outro-box hidden">
+          <label class="field-label" for="inputNomeOutraAgenda">Qual agenda digital você usa?</label>
+          <input type="text" id="inputNomeOutraAgenda" class="input-text" placeholder="Ex.: iClinic, Feegow, Doctoralia..." maxlength="80" />
+          <button type="button" class="btn-action" id="btnConfirmarOutraAgenda">Continuar</button>
+        </div>
+      </div>
+
+      <!-- ETAPA DE CONEXÃO DO WHATSAPP -->
       <div id="step4View" class="step-view hidden">
         <div class="access-header">
-          <h2 class="access-title">Conectar WhatsApp</h2>
-          <p class="access-subtitle">
-            Conecte o número do seu consultório para ativar o disparo automático de notas.
+          <h2 class="access-title" id="step4Title">Conectar WhatsApp</h2>
+          <p class="access-subtitle" id="step4Subtitle">
+            Conecte seu WhatsApp para conversar com o Noto. Certificado e dados profissionais serão tratados depois, por conversa. A conexão não autoriza emissão de notas.
           </p>
         </div>
 
         <div id="loadingQr" class="hidden" style="text-align: left; padding: 1rem 0;">
-          <p class="body-md" style="color: var(--text-secondary);">Gerando conexão segura com a Evolution API...</p>
+          <p class="body-md" id="loadingQrText" style="color: var(--text-secondary);">Gerando conexão segura com a Evolution API...</p>
         </div>
 
         <div id="boxQrCode" class="hidden" style="width: 100%; display: flex; flex-direction: column; align-items: center; text-align: center;">
@@ -1236,25 +1384,48 @@
         </div>
 
         <div id="boxPairingCode" class="hidden" style="width: 100%; text-align: center;">
-          <p class="body-md" style="color: var(--text-secondary);">Digite este código de pareamento no WhatsApp:</p>
+          <p class="body-md" style="color: var(--text-secondary);">Digite o código exibido no WhatsApp. A tela avisa quando ele mudar.</p>
           <div class="pairing-code" id="txtPairingCode">----</div>
+          <p id="avisoCodigoPareamento" role="status" hidden>O código mudou. Toque em Consultar código atual antes de tentar de novo.</p>
           <p class="body-md" style="color: var(--text-muted); text-align: center;">
             WhatsApp &gt; Aparelhos conectados &gt; Conectar um aparelho &gt; Conectar com número de telefone
           </p>
         </div>
 
+        <p class="body-md" style="color: var(--text-muted);">
+          Antes de gerar o código, deixe o WhatsApp na tela de conectar com número de telefone. Se o código mudar ou for recusado, toque em Consultar código atual.
+        </p>
         <button type="button" class="btn-action" id="btnIniciarWhatsapp">
           <span id="btnIniciarWhatsappTxt">Gerar Conexão WhatsApp</span>
         </button>
         <button type="button" class="btn-link" id="btnConectarQr">Conectar por QR Code</button>
+        <button type="button" class="btn-link" id="btnAlterarAgendaWhatsapp">← Alterar agenda escolhida</button>
         <button type="button" class="btn-link" id="btnVoltarPainelWhatsapp" hidden>← Voltar ao painel</button>
       </div>
 
-      <!-- ETAPA 5: LIBERADO / PAINEL FINAL -->
+      <!-- ETAPA 5: WHATSAPP CONECTADO — CONTINUAÇÃO 100% PELO WHATSAPP -->
       <div id="step5View" class="step-view hidden">
         <div id="avisoConexaoWhatsappPainel" hidden>
-          <p>Confira a conexão do WhatsApp para retomar a emissão e a entrega das notas.</p>
+          <p>Confira a conexão para continuar conversando com o Noto.</p>
           <button type="button" class="btn-link" id="btnReconectarWhatsappPainel">Reconectar WhatsApp</button>
+        </div>
+        <div id="whatsappConectadoCard" class="wa-conectado-card">
+          <span class="wa-conectado-badge" id="whatsappConectadoBadge">✓ WhatsApp conectado</span>
+          <div class="access-header">
+            <h2 class="access-title">Continue pelo WhatsApp</h2>
+            <p class="access-subtitle">
+              Seu WhatsApp já está conectado ao Noto. A partir de agora, nossa inteligência artificial vai te chamar na conversa para conectar sua agenda, cadastrar os profissionais e salvar os certificados A1 pelos links seguros.
+            </p>
+          </div>
+          <div class="wa-conectado-acoes">
+            <a class="btn-action" id="btnAbrirWhatsappConectado" href="whatsapp://" style="text-decoration:none;color:#FFFFFF;">
+              Abrir conversa no WhatsApp
+            </a>
+            <div class="wa-conectado-links">
+              <button type="button" class="btn-link" id="btnReconectarWhatsappConectado">Reconectar WhatsApp</button>
+              <button type="button" class="btn-link" id="btnSairWhatsappConectado">Sair da conta</button>
+            </div>
+          </div>
         </div>
         <div class="painel-layout">
           <!-- LATERAL: CONTAMENU (230px) -->
@@ -1589,34 +1760,100 @@
   </div>
 
   <dialog id="modalCofre" class="cofre-dialog" aria-labelledby="tituloModalCofre">
-    <div class="cofre-provedor"><img class="cofre-logo" src="/assets/tribemd-logo.jpg" alt="" width="40" height="40"><h2 id="tituloModalCofre">Conectar TribeMD</h2></div>
-    <p>Informe seu acesso ao TribeMD. Ao salvar, seu e-mail e sua senha serão criptografados.</p>
-    <p>O Noto poderá ler sua agenda médica e os dados dos pacientes para preparar a emissão das notas fiscais. Esse acesso não altera dados no TribeMD nem emite notas por si só.</p>
+    <div class="vault-site-header">
+      <div class="vault-favicon-wrap">
+        <div class="vault-favicon-tile">
+          <img class="vault-favicon-img" src="/assets/tribemd-logo.jpg" alt="TribeMD" width="36" height="36">
+        </div>
+        <span class="vault-status-badge" id="badgeModalCofre" data-estado-cofre="pendente" aria-label="Não preenchido">
+          <svg class="vault-badge-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 6.8-2.8"/></svg>
+        </span>
+      </div>
+      <span class="vault-site-slug">app.tribemd.com</span>
+    </div>
+    <h2 id="tituloModalCofre">Conectar TribeMD</h2>
     <form id="formCofre">
-      <label for="cofreEmail">E-mail do TribeMD</label><input id="cofreEmail" name="email" class="input-data-field" type="email" autocomplete="off" maxlength="254" required>
-      <label for="cofreSenha">Senha do TribeMD</label><input id="cofreSenha" name="senha" class="input-data-field" type="password" autocomplete="new-password" maxlength="256" required>
-      <label class="cofre-autorizacao"><input name="autorizacao" type="checkbox" required>Autorizo o Noto a consultar minha agenda e os dados dos pacientes no TribeMD.</label>
+      <div class="field-wrapper">
+        <label class="field-label" for="cofreEmail">E-mail</label>
+        <div class="input-shell"><input id="cofreEmail" name="email" type="email" placeholder="seu@email.com" autocomplete="off" maxlength="254" required></div>
+      </div>
+      <div class="field-wrapper">
+        <label class="field-label" for="cofreSenha">Senha</label>
+        <div class="input-shell input-shell--senha">
+          <input id="cofreSenha" name="senha" type="password" placeholder="Digite sua senha" autocomplete="new-password" maxlength="256" required>
+          <button type="button" class="btn-toggle-senha" data-toggle-senha aria-label="Visualizar senha" aria-pressed="false">
+            <svg class="icone-olho-abrir" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+            <svg class="icone-olho-ocultar" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><path d="M9.9 4.24A10.9 10.9 0 0 1 12 4c6.4 0 10 8 10 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><path d="M10.73 5.08A10.4 10.4 0 0 1 12 5c6.4 0 10 7 10 7"/><path d="M6.61 6.61A13.5 13.5 0 0 0 2 12s3.6 7 10 7a9.7 9.7 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/></svg>
+          </button>
+        </div>
+      </div>
       <p id="cofreModalMensagem" role="status"></p>
-      <div class="cofre-acoes"><button id="cofreSalvar" class="btn-action" type="submit">Salvar e conectar</button><button id="fecharModalCofre" class="btn-link" type="button">Cancelar</button></div>
+      <div class="cofre-acoes">
+        <button id="cofreSalvar" class="btn-action" type="submit">Salvar e conectar</button>
+        <p class="consentimento-nota">Ao clicar, você aceita <a href="/termos" target="_blank" rel="noopener">termos de consentimento</a></p>
+        <button id="fecharModalCofre" class="btn-link" type="button">Cancelar</button>
+      </div>
     </form>
   </dialog>
   <dialog id="modalExcluirCofre" class="cofre-dialog" aria-labelledby="tituloExcluirCofre">
     <h2 id="tituloExcluirCofre">Excluir TribeMD do cofre?</h2>
-    <p>O acesso será interrompido e o e-mail, a senha e a sessão salvos serão apagados. Para conectar novamente, você precisará informar as credenciais.</p>
+    <p class="vault-subtitle">O acesso será interrompido e o e-mail, a senha e a sessão salvos serão apagados. Para conectar novamente, você precisará informar as credenciais.</p>
     <div class="cofre-acoes"><button id="confirmarExcluirCofre" class="btn-action" type="button">Excluir acesso</button><button id="cancelarExcluirCofre" class="btn-link" type="button">Cancelar</button></div>
   </dialog>
   <dialog id="modalCofreAmplimed" class="cofre-dialog" aria-labelledby="tituloModalCofreAmplimed">
-    <div class="cofre-provedor"><h2 id="tituloModalCofreAmplimed">Conectar Amplimed</h2></div>
-    <p>Informe seu acesso ao Amplimed. Ao salvar, seu e-mail e sua senha serão criptografados.</p>
-    <p>O Noto só lê sua agenda para conferir consultas. Esse acesso não altera nada no Amplimed nem emite notas por si só.</p>
+    <div class="vault-site-header">
+      <div class="vault-favicon-wrap">
+        <div class="vault-favicon-tile">
+          <img class="vault-favicon-img" src="https://www.google.com/s2/favicons?domain=app.amplimed.com.br&sz=128" alt="Amplimed" width="36" height="36" referrerpolicy="no-referrer" onerror="this.hidden=true;if(this.nextElementSibling)this.nextElementSibling.hidden=false">
+          <span class="vault-favicon-fallback" hidden>AM</span>
+        </div>
+        <span class="vault-status-badge" id="badgeModalCofreAmplimed" data-estado-cofre="pendente" aria-label="Não preenchido">
+          <svg class="vault-badge-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 6.8-2.8"/></svg>
+        </span>
+      </div>
+      <span class="vault-site-slug">app.amplimed.com.br</span>
+    </div>
+    <h2 id="tituloModalCofreAmplimed">Conectar Amplimed</h2>
     <form id="formCofreAmplimed">
-      <label for="cofreAmplimedEmail">E-mail ou usuário do Amplimed</label><input id="cofreAmplimedEmail" name="email" class="input-data-field" type="text" autocomplete="off" maxlength="254" required>
-      <label for="cofreAmplimedSenha">Senha do Amplimed</label><input id="cofreAmplimedSenha" name="senha" class="input-data-field" type="password" autocomplete="new-password" maxlength="256" required>
-      <label class="cofre-autorizacao"><input name="autorizacao" type="checkbox" required>Autorizo o Noto a consultar minha agenda no Amplimed, somente leitura.</label>
+      <div class="field-wrapper">
+        <label class="field-label" for="cofreAmplimedEmail">E-mail ou usuário</label>
+        <div class="input-shell"><input id="cofreAmplimedEmail" name="email" type="text" placeholder="E-mail ou usuário" autocomplete="off" maxlength="254" required></div>
+      </div>
+      <div class="field-wrapper">
+        <label class="field-label" for="cofreAmplimedSenha">Senha</label>
+        <div class="input-shell input-shell--senha">
+          <input id="cofreAmplimedSenha" name="senha" type="password" placeholder="Digite sua senha" autocomplete="new-password" maxlength="256" required>
+          <button type="button" class="btn-toggle-senha" data-toggle-senha aria-label="Visualizar senha" aria-pressed="false">
+            <svg class="icone-olho-abrir" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+            <svg class="icone-olho-ocultar" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><path d="M9.9 4.24A10.9 10.9 0 0 1 12 4c6.4 0 10 8 10 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><path d="M10.73 5.08A10.4 10.4 0 0 1 12 5c6.4 0 10 7 10 7"/><path d="M6.61 6.61A13.5 13.5 0 0 0 2 12s3.6 7 10 7a9.7 9.7 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/></svg>
+          </button>
+        </div>
+      </div>
       <p id="cofreAmplimedModalMensagem" role="status"></p>
-      <div class="cofre-acoes"><button class="btn-action" type="submit">Salvar e conectar</button><button id="fecharModalCofreAmplimed" class="btn-link" type="button">Cancelar</button></div>
+      <div class="cofre-acoes">
+        <button class="btn-action" type="submit">Salvar e conectar</button>
+        <p class="consentimento-nota">Ao clicar, você aceita <a href="/termos" target="_blank" rel="noopener">termos de consentimento</a></p>
+        <button id="fecharModalCofreAmplimed" class="btn-link" type="button">Cancelar</button>
+      </div>
     </form>
   </dialog>
+  <script>
+    document.addEventListener('click', (ev) => {
+      const btn = ev.target && ev.target.closest ? ev.target.closest('[data-toggle-senha]') : null;
+      if (!btn) return;
+      const shell = btn.closest('.input-shell--senha');
+      const input = shell ? shell.querySelector('input') : null;
+      if (!input) return;
+      const visivel = input.type === 'text';
+      input.type = visivel ? 'password' : 'text';
+      btn.setAttribute('aria-pressed', String(!visivel));
+      btn.setAttribute('aria-label', visivel ? 'Visualizar senha' : 'Ocultar senha');
+      const abrir = btn.querySelector('.icone-olho-abrir');
+      const ocultar = btn.querySelector('.icone-olho-ocultar');
+      if (abrir) { if (!visivel) abrir.setAttribute('hidden', ''); else abrir.removeAttribute('hidden'); }
+      if (ocultar) { if (visivel) ocultar.setAttribute('hidden', ''); else ocultar.removeAttribute('hidden'); }
+    });
+  </script>
   <script src="/assets/cofre.js"></script>
   <script src="/assets/cofre-amplimed.js"></script>
   <script>
@@ -1628,6 +1865,7 @@
       else localStorage.removeItem('notomed_sessao');
     } catch { localStorage.removeItem('notomed_sessao'); }
     const medicoIdAlvoUrl = new URLSearchParams(window.location.search).get('medicoId');
+    const certificadoSolicitadoUrl = new URLSearchParams(window.location.search).get('etapa') === 'certificado';
     const medicoIdSelecionado = () => medicoIdAlvoUrl || sessaoAtual?.usuario?.medicoId || sessaoAtual?.usuario?.usuarioId || null;
     let certArquivoBase64 = '';
     let certNomeArquivo = '';
@@ -1652,6 +1890,7 @@
     const alertOnboarding = document.getElementById('alertOnboarding');
     const step2View = document.getElementById('step2View');
     const step3View = document.getElementById('step3View');
+    const stepAgendaView = document.getElementById('stepAgendaView');
     const step4View = document.getElementById('step4View');
     const stepProfissionalView = document.getElementById('stepProfissionalView');
     const step5View = document.getElementById('step5View');
@@ -1931,18 +2170,41 @@
       }
     }
 
+    function aplicarContextoCanalStep4(status) {
+      const viaWeb = status?.canalWhatsapp === 'whatsapp_web';
+      const elTitulo = document.getElementById('step4Title');
+      const elSub = document.getElementById('step4Subtitle');
+      const elLoading = document.getElementById('loadingQrText');
+      const btnAlterarAgenda = document.getElementById('btnAlterarAgendaWhatsapp');
+      if (elTitulo) elTitulo.textContent = viaWeb ? 'Conectar WhatsApp Web' : 'Conectar WhatsApp';
+      if (elSub) {
+        elSub.textContent = viaWeb
+          ? 'Como seu consultório atende direto pelo WhatsApp, conectamos pelo navegador seguro para ler também conversas e comprovantes mais antigos.'
+          : 'Conecte seu WhatsApp para conversar com o Noto. Certificado e dados profissionais serão tratados depois, por conversa. A conexão não autoriza emissão de notas.';
+      }
+      if (elLoading) {
+        elLoading.textContent = viaWeb
+          ? 'Preparando navegador seguro do WhatsApp Web...'
+          : 'Gerando conexão segura com a Evolution API...';
+      }
+      if (btnAlterarAgenda) btnAlterarAgenda.hidden = Boolean(whatsappJaVinculado);
+    }
+
     function renderizarPassos(status) {
       const p = status.passos;
-      whatsappJaVinculado = p.passo4WhatsappVinculado ?? p.passo4WhatsappConectado;
+      whatsappJaVinculado = Boolean(p.passo4WhatsappVinculado || p.passo4WhatsappConectado);
       document.getElementById('avisoConexaoWhatsappPainel').hidden = !whatsappJaVinculado || p.passo4WhatsappConectado;
       document.getElementById('btnVoltarPainelWhatsapp').hidden = !whatsappJaVinculado;
+      aplicarContextoCanalStep4(status);
       document.getElementById('resumoNomeMedico').textContent = p.passo1Nome ? status.nomeUsuario : 'Preencha na Conta';
       document.getElementById('statusFiscalPainel').textContent = p.passo2FiscalConfirmado ? 'CONFIRMADO' : 'PENDENTE';
       document.getElementById('mensagemPainel').textContent = status.liberadoParaEmitir
         ? 'Você já pode emitir notas fiscais pelo WhatsApp.'
-        : 'Seu WhatsApp está conectado. Confira as pendências fiscais na opção Conta para liberar a emissão.';
-      if (!p.passo3CertificadoValido) mostrarPasso(3);
-      else if (!p.passoProfissionalAprovado) mostrarPasso('profissional');
+        : 'Seu WhatsApp está conectado. O Noto poderá orientar a configuração profissional e fiscal pela conversa. A emissão permanece bloqueada até as confirmações necessárias.';
+      // Primeira jornada: OTP → escolha da agenda → pareamento → painel. Nunca exige A1/CRM para conectar.
+      // Uma vinculação já feita não volta ao certificado após recarregar ou reconectar.
+      if (medicoIdAlvoUrl && certificadoSolicitadoUrl) mostrarPasso(3);
+      else if (!whatsappJaVinculado && status.agendaInicialInformada === false) mostrarPasso('agenda');
       else if (!whatsappJaVinculado) mostrarPasso(4);
       else mostrarPasso(5);
     }
@@ -1958,9 +2220,10 @@
         pararPollingConexao();
       }
       posicionarRevisaoProfissional(passoNum === 'profissional');
-      [step3View, stepProfissionalView, step4View, step5View].forEach(v => v.classList.add('hidden'));
+      [step3View, stepProfissionalView, stepAgendaView, step4View, step5View].forEach(v => v && v.classList.add('hidden'));
 
       if (passoNum === 3) step3View.classList.remove('hidden');
+      if (passoNum === 'agenda') stepAgendaView.classList.remove('hidden');
       if (passoNum === 'profissional') {
         stepProfissionalView.classList.remove('hidden');
         iniciarRevisaoProfissional();
@@ -2018,9 +2281,9 @@
       renderizarParametrosFiscais(parametros);
     }
     const catalogoNovosParametros = {
-      aliquotaIss: { nome: 'Alíquota de ISS (%)', tipo: 'number', step: '0.01', placeholder: 'Ex: 2.00', min: 0, max: 9.99, padrao: 2.00 },
-      serieDps: { nome: 'Série da DPS', tipo: 'text', placeholder: 'Ex: 1', padrao: '1' },
-      proximoNumeroDps: { nome: 'Próximo número da DPS', tipo: 'number', placeholder: 'Ex: 1', min: 1, padrao: 1 },
+      aliquotaIss: { nome: 'Alíquota de ISS (%)', tipo: 'number', step: '0.01', placeholder: 'Ex: 2.00', min: 0, max: 9.99 },
+      serieDps: { nome: 'Série da DPS', tipo: 'text', placeholder: 'Ex: 1' },
+      proximoNumeroDps: { nome: 'Próximo número da DPS', tipo: 'number', placeholder: 'Ex: 1', min: 1 },
       regimeEspecialTributacao: { nome: 'Regime especial de tributação', tipo: 'select', opcoes: [
         { valor: '0', texto: '0 - Nenhum / Operação normal' },
         { valor: '1', texto: '1 - Microempresa municipal' },
@@ -2029,7 +2292,7 @@
         { valor: '4', texto: '4 - Cooperativa' },
         { valor: '5', texto: '5 - Microempresário individual' },
         { valor: '6', texto: '6 - Microempresa e EPP' }
-      ], padrao: '0' },
+      ] },
       cstPisCofins: { nome: 'CST de PIS/COFINS', tipo: 'select', opcoes: [
         { valor: '00', texto: '00 - Tributável alíquota básica' },
         { valor: '01', texto: '01 - Operação tributável alíquota básica' },
@@ -2039,15 +2302,15 @@
         { valor: '07', texto: '07 - Isenta' },
         { valor: '08', texto: '08 - Sem incidência' },
         { valor: '09', texto: '09 - Com suspensão' }
-      ], padrao: '08' },
+      ] },
       regimeApuracaoSn: { nome: 'Regime de apuração do Simples', tipo: 'select', opcoes: [
         { valor: 'regime_1', texto: 'Regime 1 - Competência' },
         { valor: 'regime_2', texto: 'Regime 2 - Caixa' }
-      ], padrao: 'regime_1' },
+      ] },
       vigenciaFim: { nome: 'Vigência final', tipo: 'date', padrao: '' },
-      percentualTotTribSN: { nome: 'Tributos do Simples (%)', tipo: 'number', step: '0.01', min: 0, max: 100, placeholder: 'Ex: 6.00', padrao: 6.00 },
-      'pisCofinsCalculo.aliquotaPis': { nome: 'Alíquota de PIS (%)', tipo: 'number', step: '0.01', min: 0, max: 99.99, placeholder: 'Ex: 0.65', padrao: 0.65 },
-      'pisCofinsCalculo.aliquotaCofins': { nome: 'Alíquota de COFINS (%)', tipo: 'number', step: '0.01', min: 0, max: 99.99, placeholder: 'Ex: 3.00', padrao: 3.00 }
+      percentualTotTribSN: { nome: 'Tributos do Simples (%)', tipo: 'number', step: '0.01', min: 0, max: 100, placeholder: 'Ex: 6.00' },
+      'pisCofinsCalculo.aliquotaPis': { nome: 'Alíquota de PIS (%)', tipo: 'number', step: '0.01', min: 0, max: 99.99, placeholder: 'Ex: 0.65' },
+      'pisCofinsCalculo.aliquotaCofins': { nome: 'Alíquota de COFINS (%)', tipo: 'number', step: '0.01', min: 0, max: 99.99, placeholder: 'Ex: 3.00' }
     };
     function atualizarOpcoesNovoParametro() {
       const select = document.getElementById('selectNovoParametroFiscal');
@@ -2078,6 +2341,14 @@
       if (config.tipo === 'select') {
         inputEl = document.createElement('select');
         inputEl.setAttribute('aria-label', config.nome);
+        if (valorInicial == null && config.padrao == null) {
+          const vazio = document.createElement('option');
+          vazio.value = '';
+          vazio.textContent = 'Selecione uma opção...';
+          vazio.selected = true;
+          vazio.disabled = true;
+          inputEl.append(vazio);
+        }
         for (const op of config.opcoes) {
           const opt = document.createElement('option');
           opt.value = op.valor;
@@ -2085,7 +2356,7 @@
           if (op.valor === String(valorInicial ?? config.padrao)) opt.selected = true;
           inputEl.append(opt);
         }
-        inputEl.value = String(valorInicial ?? config.padrao);
+        inputEl.value = String(valorInicial ?? config.padrao ?? '');
       } else {
         inputEl = document.createElement('input');
         inputEl.type = config.tipo;
@@ -2094,7 +2365,7 @@
         if (config.max !== undefined) inputEl.max = String(config.max);
         if (config.placeholder) inputEl.placeholder = config.placeholder;
         inputEl.setAttribute('aria-label', config.nome);
-        inputEl.value = valorInicial !== undefined ? String(valorInicial) : (config.padrao !== '' ? String(config.padrao) : '');
+        inputEl.value = valorInicial != null ? String(valorInicial) : (config.padrao == null ? '' : String(config.padrao));
       }
       inputEl.required = true;
       const remover = document.createElement('button');
@@ -2205,7 +2476,7 @@
       try {
         const medicoId = sessaoAtual.usuario.medicoId || sessaoAtual.usuario.usuarioId;
         const res = await fetch('/api/onboarding/confirmar-fiscal', { method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + sessaoAtual.tokenAcesso },
           body: JSON.stringify({ medicoId, referenciaHash: referenciaFiscalAtual.hash, usarReferencia: true }) });
         const data = await res.json();
         if (!res.ok || !data.ok) throw new Error(data.detalhe || 'Não foi possível confirmar os parâmetros. Tente novamente.');
@@ -2240,7 +2511,7 @@
         if (serieDpsValor !== undefined) payload.serieDps = serieDpsValor;
         if (proximoNumeroDpsValor !== undefined) payload.proximoNumeroDps = proximoNumeroDpsValor;
         if (aliquotaIssValor !== undefined) payload.aliquotaIss = aliquotaIssValor;
-        const res = await fetch('/api/onboarding/confirmar-fiscal', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        const res = await fetch('/api/onboarding/confirmar-fiscal', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + sessaoAtual.tokenAcesso },
           body: JSON.stringify(payload) });
         const data = await res.json();
         if (!res.ok || !data.ok) throw new Error(data.detalhe || 'Não foi possível salvar. Confira os parâmetros e tente novamente.');
@@ -2265,7 +2536,7 @@
       try {
         const medicoId = sessaoAtual.usuario.medicoId || sessaoAtual.usuario.usuarioId;
         const res = await fetch('/api/onboarding/buscar-referencia', { method: 'POST',
-          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ medicoId }) });
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + sessaoAtual.tokenAcesso }, body: JSON.stringify({ medicoId }) });
         const data = await res.json();
         if (!res.ok || !data.ok) throw new Error(data.detalhe || 'Não conseguimos buscar sua nota agora. Tente novamente mais tarde.');
         exibirPreviewFiscal(data);
@@ -2280,7 +2551,7 @@
       btn.disabled = true;
       try {
         const medicoId = sessaoAtual.usuario.medicoId || sessaoAtual.usuario.usuarioId;
-        const res = await fetch('/api/onboarding/xml', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        const res = await fetch('/api/onboarding/xml', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + sessaoAtual.tokenAcesso },
           body: JSON.stringify({ medicoId, xmlString: await arquivo.text() }) });
         const data = await res.json();
         if (!res.ok || !data.ok) throw new Error(data.detalhe || 'Não foi possível importar o XML. Tente novamente.');
@@ -2374,6 +2645,7 @@
     let modoConexaoWhatsapp = 'codigo';
     let renovarQrAutomaticamente = false;
     let conexaoWhatsappEmAndamento = false;
+    let codigoPareamentoExibido = null;
 
     function pararPollingConexao() {
       if (pollingConexaoId) {
@@ -2383,9 +2655,18 @@
     }
 
     async function verificarStatusWhatsapp(medicoId) {
+      const exibido = codigoPareamentoExibido;
       try {
-        const res = await fetch(`/api/onboarding/whatsapp/status?medicoId=${medicoId}`);
+        const res = await fetch(`/api/onboarding/whatsapp/status?medicoId=${medicoId}`, {
+          headers: { Authorization: 'Bearer ' + sessaoAtual.tokenAcesso }
+        });
         const data = await res.json();
+        if (exibido && exibido === codigoPareamentoExibido && exibido.medicoId === medicoId &&
+            data.ok && data.revisaoCodigo && data.revisaoCodigo !== exibido.revisao &&
+            data.revisaoCodigo !== exibido.revisaoAntesDaConsulta) {
+          exibido.desatualizado = true;
+          document.getElementById('avisoCodigoPareamento').hidden = false;
+        }
         if (data.ok && data.conectado) {
           pararPollingConexao();
           const statusDiv = document.getElementById('statusEsperandoQr');
@@ -2403,6 +2684,9 @@
     let segundosDesdeUltimaConexao = 0;
 
     function exibirConexaoWhatsapp(data) {
+      const anterior = codigoPareamentoExibido;
+      codigoPareamentoExibido = null;
+      document.getElementById('avisoCodigoPareamento').hidden = true;
       document.getElementById('boxQrCode').classList.add('hidden');
       document.getElementById('boxPairingCode').classList.add('hidden');
       if (!data.ok) {
@@ -2420,9 +2704,17 @@
         return true;
       }
       if (data.pairingCode) {
+        if (data.revisaoCodigo) {
+          const desatualizado = anterior?.revisao === data.revisaoCodigo && anterior.desatualizado;
+          codigoPareamentoExibido = {
+            medicoId: data.medicoId, revisao: data.revisaoCodigo,
+            revisaoAntesDaConsulta: data.revisaoAntesDaConsulta, desatualizado
+          };
+          document.getElementById('avisoCodigoPareamento').hidden = !desatualizado;
+        }
         document.getElementById('txtPairingCode').textContent = data.pairingCode;
         document.getElementById('boxPairingCode').classList.remove('hidden');
-        document.getElementById('btnIniciarWhatsappTxt').textContent = 'Recarregar Código';
+        document.getElementById('btnIniciarWhatsappTxt').textContent = 'Consultar código atual';
         return true;
       }
       if (data.qrcodeBase64) {
@@ -2442,13 +2734,17 @@
       document.getElementById('btnIniciarWhatsapp').disabled = true;
       document.getElementById('btnConectarQr').disabled = true;
       try {
-        const res = await fetch('/api/onboarding/whatsapp/iniciar', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ medicoId, modoConexao: modoConexaoWhatsapp })
-        });
+        const consultarAtual = modoConexaoWhatsapp === 'codigo' && codigoPareamentoExibido?.medicoId === medicoId;
+        const headers = { Authorization: 'Bearer ' + sessaoAtual.tokenAcesso };
+        const res = consultarAtual
+          ? await fetch(`/api/onboarding/whatsapp/status?medicoId=${encodeURIComponent(medicoId)}&consultarCodigo=1`, { headers })
+          : await fetch('/api/onboarding/whatsapp/iniciar', {
+              method: 'POST',
+              headers: { ...headers, 'Content-Type': 'application/json' },
+              body: JSON.stringify({ medicoId, modoConexao: modoConexaoWhatsapp })
+            });
         const data = await res.json();
-        if (res.ok && data.ok && data.status === 'open') {
+        if (res.ok && data.ok && (data.status === 'open' || data.conectado)) {
           pararPollingConexao();
           await carregarFluxoOnboarding();
           return;
@@ -2522,7 +2818,9 @@
       const btn = document.getElementById('btnWhatsappPainel');
       const status = document.getElementById('whatsappPainelStatus');
       try {
-        const res = await fetch('/api/whatsapp/status', {
+        const medicoId = medicoIdSelecionado();
+        if (!medicoId) throw Error('Médico não identificado');
+        const res = await fetch('/api/whatsapp/status?medicoId=' + encodeURIComponent(medicoId), {
           headers: { Authorization: 'Bearer ' + sessao.tokenAcesso },
           cache: 'no-store', signal: AbortSignal.timeout(10000)
         });
@@ -2532,7 +2830,9 @@
         btn.textContent = data.conectado ? 'Conectado' : 'Conectar';
         btn.disabled = data.conectado;
         btn.classList.toggle('is-connected', data.conectado);
-        status.textContent = data.conectado ? 'Seu WhatsApp está conectado.' : 'WhatsApp desconectado. Conecte para retomar a emissão pela conversa.';
+        status.textContent = data.conectado ? 'Seu WhatsApp está conectado.' : 'WhatsApp desconectado. Reconecte para continuar conversando com o Noto.';
+        const badgeConectado = document.getElementById('whatsappConectadoBadge');
+        if (badgeConectado) badgeConectado.textContent = data.conectado ? '✓ WhatsApp conectado' : '⚠ WhatsApp desconectado';
         document.getElementById('avisoConexaoWhatsappPainel').hidden = !whatsappJaVinculado || data.conectado;
       } catch {
         if (geracao !== geracaoStatusWhatsapp || sessao !== sessaoAtual || !painelDisponivel) return;
@@ -2558,7 +2858,69 @@
     // FIM STATUS WHATSAPP
 
     document.getElementById('btnReconectarWhatsappPainel').addEventListener('click', () => mostrarPasso(4));
+    document.getElementById('btnReconectarWhatsappConectado')?.addEventListener('click', () => mostrarPasso(4));
+    document.getElementById('btnSairWhatsappConectado')?.addEventListener('click', efetuarLogout);
     document.getElementById('btnVoltarPainelWhatsapp').addEventListener('click', () => carregarFluxoOnboarding());
+
+    async function salvarAgendaInicialWeb(usaAgendaFisica, nomeAgenda) {
+      hideAlert(alertOnboarding);
+      const medicoId = medicoIdSelecionado();
+      if (!medicoId || !sessaoAtual?.tokenAcesso) {
+        showAlert('Sessão expirada. Faça login novamente.', true, alertOnboarding);
+        return;
+      }
+      const botoes = document.querySelectorAll('#agendaEscolhaGrid .agenda-escolha-btn, #btnConfirmarOutraAgenda');
+      botoes.forEach(b => { b.disabled = true; });
+      try {
+        const res = await fetch('/api/onboarding/agenda-inicial', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer ' + sessaoAtual.tokenAcesso
+          },
+          body: JSON.stringify({ medicoId, usaAgendaFisica, nomeAgenda })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          showAlert(data.detalhe || 'Não foi possível salvar sua escolha de agenda.', true, alertOnboarding);
+          return;
+        }
+        codigoPareamentoExibido = null;
+        document.getElementById('boxQrCode')?.classList.add('hidden');
+        document.getElementById('boxPairingCode')?.classList.add('hidden');
+        document.getElementById('btnIniciarWhatsappTxt').textContent = 'Gerar Conexão WhatsApp';
+        aplicarContextoCanalStep4(data);
+        mostrarPasso(4);
+      } catch {
+        showAlert('Erro ao salvar escolha de agenda. Tente novamente.', true, alertOnboarding);
+      } finally {
+        botoes.forEach(b => { b.disabled = false; });
+      }
+    }
+
+    document.querySelectorAll('#agendaEscolhaGrid .agenda-escolha-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (btn.dataset.agendaOutra === 'true') {
+          document.getElementById('boxOutraAgendaDigital')?.classList.remove('hidden');
+          document.getElementById('inputNomeOutraAgenda')?.focus();
+          return;
+        }
+        document.getElementById('boxOutraAgendaDigital')?.classList.add('hidden');
+        const usaFisica = btn.dataset.agendaFisica === 'true';
+        const nomeAgenda = btn.dataset.agendaNome || (usaFisica ? 'WhatsApp / Agenda física' : 'Agenda digital');
+        void salvarAgendaInicialWeb(usaFisica, nomeAgenda);
+      });
+    });
+
+    document.getElementById('btnConfirmarOutraAgenda')?.addEventListener('click', () => {
+      const digitado = document.getElementById('inputNomeOutraAgenda')?.value?.trim() || 'Agenda digital';
+      void salvarAgendaInicialWeb(false, digitado);
+    });
+
+    document.getElementById('btnAlterarAgendaWhatsapp')?.addEventListener('click', () => {
+      pararPollingConexao();
+      mostrarPasso('agenda');
+    });
 
     // --- FATURAMENTO / STRIPE BILLING ---
     // Notificações de retorno do Checkout Stripe
@@ -2917,7 +3279,7 @@
             payload[campo] = novoValor;
             const res = await fetch('/api/conta/perfil', {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + sessaoAtual.tokenAcesso },
               body: JSON.stringify(payload)
             });
             const data = await res.json();

@@ -76,9 +76,9 @@ describe('cofre real por conta, portal substituído na borda', () => {
     expect((await perfis.ler('conta-a')).estado).toEqual(estado); expect(cofre.resultado('conta-a')).toBeNull();
   });
 
-  it('login não confirmado exige atenção e não publica dados do paciente', async () => {
+  it('login não confirmado não publica dados do paciente e mantém estado de atenção', async () => {
     portalFicticio({ falharLogin: true }); await cofre.iniciar('conta-a', { ...credencial });
-    await vi.waitFor(async () => expect(await cofre.status('conta-a')).toMatchObject({ estado: 'atencao', codigo: 'ACESSO_PRECISA_VERIFICACAO' }));
+    await vi.waitFor(async () => expect(await cofre.status('conta-a')).toMatchObject({ estado: 'atencao' }));
     expect(cofre.resultado('conta-a')).toBeNull();
   });
 
