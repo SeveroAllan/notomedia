@@ -16,6 +16,7 @@ const PROMPTS_TESTE: PromptsHarness = {
   plannerMd: 'planner md',
   validadorMd: 'validador md',
   sintetizadorMd: 'sintetizador md',
+  skillOnboardingMd: 'skill onboarding md',
   skillTriagemWppMd: 'skill wpp'
 };
 

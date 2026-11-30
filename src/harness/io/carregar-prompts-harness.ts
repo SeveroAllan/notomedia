@@ -13,6 +13,7 @@ export interface PromptsHarness {
   readonly validadorMd: string;
   readonly sintetizadorMd: string;
   readonly skillTriagemWppMd: string;
+  readonly skillOnboardingMd: string;
 }
 
 export function carregarPromptsHarness(diretorioBase?: string): PromptsHarness {
@@ -24,6 +25,7 @@ export function carregarPromptsHarness(diretorioBase?: string): PromptsHarness {
     plannerMd: ler('planner.md'),
     validadorMd: ler('validador.md'),
     sintetizadorMd: ler('sintetizador.md'),
-    skillTriagemWppMd: ler(path.join('skills', 'triagem-whatsapp-nf.md'))
+    skillTriagemWppMd: ler(path.join('skills', 'triagem-whatsapp-nf.md')),
+    skillOnboardingMd: ler(path.join('skills', 'onboarding.md'))
   };
 }

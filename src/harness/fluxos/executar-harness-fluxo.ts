@@ -16,6 +16,7 @@ import { montarContextoContaParaSintetizador, montarContextoUsuarioParaPlanner }
 import { feedbackParaPrompt, planejarComValidacao } from '../regras/validador-plano.js';
 import { registrarTelemetria } from '../io/telemetria-harness.js';
 import { sinalizarInicioResposta, unirMensagens } from '../io/sinais-resposta.js';
+import { skillOnboardingSeNecessaria } from '../regras/skill-onboarding.js';
 import { escolherReacao } from '../regras/reacao-mensagem.js';
 import { saudacaoJaRespondida } from '../regras/saudacao-repetida.js';
 import { montarPromptPlannerJson } from '../regras/prompt-planner.js';
@@ -268,6 +269,7 @@ export async function executarHarnessFluxo(
         pedido_original: turno.texto_consolidado,
         memoria_recente: memoriaRecente,
         contexto_conta: contextoConta,
+        skill_onboarding: skillOnboardingSeNecessaria({ classificacao: planner.classificacao_assunto, conta: contextoConta, skillMd: prompts.skillOnboardingMd }),
         atribuicoes_imediatas: atribuicoesImediatas,
         subtarefas_em_andamento: planner.subtarefas.map(s => s.titulo),
         aguardando_confirmacao_hitl: false,
@@ -546,6 +548,7 @@ export async function executarHarnessFluxo(
       pedido_original: turno.texto_consolidado,
       pendencias_sem_satisfacao: pendenciasSemSatisfacao,
       saudacao_ja_respondida: saudacaoRepetida,
+      skill_onboarding: skillOnboardingSeNecessaria({ classificacao: planner.classificacao_assunto, conta: contextoConta, skillMd: prompts.skillOnboardingMd }),
       memoria_recente: memoriaRecente,
       contexto_conta: contextoConta,
       classificacao_assunto: planner.classificacao_assunto,
