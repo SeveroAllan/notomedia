@@ -61,6 +61,7 @@ function checagensComuns(p: PlannerDecisao, baloes: readonly string[], idsExtern
   }
   for (const a of p.atribuicoes ?? []) {
     if (a.destino === 'subagente' && !a.subtarefa_id) falhas.push(`atribuição ${a.id} para subagente sem subtarefa_id`);
+    if (a.subtarefa_id && a.destino !== 'subagente') falhas.push(`atribuição ${a.id} tem subtarefa_id mas destino ${a.destino} (deveria ser subagente)`);
     if (a.subtarefa_id && !ids.includes(a.subtarefa_id)) falhas.push(`atribuição ${a.id} aponta para subtarefa inexistente`);
   }
   return falhas;

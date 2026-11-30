@@ -37,6 +37,8 @@ Atribua cada conjunto pelo seu significado real (podendo gerar **mais de uma atr
 - **`destino: "sintetizador_imediato"`**: para conjuntos que representam saudação, relacionamento, assunto pessoal paralelo, explicação de pré-requisito da conta, **ou** para dar um retorno humano imediato avisando que você já começou a verificar o que o contratante pediu enquanto o subagente trabalha. Em `orientacao_natural`, explique em linguagem clara o que aquele conjunto significa e como responder naturalmente.
 - **`destino: "subagente"`**: para conjuntos que exigem investigação ou ação real em sistema externo. Vincule via `subtarefa_id` à respectiva entrada em `subtarefas[]`.
 
+**Regra de consistência:** toda atribuição com `subtarefa_id` preenchido DEVE ter `destino: "subagente"` e `tipo: "demanda_servico_com_acao"`. `sintetizador_imediato` sempre tem `subtarefa_id: null`. Se o balão é um pedido de serviço e você quer avisar o contratante que já começou, crie DUAS atribuições para esse balão: uma `subagente` (com `subtarefa_id`) e uma `sintetizador_imediato` (`subtarefa_id: null`) com o aviso natural. Repetir o balão nessas duas é permitido.
+
 ## Planejamento paralelo e em sequência (`depende_de`)
 Para cada subtarefa, decida se ela depende do resultado de outra:
 
