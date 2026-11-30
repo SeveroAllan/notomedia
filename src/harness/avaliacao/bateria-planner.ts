@@ -378,7 +378,7 @@ export interface ResultadoTurnoBateria {
   readonly baloes: readonly string[];
   readonly aprovado: boolean;
   readonly falhas: string[];
-  readonly resumo_plano: { modo: string; subtarefas: Array<{ id: string; permissoes: string[]; depende_de: string[] }>; destinos: string[] } | null;
+  readonly resumo_plano: { modo: string; subtarefas: Array<{ id: string; permissoes: string[]; depende_de: string[]; objetivo?: string }>; destinos: string[] } | null;
   readonly erro?: string;
   readonly duracao_ms: number;
 }
@@ -429,7 +429,7 @@ async function rodarCenario(c: Cenario, deps: DependenciasBateria): Promise<Resu
         falhas,
         resumo_plano: {
           modo: p.modo_execucao,
-          subtarefas: p.subtarefas.map(s => ({ id: s.id, permissoes: [...s.permissoes], depende_de: [...(s.depende_de ?? [])] })),
+          subtarefas: p.subtarefas.map(s => ({ id: s.id, permissoes: [...s.permissoes], depende_de: [...(s.depende_de ?? [])], objetivo: s.objetivo.slice(0, 300) })),
           destinos: (p.atribuicoes ?? []).map(a => a.destino)
         },
         duracao_ms: Date.now() - t0
