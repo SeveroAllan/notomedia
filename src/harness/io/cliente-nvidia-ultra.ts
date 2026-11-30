@@ -19,6 +19,8 @@ export interface RequisicaoModeloJson<T> {
   readonly userPrompt: string;
   readonly schema: ZodType<T>;
   readonly temperature?: number;
+  /** 'maximo': raciocínio completo (reasoning_effort high, orçamento e max_tokens no teto do modelo, timeout longo). Usado pelo Planner. */
+  readonly raciocinio?: 'maximo';
   readonly timeoutMs?: number;
 }
 
@@ -58,9 +60,12 @@ export function criarClienteNvidiaUltra(cfg: ConfigClienteNvidia): PortaModeloJs
         throw new Error(`Chave NVIDIA ausente para o modelo ${req.modelo}.`);
       }
 
-      const maxTokens = /ultra|mistral-large|deepseek|nemotron/i.test(req.modelo)
-        ? MAX_TOKENS_THINKING_PROFUNDO
-        : 4096;
+      const raciocinioMaximo = req.raciocinio === 'maximo';
+      const maxTokens = raciocinioMaximo
+        ? 32768
+        : /ultra|mistral-large|deepseek|nemotron/i.test(req.modelo)
+          ? MAX_TOKENS_THINKING_PROFUNDO
+          : 4096;
       const schemaJson = JSON.stringify(zodToJsonSchema(req.schema));
       const systemComSchema = `${req.systemPrompt}\n\n## Contrato JSON Obrigatório\nResponda exclusivamente com JSON válido obedecendo exatamente os nomes de campos deste JSON Schema:\n${schemaJson}`;
 
@@ -78,13 +83,15 @@ export function criarClienteNvidiaUltra(cfg: ConfigClienteNvidia): PortaModeloJs
               temperature: req.temperature ?? 0.2,
               max_tokens: maxTokens,
               response_format: { type: 'json_object' },
-              chat_template_kwargs: { thinking: false },
+              ...(raciocinioMaximo
+                ? { reasoning_effort: 'high', reasoning_budget: 32768 }
+                : { chat_template_kwargs: { thinking: false } }),
               messages: [
                 { role: 'system', content: systemComSchema },
                 { role: 'user', content: req.userPrompt }
               ]
             }),
-            signal: AbortSignal.timeout(req.timeoutMs ?? 60_000)
+            signal: AbortSignal.timeout(req.timeoutMs ?? (raciocinioMaximo ? 420_000 : 60_000))
           });
 
           if ((resp.status === 429 || resp.status >= 500) && tentativa < 3) {

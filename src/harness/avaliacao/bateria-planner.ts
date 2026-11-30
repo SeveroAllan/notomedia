@@ -9,6 +9,7 @@ import type { CheckpointerHarness, TrabalhoThread } from '../io/checkpointer-har
 import type { PortaModeloJson } from '../io/cliente-nvidia-ultra.js';
 import { CONTEXTO_USUARIO_HOMOLOGACAO, montarContextoUsuarioParaPlanner, type ContextoUsuario } from '../regras/contexto-usuario.js';
 import { montarPromptPlannerJson } from '../regras/prompt-planner.js';
+import { corrigirPlano, feedbackParaPrompt, planejarComValidacao, validarPlano } from '../regras/validador-plano.js';
 import { PlannerDecisaoSchema, type PlannerDecisao, type TurnoEntrada } from '../regras/harness-schemas.js';
 
 export interface TurnoCenario {
@@ -381,6 +382,11 @@ export interface ResultadoTurnoBateria {
   readonly resumo_plano: { modo: string; subtarefas: Array<{ id: string; permissoes: string[]; depende_de: string[]; objetivo?: string }>; destinos: string[] } | null;
   readonly erro?: string;
   readonly duracao_ms: number;
+  /** Plano bruto do modelo (1ª tentativa, sem validador) passou nas checagens do cenário? */
+  readonly aprovado_cru?: boolean;
+  readonly falhas_cru?: string[];
+  readonly tentativas?: number;
+  readonly plano_seguro?: boolean;
 }
 
 export interface ResultadoCenarioBateria {
@@ -388,6 +394,7 @@ export interface ResultadoCenarioBateria {
   readonly titulo: string;
   readonly aprovado: boolean;
   readonly turnos: ResultadoTurnoBateria[];
+  readonly rodada?: number;
 }
 
 export interface DependenciasBateria {
@@ -397,8 +404,8 @@ export interface DependenciasBateria {
   readonly checkpointer?: CheckpointerHarness;
 }
 
-async function rodarCenario(c: Cenario, deps: DependenciasBateria): Promise<ResultadoCenarioBateria> {
-  const threadId = `bateria:${c.id}`;
+async function rodarCenario(c: Cenario, deps: DependenciasBateria, rodada = 1): Promise<ResultadoCenarioBateria> {
+  const threadId = `bateria:${c.id}${rodada > 1 ? `#${rodada}` : ''}`;
   const resultados: ResultadoTurnoBateria[] = [];
   for (const [i, t] of c.turnos.entries()) {
     const t0 = Date.now();
@@ -419,9 +426,25 @@ async function rodarCenario(c: Cenario, deps: DependenciasBateria): Promise<Resu
       estadoTrabalho: agruparTrabalho(t.trabalho ?? [])
     });
     try {
-      const r = await deps.modelo.gerarJson({ modelo: deps.modeloNome, systemPrompt: deps.plannerMd, userPrompt: prompt, schema: PlannerDecisaoSchema });
-      const p: PlannerDecisao = PlannerDecisaoSchema.parse(r.dados);
-      const falhas = [...checagensComuns(p, t.baloes, idsExternos), ...t.verificar(p)];
+      const ctxContexto = montarContextoUsuarioParaPlanner(montarContexto(t.contexto));
+      const externos = (t.trabalho ?? []).map(w => ({ subtarefa_id: w.subtarefa_id, permissoes: w.permissoes, titulo: w.titulo, objetivo: w.objetivo }));
+      const ctxVal = { baloes: [...t.baloes], externos, contexto: ctxContexto };
+      const plan = await planejarComValidacao({
+        ctx: ctxVal,
+        gerar: async feedback => {
+          const r = await deps.modelo.gerarJson({
+            modelo: deps.modeloNome,
+            systemPrompt: deps.plannerMd,
+            userPrompt: prompt + (feedback.length > 0 ? `\n${feedbackParaPrompt(feedback)}` : ''),
+            schema: PlannerDecisaoSchema,
+            raciocinio: 'maximo'
+          });
+          return PlannerDecisaoSchema.parse(r.dados);
+        }
+      });
+      const p: PlannerDecisao = plan.plano;
+      const falhasCru = [...checagensComuns(plan.primeiroPlano, t.baloes, idsExternos), ...validarPlano(corrigirPlano(plan.primeiroPlano, ctxVal), ctxVal), ...t.verificar(plan.primeiroPlano)];
+      const falhas = [...validarPlano(p, ctxVal), ...t.verificar(p)];
       resultados.push({
         turno: i + 1,
         baloes: t.baloes,
@@ -432,7 +455,11 @@ async function rodarCenario(c: Cenario, deps: DependenciasBateria): Promise<Resu
           subtarefas: p.subtarefas.map(s => ({ id: s.id, permissoes: [...s.permissoes], depende_de: [...(s.depende_de ?? [])], objetivo: s.objetivo.slice(0, 300) })),
           destinos: (p.atribuicoes ?? []).map(a => a.destino)
         },
-        duracao_ms: Date.now() - t0
+        duracao_ms: Date.now() - t0,
+        aprovado_cru: falhasCru.length === 0,
+        falhas_cru: falhasCru,
+        tentativas: plan.tentativas,
+        plano_seguro: plan.plano_seguro
       });
       if (deps.checkpointer) {
         for (const b of t.baloes) deps.checkpointer.registrarMensagemMemoria(threadId, 'contratante', b);
@@ -450,20 +477,50 @@ async function rodarCenario(c: Cenario, deps: DependenciasBateria): Promise<Resu
       resultados.push({ turno: i + 1, baloes: t.baloes, aprovado: false, falhas: ['erro na chamada do modelo'], resumo_plano: null, erro: e instanceof Error ? e.message : String(e), duracao_ms: Date.now() - t0 });
     }
   }
-  return { id: c.id, titulo: c.titulo, aprovado: resultados.every(r => r.aprovado), turnos: resultados };
+  return { id: c.id, titulo: c.titulo, aprovado: resultados.every(r => r.aprovado), turnos: resultados, rodada };
 }
 
-export async function rodarBateriaPlanner(deps: DependenciasBateria, ids?: readonly string[], concorrencia = 3): Promise<ResultadoCenarioBateria[]> {
-  const alvo = CENARIOS.filter(c => !ids || ids.length === 0 || ids.includes(c.id));
+export async function rodarBateriaPlanner(deps: DependenciasBateria, ids?: readonly string[], concorrencia = 3, repeticoes = 1): Promise<ResultadoCenarioBateria[]> {
+  const base = CENARIOS.filter(c => !ids || ids.length === 0 || ids.includes(c.id));
+  const alvo = Array.from({ length: repeticoes }, (_, r) => base.map(c => ({ c, rodada: r + 1 }))).flat();
   const saida: ResultadoCenarioBateria[] = new Array(alvo.length);
   let prox = 0;
   await Promise.all(
     Array.from({ length: Math.min(concorrencia, alvo.length) }, async () => {
       while (prox < alvo.length) {
         const idx = prox++;
-        saida[idx] = await rodarCenario(alvo[idx]!, deps);
+        saida[idx] = await rodarCenario(alvo[idx]!.c, deps, alvo[idx]!.rodada);
       }
     })
   );
   return saida;
+}
+
+export interface TaxaCenario {
+  readonly id: string;
+  readonly rodadas: number;
+  /** Com o validador (resultado que o contratante realmente recebe). */
+  readonly aprovados_final: number;
+  /** Só o modelo, 1ª tentativa, sem validador. */
+  readonly aprovados_cru: number;
+  readonly planos_seguros: number;
+  readonly falhas_frequentes: string[];
+}
+
+export function resumirTaxas(res: readonly ResultadoCenarioBateria[]): TaxaCenario[] {
+  const ids = [...new Set(res.map(r => r.id))];
+  return ids.map(id => {
+    const rs = res.filter(r => r.id === id);
+    const turnos = rs.flatMap(r => r.turnos);
+    const cont = new Map<string, number>();
+    for (const t of turnos) for (const f of [...t.falhas, ...(t.falhas_cru ?? [])]) cont.set(f, (cont.get(f) ?? 0) + 1);
+    return {
+      id,
+      rodadas: rs.length,
+      aprovados_final: rs.filter(r => r.aprovado).length,
+      aprovados_cru: rs.filter(r => r.turnos.every(t => t.aprovado_cru ?? t.aprovado)).length,
+      planos_seguros: turnos.filter(t => t.plano_seguro).length,
+      falhas_frequentes: [...cont.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([f, n]) => `${n}x ${f}`)
+    };
+  });
 }

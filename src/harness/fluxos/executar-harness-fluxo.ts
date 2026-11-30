@@ -12,6 +12,7 @@
  */
 
 import { montarContextoUsuarioParaPlanner } from '../regras/contexto-usuario.js';
+import { feedbackParaPrompt, planejarComValidacao } from '../regras/validador-plano.js';
 import { montarPromptPlannerJson } from '../regras/prompt-planner.js';
 import {
   MODELO_NVIDIA_ULTRA,
@@ -25,7 +26,6 @@ import {
   SubagentResultadoSchema,
   ValidadorResultadoSchema,
   type AchadoNotaFiscal,
-  type BlocoIntencao,
   type EvidenciaAncora,
   type PlannerDecisao,
   type RespostaFinal,
@@ -107,17 +107,6 @@ function normalizarTextoBalao(texto: string): string {
  * Cobertura total: todo balão do turno precisa constar em alguma atribuição.
  * Retorna os textos dos balões que ficaram de fora.
  */
-function baloesSemAtribuicao(turno: TurnoEntrada, atribuicoes: readonly BlocoIntencao[]): string[] {
-  const referencias = atribuicoes.flatMap(a => a.mensagens_referentes.map(normalizarTextoBalao));
-  return turno.mensagens_acumuladas
-    .map(m => m.texto)
-    .filter(texto => {
-      const alvo = normalizarTextoBalao(texto);
-      if (!alvo) return false;
-      return !referencias.some(ref => ref === alvo || ref.includes(alvo) || alvo.includes(ref));
-    });
-}
-
 export async function executarHarnessFluxo(
   turno: TurnoEntrada,
   deps: DependenciasExecutarHarness
@@ -177,46 +166,27 @@ export async function executarHarnessFluxo(
     montarPromptPlannerJson({ turno, estadoConta, contextoUsuario, memoriaRecente, estadoTrabalho, baloesFaltantes });
 
   const tPlanner = Date.now();
-  let respPlanner = await modelo.gerarJson({
-    modelo: modeloPrincipal,
-    systemPrompt: prompts.plannerMd,
-    userPrompt: montarPromptPlanner([]),
-    schema: PlannerDecisaoSchema
-  });
-  let planner = respPlanner.dados;
-
-  // Cobertura total dos balões: uma nova chance ao Planner; se ainda faltar,
-  // cria atribuição de fallback para o sintetizador responder naturalmente.
-  if ((planner.atribuicoes ?? []).length > 0 || planner.subtarefas.length > 0) {
-    let faltantes = baloesSemAtribuicao(turno, planner.atribuicoes ?? []);
-    if (faltantes.length > 0) {
-      respPlanner = await modelo.gerarJson({
+  const externos = [
+    ...estadoTrabalho.em_andamento,
+    ...estadoTrabalho.concluido_aguardando_resposta,
+    ...estadoTrabalho.finalizado
+  ].map(t => ({ subtarefa_id: t.subtarefa_id, permissoes: t.permissoes, titulo: t.titulo, objetivo: t.objetivo }));
+  const ctxValidacao = { baloes: turno.mensagens_acumuladas.map(m => m.texto), externos, contexto: contextoUsuario };
+  // Validador determinístico: correção mecânica, rejeição com feedback e retry; plano seguro no limite.
+  const planejado = await planejarComValidacao({
+    ctx: ctxValidacao,
+    gerar: async feedback => {
+      const r = await modelo.gerarJson({
         modelo: modeloPrincipal,
         systemPrompt: prompts.plannerMd,
-        userPrompt: montarPromptPlanner(faltantes),
-        schema: PlannerDecisaoSchema
+        userPrompt: montarPromptPlanner([]) + (feedback.length > 0 ? `\n${feedbackParaPrompt(feedback)}` : ''),
+        schema: PlannerDecisaoSchema,
+        raciocinio: 'maximo'
       });
-      planner = respPlanner.dados;
-      faltantes = baloesSemAtribuicao(turno, planner.atribuicoes ?? []);
-      if (faltantes.length > 0) {
-        planner = {
-          ...planner,
-          atribuicoes: [
-            ...(planner.atribuicoes ?? []),
-            {
-              id: `atr-fallback-${Date.now()}`,
-              mensagens_referentes: faltantes,
-              tipo: 'saudacao_ou_relacionamento' as const,
-              destino: 'sintetizador_imediato' as const,
-              orientacao_natural:
-                'Balões sem atribuição clara no plano; responda naturalmente sem assumir pedido novo.',
-              subtarefa_id: null
-            }
-          ]
-        };
-      }
+      return r.dados;
     }
-  }
+  });
+  let planner = planejado.plano;
 
   const respostaDireta = planner.modo_execucao === 'responder_direto' || planner.subtarefas.length === 0;
   const atribuicoesImediatas = (planner.atribuicoes ?? []).filter(a => a.destino === 'sintetizador_imediato');

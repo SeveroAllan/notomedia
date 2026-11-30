@@ -24,7 +24,7 @@ import {
 import { lerArquivosDaEtapa } from './leitor-arquivos-etapa.js';
 import { executarHarnessFluxo, type DependenciasExecutarHarness } from '../fluxos/executar-harness-fluxo.js';
 import type { TurnoEntrada } from '../regras/harness-schemas.js';
-import { CENARIOS, rodarBateriaPlanner, type ResultadoCenarioBateria } from '../avaliacao/bateria-planner.js';
+import { CENARIOS, resumirTaxas, rodarBateriaPlanner, type ResultadoCenarioBateria, type TaxaCenario } from '../avaliacao/bateria-planner.js';
 
 export interface DependenciasRotasHarnessStudio {
   readonly checkpointer: CheckpointerHarness;
@@ -58,7 +58,7 @@ function lerBodyJson(req: http.IncomingMessage): Promise<Record<string, unknown>
   });
 }
 
-let estadoBateria: { rodando: boolean; iniciado_em?: string; finalizado_em?: string; erro?: string; resultados: ResultadoCenarioBateria[] } = {
+let estadoBateria: { rodando: boolean; iniciado_em?: string; finalizado_em?: string; erro?: string; resultados: ResultadoCenarioBateria[]; taxas?: TaxaCenario[] } = {
   rodando: false,
   resultados: []
 };
@@ -128,10 +128,12 @@ export function criarManipuladorRotasHarnessStudio(deps: DependenciasRotasHarnes
           modeloNome: deps.depsFluxo.modeloPlannerExecutor ?? 'nvidia/nemotron-3-ultra-550b-a55b',
           checkpointer: deps.checkpointer
         },
-        ids
+        ids,
+        4,
+        Math.min(10, Math.max(1, Number(body['repeticoes']) || 1))
       )
         .then(resultados => {
-          estadoBateria = { rodando: false, iniciado_em: estadoBateria.iniciado_em, finalizado_em: new Date().toISOString(), resultados };
+          estadoBateria = { rodando: false, iniciado_em: estadoBateria.iniciado_em, finalizado_em: new Date().toISOString(), resultados, taxas: resumirTaxas(resultados) };
         })
         .catch(erro => {
           estadoBateria = { rodando: false, iniciado_em: estadoBateria.iniciado_em, erro: String(erro), resultados: [] };
