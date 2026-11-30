@@ -124,12 +124,17 @@ export function criarBufferBaloesWhatsapp(
   const classificar = (lote: LoteEmEspera): void => {
     if (!opcoes.decidirEspera) return;
     const revisao = ++lote.classificacao;
+    // Aguarda a classificação, mas nunca ultrapassa o teto total do lote.
+    agendar(lote.chave, lote, maxEsperaMs);
     void opcoes.decidirEspera(lote.mensagens.map(m => m.texto)).then(esperar => {
       if (lotes.get(lote.chave) !== lote || lote.classificacao !== revisao) return;
       lote.janelaBaseMs = esperar ? janelaPreambuloMs : (lote.mensagens.length > 1 ? janelaRajadaMs : janelaInicialMs);
       const restante = lote.ultimaMensagemMs + lote.janelaBaseMs - Date.now();
       agendar(lote.chave, lote, Math.max(restante, estaDigitando(lote.chave) ? ttlDigitandoMs : 15));
-    }).catch(erro => console.error('[Buffer Balões] Classificação de espera indisponível; mantém janela temporal:', erro instanceof Error ? erro.message : 'erro'));
+    }).catch(erro => {
+      console.error('[Buffer Balões] Classificação de espera indisponível; usa janela temporal:', erro instanceof Error ? erro.message : 'erro');
+      if (lotes.get(lote.chave) === lote && lote.classificacao === revisao) agendar(lote.chave, lote, 15);
+    });
   };
   return {
     registrarPresencaDigitando(tenantId, remetenteWhatsapp, digitando) {
