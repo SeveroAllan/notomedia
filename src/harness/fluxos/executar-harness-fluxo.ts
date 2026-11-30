@@ -13,6 +13,7 @@
 
 import { montarContextoContaParaSintetizador, montarContextoUsuarioParaPlanner } from '../regras/contexto-usuario.js';
 import { feedbackParaPrompt, planejarComValidacao } from '../regras/validador-plano.js';
+import { iniciarAckImediato } from './ack-imediato.js';
 import { montarPromptPlannerJson } from '../regras/prompt-planner.js';
 import {
   MODELO_NVIDIA_ULTRA,
@@ -158,6 +159,32 @@ export async function executarHarnessFluxo(
   const montarPromptPlanner = (baloesFaltantes: string[]) =>
     montarPromptPlannerJson({ turno, estadoConta, contextoUsuario, memoriaRecente, estadoTrabalho, baloesFaltantes });
 
+  const baseIdempotency = `${threadId}:${turno.mensagens_acumuladas.at(-1)?.message_id ?? Date.now()}`;
+  const ackInicialKey = `${baseIdempotency}:ack-inicial`;
+  // Roda junto do planner: o contratante é atendido enquanto o plano ainda é montado.
+  const ackInicial = iniciarAckImediato({
+    gerarTexto: async () => {
+      const r = await modelo.gerarJson({
+        modelo: modeloSintetizador,
+        systemPrompt: prompts.sintetizadorMd,
+        userPrompt: JSON.stringify({
+          fase: 'ack_inicial',
+          pedido_original: turno.texto_consolidado,
+          memoria_recente: memoriaRecente,
+          contexto_conta: contextoConta,
+          aguardando_confirmacao_hitl: false,
+          idempotency_key: ackInicialKey
+        }),
+        schema: RespostaFinalSchema
+      });
+      return r.dados.mensagem_whatsapp;
+    },
+    enviar: async texto => {
+      await deps.canalEvolution?.enviarTexto({ telefone: turno.remetente_whatsapp, texto, idempotencyKey: ackInicialKey });
+      checkpointer.registrarMensagemMemoria(threadId, 'noto', texto);
+    }
+  });
+
   const tPlanner = Date.now();
   const externos = [
     ...estadoTrabalho.em_andamento.map(t => ({ ...t, pronto: false })),
@@ -235,8 +262,9 @@ export async function executarHarnessFluxo(
     );
   }
 
-  const baseIdempotency = `${threadId}:${turno.mensagens_acumuladas.at(-1)?.message_id ?? Date.now()}`;
-  if (!respostaDireta && atribuicoesImediatas.length > 0) {
+  if (respostaDireta) ackInicial.descartar();
+  const avisoJaEnviado = await ackInicial.aguardar();
+  if (!respostaDireta && atribuicoesImediatas.length > 0 && avisoJaEnviado === null) {
     const tAck = Date.now();
     const ackKey = `${baseIdempotency}:ack`;
     const respAck = await modelo.gerarJson({
@@ -524,6 +552,7 @@ export async function executarHarnessFluxo(
       fase: respostaDireta ? 'responder_direto' : 'resultado_final',
       pedido_original: turno.texto_consolidado,
       memoria_recente: memoriaRecente,
+      aviso_ja_enviado: avisoJaEnviado,
       contexto_conta: contextoConta,
       classificacao_assunto: planner.classificacao_assunto,
       modo_execucao: planner.modo_execucao,

@@ -308,15 +308,19 @@ describe('executar-harness-fluxo', () => {
     assert.equal(nos.find(n => n.id === 'subagent')?.status, 'skipped');
     assert.equal(nos.find(n => n.id === 'validador')?.status, 'skipped');
     assert.equal(nos.find(n => n.id === 'end')?.status, 'done');
-    assert.equal(checkpointer.obterMemoriaRecente('th-ok').length, 2);
+    // Memória: pedido, aviso inicial (enviado enquanto o planner trabalhava) e resposta direta.
+    assert.equal(checkpointer.obterMemoriaRecente('th-ok').length, 3);
   });
 
-  it('envia retorno imediato paralelo ao sintetizador enquanto delega ao subagente', async () => {
+  it('avisa o contratante enquanto o planner ainda planeja e depois entrega o resultado', async () => {
     const mensagensEnviadas: string[] = [];
+    const ordem: string[] = [];
     const checkpointer = new CheckpointerHarness();
     const modeloParalelo: PortaModeloJson = {
       async gerarJson(req) {
         if (req.systemPrompt === 'planner md') {
+          await new Promise(r => setTimeout(r, 40));
+          ordem.push('planner-pronto');
           return {
             tokensEntrada: 80,
             tokensSaida: 60,
@@ -390,7 +394,7 @@ describe('executar-harness-fluxo', () => {
             tokensSaida: 25,
             dados: req.schema.parse({
               mensagem_whatsapp:
-                payload.fase === 'imediato_paralelo'
+                payload.fase === 'ack_inicial'
                   ? 'Oi, boa tarde! Já estou vendo a conversa da Ana aqui.'
                   : 'Achei: Ana pediu nota de R$ 350.',
               aguardando_confirmacao_hitl: false,
@@ -444,6 +448,7 @@ describe('executar-harness-fluxo', () => {
         canalEvolution: {
           async enviarTexto({ texto }) {
             mensagensEnviadas.push(texto);
+            ordem.push(`envio:${mensagensEnviadas.length}`);
             return { ok: true };
           },
           async enviarMidiaBase64() {
@@ -457,6 +462,7 @@ describe('executar-harness-fluxo', () => {
     assert.equal(mensagensEnviadas.length, 2);
     assert.ok(mensagensEnviadas[0]?.includes('Já estou vendo'));
     assert.ok(mensagensEnviadas[1]?.includes('R$ 350'));
+    assert.deepEqual(ordem.slice(0, 2), ['envio:1', 'planner-pronto']);
     assert.equal(checkpointer.obterOuCriar('th-par').nos.find(n => n.id === 'end')?.status, 'done');
   });
 
