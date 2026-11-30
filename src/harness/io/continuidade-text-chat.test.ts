@@ -22,3 +22,8 @@ it('não registra sucesso se envio falhar',async()=>{
  const c=new ContinuidadeTextChat<string>({fila:new FilaFalasTextChat(),thread:'t',versaoContexto:()=>0,id:r=>r,gerar:async()=>'',enviar:async()=>{throw Error('não enviado');}});
  c.iniciar();await assert.rejects(()=>c.concluir(),/não enviado/);
 });
+it('mensagem recebida antes de consolidar buffer invalida contexto de envio',async()=>{
+ const {CheckpointerHarness}=await import('./checkpointer-harness.js');const cp=new CheckpointerHarness();
+ const antes=cp.versaoContexto('t');cp.registrarRecebida('t',{id:'m'},'espera, não envia');
+ assert.ok(cp.versaoContexto('t')>antes);assert.equal(cp.obterMensagensEmBuffer('t')[0]!.texto,'espera, não envia');
+});

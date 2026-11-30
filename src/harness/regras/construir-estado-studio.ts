@@ -25,11 +25,11 @@ export interface EstadoVisualFluxo {
 const TOPOLOGIA_BASE: Omit<StudioNode, 'status' | 'hover_popup'>[] = [
   { id: 'start', label: 'start', subtitulo: 'Buffer WhatsApp', source_ids: [], target_ids: ['guardrails'] },
   { id: 'guardrails', label: 'guardrails', subtitulo: 'PII + Auth', source_ids: ['start'], target_ids: ['planner'] },
-  { id: 'planner', label: 'planner', subtitulo: 'Metas + Rubric', source_ids: ['guardrails'], target_ids: ['harness'] },
+  { id: 'planner', label: 'planner', subtitulo: 'Metas + Rubric', source_ids: ['guardrails', 'validador'], target_ids: ['harness', 'text_chat'] },
   { id: 'harness', label: 'harness', subtitulo: 'Permissões + Skill', source_ids: ['planner'], target_ids: ['subagent'] },
   { id: 'subagent', label: 'subagent', subtitulo: 'Executor + Evidência', source_ids: ['harness', 'validador'], target_ids: ['validador'] },
-  { id: 'validador', label: 'validador', subtitulo: 'Auditoria Rubric', source_ids: ['subagent'], target_ids: ['subagent', 'text_chat'] },
-  { id: 'text_chat', label: 'text_chat', subtitulo: 'Resposta Evolution', source_ids: ['validador', 'planner'], target_ids: ['end'] },
+  { id: 'validador', label: 'validador', subtitulo: 'Auditoria Rubric', source_ids: ['subagent'], target_ids: ['subagent', 'planner'] },
+  { id: 'text_chat', label: 'text_chat', subtitulo: 'Resposta Evolution', source_ids: ['planner'], target_ids: ['end'] },
   { id: 'end', label: 'end', subtitulo: 'Fim do Turno', source_ids: ['text_chat'], target_ids: [] }
 ];
 

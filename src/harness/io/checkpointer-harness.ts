@@ -195,9 +195,18 @@ export class CheckpointerHarness {
     this.emitir(threadId, estado);
   }
 
+  private readonly mensagensEmBuffer = new Map<string, Array<{id:string;texto:string}>>();
+  obterMensagensEmBuffer(thread: string) { return this.mensagensEmBuffer.get(thread) ?? []; }
+  consumirMensagensEmBuffer(thread: string, ids: readonly string[]): void {
+    this.mensagensEmBuffer.set(thread, this.obterMensagensEmBuffer(thread).filter(m => !ids.includes(m.id)));
+  }
   private readonly recebidasNaoLidas = new Map<string, MensagemRecebidaRef[]>();
 
-  registrarRecebida(threadId: string, ref: MensagemRecebidaRef): void {
+  registrarRecebida(threadId: string, ref: MensagemRecebidaRef, texto?: string): void {
+    if (texto !== undefined) {
+      this.mensagensEmBuffer.set(threadId, [...this.obterMensagensEmBuffer(threadId), {id:ref.id,texto}].slice(-50));
+      this.versoesContexto.set(threadId, this.versaoContexto(threadId) + 1);
+    }
     const lista = this.recebidasNaoLidas.get(threadId) ?? [];
     lista.push(ref);
     this.recebidasNaoLidas.set(threadId, lista.slice(-50));

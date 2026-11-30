@@ -196,6 +196,7 @@ export async function executarHarnessFluxo(
   const contextoUsuario = montarContextoUsuarioParaPlanner(checkpointer.obterOuCriar(threadId).contexto_usuario);
   const estadoTrabalho = checkpointer.obterEstadoTrabalho(threadId);
   checkpointer.registrarMensagemMemoria(threadId, 'contratante', turno.texto_consolidado);
+  checkpointer.consumirMensagensEmBuffer(threadId, turno.mensagens_acumuladas.map(m => m.message_id));
   const contextoConta = montarContextoContaParaTextChat(contextoUsuario);
   const pendenciasSemSatisfacao = pendenciasSemSatisfacaoHa({ trabalho: checkpointer.obterTrabalhoAberto(threadId), memoria: memoriaRecente, agora: new Date() });
   const montarPromptPlanner = (baloesFaltantes: string[]) =>
@@ -326,12 +327,14 @@ export async function executarHarnessFluxo(
         pedido_original: turno.texto_consolidado,
         memoria_recente: checkpointer.obterOuCriar(threadId).memoria_recente,
         trabalho_atual: checkpointer.obterEstadoTrabalho(threadId),
+        mensagens_recebidas_ainda_no_buffer: checkpointer.obterMensagensEmBuffer(threadId),
         resultados: validos.map(x => ({ subtarefa_id: x.subtarefaId, aprovado: x.aprovado,
           resumo: x.aprovado ? x.resumo : null, lacunas: x.ultimoValidador?.lacunas ?? [],
           achados: [...x.estadoLoop.achadosAprovados.values()],
           evidencias: [...x.estadoLoop.evidenciasAprovadas.values()] })),
         resultados_cancelados_ids: resultados.filter(x => !validos.includes(x)).map(x => x.subtarefaId)
       } });
+      if (!abertura) checkpointer.registrarEtapa(threadId, { turno: 1, node_id: 'planner', titulo: 'Planner: encaminhar continuidade ao text_chat', timestamp: new Date().toISOString(), duracao_ms: 0, dados_estruturados: parteTextChat });
       if (!parteTextChat.resultados_utilizados_ids.every(id => validos.some(r => r.subtarefaId === id))) throw new Error('Planner de continuidade citou resultado inexistente ou cancelado.');
       if (!parteTextChat.falar) return { silencio: true };
       const r = await modelo.gerarJson({ modelo: modeloTextChat, systemPrompt: prompts.text_chatMd,

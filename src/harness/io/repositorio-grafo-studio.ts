@@ -60,7 +60,8 @@ export function criarGrafoPadraoStudio(): GrafoCustomizado {
       { id: 'e-harness-subagent', source: 'harness', target: 'subagent', tipo: 'normal' },
       { id: 'e-subagent-validador', source: 'subagent', target: 'validador', tipo: 'normal' },
       { id: 'e-validador-subagent', source: 'validador', target: 'subagent', tipo: 'retry' },
-      { id: 'e-validador-text_chat', source: 'validador', target: 'text_chat', tipo: 'normal' },
+      { id: 'e-validador-planner', source: 'validador', target: 'planner', tipo: 'normal' },
+      { id: 'e-planner-text_chat', source: 'planner', target: 'text_chat', tipo: 'normal' },
       { id: 'e-text_chat-end', source: 'text_chat', target: 'end', tipo: 'normal' }
     ]
   };
