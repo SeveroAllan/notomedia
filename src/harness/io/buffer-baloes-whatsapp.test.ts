@@ -105,3 +105,16 @@ describe('buffer-baloes-whatsapp', () => {
     assert.equal(turnos[0]?.mensagens_acumuladas.length, 2);
   });
 });
+
+it('resposta atrasada do classificador não troca a classificação de um lote mais novo', async () => {
+  let resolver: (x:boolean)=>void=()=>{};
+  const turnos: TurnoEntrada[]=[];
+  let n=0;
+  const b=criarBufferBaloesWhatsapp(t=>{turnos.push(t);},{janelaInicialMs:40,janelaRajadaMs:40,janelaPreambuloMs:200,maxEsperaMs:300,
+    decidirEspera:async()=>++n===1 ? new Promise<boolean>(r=>{resolver=r;}) : false});
+  const base={tenantId:'t',remetenteWhatsapp:'5551993904763',timestamp:new Date().toISOString()};
+  b.enfileirar({...base,messageId:'1',texto:'Oi'});
+  b.enfileirar({...base,messageId:'2',texto:'Confere a Ana'});
+  await new Promise(r=>setTimeout(r,5));resolver(true);
+  await new Promise(r=>setTimeout(r,90));b.encerrar();assert.equal(turnos.length,1);
+});
