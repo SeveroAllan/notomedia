@@ -50,7 +50,7 @@ export function criarGrafoPadraoStudio(): GrafoCustomizado {
       { id: 'harness', label: 'harness', x: 95, y: 230 },
       { id: 'subagent', label: 'subagent', x: 95, y: 300 },
       { id: 'validador', label: 'validador', x: 95, y: 370 },
-      { id: 'sintetizador', label: 'sintetizador', x: 95, y: 440 },
+      { id: 'text_chat', label: 'text_chat', x: 95, y: 440 },
       { id: 'end', label: 'end', x: 95, y: 510 }
     ],
     edges: [
@@ -60,8 +60,8 @@ export function criarGrafoPadraoStudio(): GrafoCustomizado {
       { id: 'e-harness-subagent', source: 'harness', target: 'subagent', tipo: 'normal' },
       { id: 'e-subagent-validador', source: 'subagent', target: 'validador', tipo: 'normal' },
       { id: 'e-validador-subagent', source: 'validador', target: 'subagent', tipo: 'retry' },
-      { id: 'e-validador-sintetizador', source: 'validador', target: 'sintetizador', tipo: 'normal' },
-      { id: 'e-sintetizador-end', source: 'sintetizador', target: 'end', tipo: 'normal' }
+      { id: 'e-validador-text_chat', source: 'validador', target: 'text_chat', tipo: 'normal' },
+      { id: 'e-text_chat-end', source: 'text_chat', target: 'end', tipo: 'normal' }
     ]
   };
 }

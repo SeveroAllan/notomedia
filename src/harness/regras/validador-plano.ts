@@ -78,7 +78,7 @@ export function corrigirPlano(p: PlannerDecisao, ctx: ContextoValidacao): Planne
       ...p, modo_execucao: 'responder_direto', exige_confirmacao_humana: false,
       orientacao_resposta_direta: LIMITE_RUNTIME, subtarefas: [],
       atribuicoes: [{ id: 'atr-limite-runtime', mensagens_referentes: [...ctx.baloes],
-        tipo: 'pre_requisito_conta', destino: 'sintetizador_imediato',
+        tipo: 'pre_requisito_conta', destino: 'text_chat_imediato',
         orientacao_natural: LIMITE_RUNTIME, subtarefa_id: null }]
     };
   }
@@ -182,7 +182,7 @@ export function validarPlano(p: PlannerDecisao, ctx: ContextoValidacao): string[
   const pend = [...(ctx.contexto?.pendencias_para_emitir ?? []), ...(ctx.contexto?.dados_fiscais_faltantes ?? [])];
   if (pend.length > 0) {
     for (const s of p.subtarefas) {
-      if (ehEmissao(s)) erros.push(`${s.id} planeja emissão, mas há pendências no contexto_usuario (${pend.join('; ')}). Sem emissão: oriente o contratante via sintetizador_imediato.`);
+      if (ehEmissao(s)) erros.push(`${s.id} planeja emissão, mas há pendências no contexto_usuario (${pend.join('; ')}). Sem emissão: oriente o contratante via text_chat_imediato.`);
     }
   }
 
@@ -197,16 +197,18 @@ export function validarPlano(p: PlannerDecisao, ctx: ContextoValidacao): string[
       if (s.cpf_destino_se_faltar !== 'paciente') erros.push(`${s.id}: CPF faltante deve ser solicitado ao paciente conforme preferência.`);
     }
   }
+  if (semantica.trabalhos_cancelados_ids.some(id => !ctx.externos.some(e => e.subtarefa_id === id))) erros.push('Cancelamento referencia trabalho inexistente.');
   if (ctx.mensagensIds && semantica.mensagens_confirmacao_ids.some(id => !ctx.mensagensIds!.includes(id))) erros.push('Confirmação referencia mensagem que não pertence ao turno.');
   if ((semantica.confirmacao_conta === 'confirmada' || semantica.conexao.startsWith('confirmada_')) && semantica.mensagens_confirmacao_ids.length === 0) erros.push('Confirmação sem referência a mensagem do turno.');
 
   return erros;
 }
 
-/** Plano seguro: não executa nada, o sintetizador pede esclarecimento. */
+/** Plano seguro: não executa nada, o text_chat pede esclarecimento. */
 export function planoSeguro(ctx: ContextoValidacao, motivos: readonly string[]): PlannerDecisao {
   return {
     interpretacao: InterpretacaoTurnoSchema.parse({}),
+    orientacao_text_chat: null,
     analise_pedido: 'Plano seguro: o Planner não conseguiu montar um plano válido após as tentativas.',
     classificacao_assunto: 'fiscal_operacional',
     modo_execucao: 'responder_direto',
@@ -218,7 +220,7 @@ export function planoSeguro(ctx: ContextoValidacao, motivos: readonly string[]):
         id: 'atr-seguro',
         mensagens_referentes: [...ctx.baloes],
         tipo: 'saudacao_ou_relacionamento',
-        destino: 'sintetizador_imediato',
+        destino: 'text_chat_imediato',
         orientacao_natural: 'Peça ao contratante que confirme ou repita o pedido com mais detalhe antes de qualquer ação.',
         subtarefa_id: null
       }
@@ -265,7 +267,7 @@ export async function planejarComValidacao(args: {
       ...ultimoCorrigido,
       atribuicoes: [
         ...(ultimoCorrigido.atribuicoes ?? []),
-        { id: 'atr-fallback', mensagens_referentes: faltantes, tipo: 'saudacao_ou_relacionamento', destino: 'sintetizador_imediato', orientacao_natural: 'Balões sem atribuição clara no plano; responda naturalmente sem assumir pedido novo.', subtarefa_id: null }
+        { id: 'atr-fallback', mensagens_referentes: faltantes, tipo: 'saudacao_ou_relacionamento', destino: 'text_chat_imediato', orientacao_natural: 'Balões sem atribuição clara no plano; responda naturalmente sem assumir pedido novo.', subtarefa_id: null }
       ]
     };
     if (validarPlano(completo, args.ctx).length === 0) return { plano: completo, primeiroPlano: primeiro!, tentativas: max, errosPorTentativa, plano_seguro: false };

@@ -1,5 +1,5 @@
 /**
- * Carregamento sob demanda da skill de onboarding: só entra no input do sintetizador
+ * Carregamento sob demanda da skill de onboarding: só entra no input do text_chat
  * quando o turno é de cadastro, para não gastar token nas demais conversas.
  */
 
@@ -20,7 +20,7 @@ export function turnoPrecisaDeOnboarding(params: {
   return !params.conta.liberado_para_emitir || params.conta.dados_fiscais_faltantes.length > 0;
 }
 
-/** Skill para o input do sintetizador, ou null quando o turno não é de cadastro. */
+/** Skill para o input do text_chat, ou null quando o turno não é de cadastro. */
 export function skillOnboardingSeNecessaria(params: Parameters<typeof turnoPrecisaDeOnboarding>[0] & { skillMd: string }): string | null {
   return turnoPrecisaDeOnboarding(params) ? params.skillMd : null;
 }

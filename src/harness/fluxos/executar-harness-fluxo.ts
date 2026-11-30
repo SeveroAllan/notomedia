@@ -1,10 +1,12 @@
+import { planejarContinuidade } from '../io/planejar-continuidade.js';
+import { ContinuidadeTextChat } from '../io/continuidade-text-chat.js';
 import type { PortaConexaoHarness, ResultadoConexaoHarness } from '../io/conexao-whatsapp-harness.js';
 import { TOOLS_EXECUTAVEIS_HARNESS } from '../regras/capacidades-runtime.js';
 import { validarAncorasNaFonte } from '../regras/validar-ancoras-na-fonte.js';
 /**
  * Orquestrador principal do Harness: conecta Buffer → Guardrails → Planner
  * (com Rubric) → Montagem determinística → Loop Subagente ↔ Validador (modelo
- * distinto + commit parcial) → Sintetizador → Evolution, emitindo cada etapa
+ * distinto + commit parcial) → TextChat → Evolution, emitindo cada etapa
  * para o Checkpointer e Studio React Flow.
  *
  * As subtarefas do Planner respeitam `depende_de`: independentes rodam em
@@ -15,7 +17,7 @@ import { validarAncorasNaFonte } from '../regras/validar-ancoras-na-fonte.js';
  */
 
 import { pendenciasSemSatisfacaoHa } from '../regras/pendencias-sem-satisfacao.js';
-import { montarContextoContaParaSintetizador, montarContextoUsuarioParaPlanner } from '../regras/contexto-usuario.js';
+import { montarContextoContaParaTextChat, montarContextoUsuarioParaPlanner } from '../regras/contexto-usuario.js';
 import { feedbackParaPrompt, planejarComValidacao } from '../regras/validador-plano.js';
 import { registrarTelemetria } from '../io/telemetria-harness.js';
 import { sinalizarInicioResposta, unirMensagens } from '../io/sinais-resposta.js';
@@ -25,7 +27,7 @@ import { skillOnboardingSeNecessaria } from '../regras/skill-onboarding.js';
 import { montarPromptPlannerJson } from '../regras/prompt-planner.js';
 import {
   MODELO_NVIDIA_ULTRA,
-  MODELO_SINTETIZADOR_PADRAO,
+  MODELO_TEXT_CHAT_PADRAO,
   MODELO_VALIDADOR_PADRAO
 } from '../regras/harness-config.js';
 import {
@@ -81,7 +83,7 @@ export interface DependenciasExecutarHarness {
   readonly whatsappWebConectadoPadrao?: boolean;
   readonly modeloPlannerExecutor?: string;
   readonly modeloValidador?: string;
-  readonly modeloSintetizador?: string;
+  readonly modeloTextChat?: string;
 }
 
 export interface ResultadoExecutarHarness {
@@ -144,7 +146,7 @@ export async function executarHarnessFluxo(
   const threadId = turno.thread_id;
   const modeloPrincipal = deps.modeloPlannerExecutor ?? MODELO_NVIDIA_ULTRA;
   const modeloValidador = deps.modeloValidador ?? MODELO_VALIDADOR_PADRAO;
-  const modeloSintetizador = deps.modeloSintetizador ?? MODELO_SINTETIZADOR_PADRAO;
+  const modeloTextChat = deps.modeloTextChat ?? MODELO_TEXT_CHAT_PADRAO;
 
   checkpointer.atualizarVisual(threadId, {
     mensagensAcumuladas: turno.mensagens_acumuladas.length,
@@ -194,7 +196,7 @@ export async function executarHarnessFluxo(
   const contextoUsuario = montarContextoUsuarioParaPlanner(checkpointer.obterOuCriar(threadId).contexto_usuario);
   const estadoTrabalho = checkpointer.obterEstadoTrabalho(threadId);
   checkpointer.registrarMensagemMemoria(threadId, 'contratante', turno.texto_consolidado);
-  const contextoConta = montarContextoContaParaSintetizador(contextoUsuario);
+  const contextoConta = montarContextoContaParaTextChat(contextoUsuario);
   const pendenciasSemSatisfacao = pendenciasSemSatisfacaoHa({ trabalho: checkpointer.obterTrabalhoAberto(threadId), memoria: memoriaRecente, agora: new Date() });
   const montarPromptPlanner = (baloesFaltantes: string[]) =>
     montarPromptPlannerJson({ turno, estadoConta, contextoUsuario, memoriaRecente, estadoTrabalho, baloesFaltantes, portasOnboarding: { conexao: !!deps.conexaoHarness, conta: !!deps.contaHarness, aguardando_confirmacao_conta: checkpointer.aguardandoConfirmacaoConta(threadId) } });
@@ -224,6 +226,7 @@ export async function executarHarnessFluxo(
   registrarTelemetria('planner', { tentativas: planejado.tentativas, plano_seguro: planejado.plano_seguro, erros_por_tentativa: planejado.errosPorTentativa, duracao_s: (Date.now() - tPlanner) / 1000 });
   let planner = planejado.plano;
   const interpretacao = planner.interpretacao;
+  checkpointer.cancelarTrabalhos(threadId, interpretacao.trabalhos_cancelados_ids);
   const refsValidas = interpretacao.mensagens_confirmacao_ids.length > 0 && interpretacao.mensagens_confirmacao_ids.every(id => turno.mensagens_acumuladas.some(m => m.message_id === id));
   if (deps.conexaoHarness && refsValidas && ['confirmada_codigo', 'confirmada_qr'].includes(interpretacao.conexao)) {
     conexaoWhatsapp = await deps.conexaoHarness.iniciar(turno.remetente_whatsapp, interpretacao.conexao === 'confirmada_qr' ? 'qr' : 'codigo');
@@ -236,10 +239,10 @@ export async function executarHarnessFluxo(
     planner = { ...planner, classificacao_assunto: 'onboarding_conexao_wpp', modo_execucao: 'responder_direto',
       subtarefas: [], exige_confirmacao_humana: false, orientacao_resposta_direta: orientacao,
       atribuicoes: [{ id: 'atr-pareamento', mensagens_referentes: turno.mensagens_acumuladas.map(m => m.texto),
-        tipo: 'pre_requisito_conta', destino: 'sintetizador_imediato', subtarefa_id: null, orientacao_natural: orientacao }] };
+        tipo: 'pre_requisito_conta', destino: 'text_chat_imediato', subtarefa_id: null, orientacao_natural: orientacao }] };
   }
 
-  // Silêncio total até aqui. O plano pronto é a transição para o sintetizador: lido, reação e digitando.
+  // Silêncio total até aqui. O plano pronto é a transição para o text_chat: lido, reação e digitando.
   const refsTurno = turno.mensagens_acumuladas.map(m => ({ id: m.message_id, remoteJid: m.remote_jid }));
   const ultimaDoTurno = turno.mensagens_acumuladas.at(-1);
   const emojiReacao = ultimaDoTurno ? ({ nenhuma: null, olhos: '👀', coracao: '❤️' } as const)[interpretacao.reacao] : null;
@@ -254,13 +257,13 @@ export async function executarHarnessFluxo(
   const resultadoConta = await resolverContaContratante({ deps, threadId, turno, classificacao: planner.classificacao_assunto, interpretacao });
 
   const respostaDireta = planner.modo_execucao === 'responder_direto' || planner.subtarefas.length === 0;
-  const atribuicoesImediatas = (planner.atribuicoes ?? []).filter(a => a.destino === 'sintetizador_imediato');
+  const atribuicoesImediatas = (planner.atribuicoes ?? []).filter(a => a.destino === 'text_chat_imediato');
   const totalRubrics = planner.subtarefas.reduce((acc, s) => acc + s.rubrica.length, 0);
   checkpointer.atualizarVisual(threadId, {
     planner,
     totalRubrics,
     statusPorNo: respostaDireta
-      ? { planner: 'done', harness: 'skipped', subagent: 'skipped', validador: 'skipped', sintetizador: 'running' }
+      ? { planner: 'done', harness: 'skipped', subagent: 'skipped', validador: 'skipped', text_chat: 'running' }
       : { planner: 'done', harness: 'running' }
   });
   checkpointer.registrarEtapa(threadId, {
@@ -309,42 +312,60 @@ export async function executarHarnessFluxo(
   }
 
   const baseIdempotency = `${threadId}:${turno.mensagens_acumuladas.at(-1)?.message_id ?? Date.now()}`;
-  if (!respostaDireta && atribuicoesImediatas.length > 0) {
-    const tAck = Date.now();
-    const ackKey = `${baseIdempotency}:ack`;
-    const respAck = await modelo.gerarJson({
-      modelo: modeloSintetizador,
-      systemPrompt: prompts.sintetizadorMd,
-      userPrompt: JSON.stringify({
-        fase: 'imediato_paralelo',
+  const continuidade = new ContinuidadeTextChat<ResultadoSubtarefa>({
+    fila: checkpointer.filaFalas, thread: threadId,
+    versaoContexto: () => checkpointer.versaoContexto(threadId),
+    id: r => r.subtarefaId,
+    gerar: async (resultados, abertura) => {
+      const validos = resultados.filter(r => !checkpointer.trabalhoCancelado(threadId, r.subtarefaId));
+      const parteTextChat = abertura ? {
+        falar: true,
+        orientacao_text_chat: planner.orientacao_text_chat || planner.orientacao_resposta_direta || 'Converse com o contratante com base nas atribuições imediatas. Não invente conclusão.',
+        fatos_autorizados: [], resultados_utilizados_ids: [], motivo_silencio: null
+      } : await planejarContinuidade({ modelo, plannerMd: prompts.plannerMd, contexto: {
         pedido_original: turno.texto_consolidado,
         memoria_recente: checkpointer.obterOuCriar(threadId).memoria_recente,
-        contexto_conta: contextoConta,
-        skill_onboarding: skillOnboardingSeNecessaria({ classificacao: planner.classificacao_assunto, conta: contextoConta, skillMd: prompts.skillOnboardingMd }),
-        atribuicoes_imediatas: atribuicoesImediatas,
-        subtarefas_em_andamento: planner.subtarefas.map(s => s.titulo),
-        aguardando_confirmacao_hitl: false,
-        idempotency_key: ackKey
-      }),
-      schema: RespostaFinalSchema
-    });
-    if (deps.canalEvolution) {
-      await deps.canalEvolution.enviarTexto({
-        telefone: turno.remetente_whatsapp,
-        texto: respAck.dados.mensagem_whatsapp,
-        idempotencyKey: ackKey
-      });
+        trabalho_atual: checkpointer.obterEstadoTrabalho(threadId),
+        resultados: validos.map(x => ({ subtarefa_id: x.subtarefaId, aprovado: x.aprovado,
+          resumo: x.aprovado ? x.resumo : null, lacunas: x.ultimoValidador?.lacunas ?? [],
+          achados: [...x.estadoLoop.achadosAprovados.values()],
+          evidencias: [...x.estadoLoop.evidenciasAprovadas.values()] })),
+        resultados_cancelados_ids: resultados.filter(x => !validos.includes(x)).map(x => x.subtarefaId)
+      } });
+      if (!parteTextChat.resultados_utilizados_ids.every(id => validos.some(r => r.subtarefaId === id))) throw new Error('Planner de continuidade citou resultado inexistente ou cancelado.');
+      if (!parteTextChat.falar) return { silencio: true };
+      const r = await modelo.gerarJson({ modelo: modeloTextChat, systemPrompt: prompts.text_chatMd,
+        userPrompt: JSON.stringify({
+          fase: abertura ? 'imediato_paralelo' : 'continuidade_resultado',
+          parte_text_chat: parteTextChat,
+          atribuicoes_imediatas: abertura ? atribuicoesImediatas : [],
+          memoria_recente: checkpointer.obterOuCriar(threadId).memoria_recente,
+          contexto_conta: contextoConta,
+          aguardando_confirmacao_hitl: planner.exige_confirmacao_humana,
+          idempotency_key: `${baseIdempotency}:${abertura ? 'abertura' : validos.map(x => x.subtarefaId).join('+') || 'cancelamento'}`
+        }), schema: RespostaFinalSchema });
+      return RespostaFinalSchema.parse(r.dados);
+    },
+    enviar: async (raw, resultados, abertura) => {
+      if (raw && typeof raw === 'object' && 'silencio' in raw) {
+        checkpointer.marcarTrabalho(threadId, resultados.map(r => r.subtarefaId), 'finalizada');
+        return;
+      }
+      const fala = RespostaFinalSchema.parse(raw);
+      const ids = resultados.map(x => x.subtarefaId);
+      const key = `${baseIdempotency}:${abertura ? 'abertura' : ids.join('+')}`;
+      if (deps.canalEvolution) {
+        const enviado = await deps.canalEvolution.enviarTexto({ telefone: turno.remetente_whatsapp, texto: fala.mensagem_whatsapp, idempotencyKey: key });
+        if (!enviado.ok) throw new Error('TextChat: envio não confirmado.');
+      }
+      checkpointer.registrarMensagemMemoria(threadId, 'noto', fala.mensagem_whatsapp);
+      if (ids.length) checkpointer.marcarTrabalho(threadId, ids, 'finalizada');
+      checkpointer.registrarEtapa(threadId, { turno: 1, node_id: 'text_chat',
+        titulo: abertura ? 'text_chat: abertura' : 'text_chat: continuação', timestamp: new Date().toISOString(), duracao_ms: 0,
+        dados_estruturados: { ...fala, evento_ids: ids, envio_confirmado: !!deps.canalEvolution } });
     }
-    checkpointer.registrarMensagemMemoria(threadId, 'noto', respAck.dados.mensagem_whatsapp);
-    checkpointer.registrarEtapa(threadId, {
-      turno: 1,
-      node_id: 'sintetizador',
-      titulo: 'Sintetizador — Retorno Imediato (Paralelo)',
-      timestamp: new Date().toISOString(),
-      duracao_ms: Date.now() - tAck,
-      dados_estruturados: respAck.dados as unknown as Record<string, unknown>
-    });
-  }
+  });
+  if (!respostaDireta) continuidade.iniciar();
 
   /**
    * Executa UMA subtarefa com estado, tools e aprovação próprios. Recebe os
@@ -355,6 +376,7 @@ export async function executarHarnessFluxo(
     resultadosDependencias: ResultadoSubtarefa[]
   ): Promise<ResultadoSubtarefa> => {
     const estadoLoop = criarEstadoIncrementalLoop();
+    if (checkpointer.trabalhoCancelado(threadId, subtarefa.id)) return { subtarefaId: subtarefa.id, aprovado: false, estadoLoop, ultimoValidador: null, resumo: 'Cancelado antes da execução.' };
     const tHarness = Date.now();
     const montagem = montarHarnessParaSubtarefa(subtarefa, {
       modeloExecutor: modeloPrincipal,
@@ -500,6 +522,7 @@ export async function executarHarnessFluxo(
       [resultado.subtarefaId]: `${resultado.aprovado ? 'Aprovado' : 'Reprovado'}: ${resultado.resumo}`.slice(0, 500)
     });
     resolvedores.get(resultado.subtarefaId)?.(resultado);
+    continuidade.resultado(resultado);
   };
   if (!respostaDireta) {
     try {
@@ -542,18 +565,17 @@ export async function executarHarnessFluxo(
           }
           break;
         }
-        const resultadosOnda = await Promise.all(
-          prontas.map(s => {
+        await Promise.all(
+          prontas.map(async s => {
             const depsResolvidas = (s.depende_de ?? [])
               .map(d => resultadosPorSubtarefa.get(d))
               .filter((r): r is ResultadoSubtarefa => Boolean(r));
-            return executarComExternas(s, depsResolvidas);
+            const resultado = await executarComExternas(s, depsResolvidas);
+            concluir(resultado);
+            pendentes.delete(resultado.subtarefaId);
           })
         );
-        for (const resultado of resultadosOnda) {
-          concluir(resultado);
-          pendentes.delete(resultado.subtarefaId);
-        }
+
       }
     } finally {
       // Nunca deixa outro turno esperando para sempre por trabalho que falhou.
@@ -585,18 +607,25 @@ export async function executarHarnessFluxo(
       status: 'pendente',
       criado_em: new Date().toISOString()
     });
-    checkpointer.atualizarVisual(threadId, { statusPorNo: { validador: 'done', sintetizador: 'interrupted' } });
+    checkpointer.atualizarVisual(threadId, { statusPorNo: { validador: 'done', text_chat: 'interrupted' } });
   } else {
     checkpointer.atualizarVisual(threadId, {
-      statusPorNo: respostaDireta ? { sintetizador: 'running' } : { validador: 'done', sintetizador: 'running' }
+      statusPorNo: respostaDireta ? { text_chat: 'running' } : { validador: 'done', text_chat: 'running' }
     });
+  }
+
+  if (!respostaDireta) {
+    const raw = await continuidade.concluir();
+    const ultimaFala = raw && typeof raw === 'object' && 'silencio' in raw ? undefined : RespostaFinalSchema.parse(raw);
+    checkpointer.atualizarVisual(threadId, { statusPorNo: { text_chat: exigeHitl ? 'interrupted' : 'done', end: exigeHitl ? 'interrupted' : 'done' } });
+    return { ok: true, aguardandoHitl: exigeHitl, planner, aprovadoNaRubrica: aprovadoGeral, resposta: ultimaFala };
   }
 
   const tSint = Date.now();
   const idempotencyKey = `${baseIdempotency}:final`;
   const respSint = await modelo.gerarJson({
-    modelo: modeloSintetizador,
-    systemPrompt: prompts.sintetizadorMd,
+    modelo: modeloTextChat,
+    systemPrompt: prompts.text_chatMd,
     userPrompt: JSON.stringify({
       fase: respostaDireta ? 'responder_direto' : 'resultado_final',
       pedido_original: turno.texto_consolidado,
@@ -640,7 +669,7 @@ export async function executarHarnessFluxo(
       texto: respostaFinal.mensagem_whatsapp,
       idempotencyKey
     });
-    // mensagens que chegaram enquanto o sintetizador escrevia: também ficam lidas quando a resposta sai
+    // mensagens que chegaram enquanto o text_chat escrevia: também ficam lidas quando a resposta sai
     const chegaramNoMeio = checkpointer.retirarRecebidasNaoLidas(threadId);
     if (chegaramNoMeio.length > 0) {
       await deps.canalEvolution.marcarComoLido?.({ telefone: turno.remetente_whatsapp, mensagens: chegaramNoMeio }).catch(() => undefined);
@@ -652,13 +681,13 @@ export async function executarHarnessFluxo(
 
   checkpointer.atualizarVisual(threadId, {
     statusPorNo: {
-      sintetizador: exigeHitl ? 'interrupted' : 'done',
+      text_chat: exigeHitl ? 'interrupted' : 'done',
       end: exigeHitl ? 'interrupted' : 'done'
     }
   });
   checkpointer.registrarEtapa(threadId, {
     turno: 1,
-    node_id: 'sintetizador',
+    node_id: 'text_chat',
     titulo: 'Resposta Final (Evolution)',
     timestamp: new Date().toISOString(),
     duracao_ms: Date.now() - tSint,

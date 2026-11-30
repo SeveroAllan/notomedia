@@ -74,8 +74,8 @@ export function montarContextoUsuarioParaPlanner(c: ContextoUsuario) {
   return { ...c, pendencias_para_emitir: pendencias, dados_fiscais_faltantes: faltantes };
 }
 
-/** Retrato fixo da conta para o text_noto (sintetizador): conduz o onboarding com isso. Já mascarado, sem segredos. */
-export function montarContextoContaParaSintetizador(c: ReturnType<typeof montarContextoUsuarioParaPlanner>) {
+/** Retrato fixo da conta para o text_noto (text_chat): conduz o onboarding com isso. Já mascarado, sem segredos. */
+export function montarContextoContaParaTextChat(c: ReturnType<typeof montarContextoUsuarioParaPlanner>) {
   return {
     nome_exibicao: c.nome_exibicao,
     onboarding_5_passos: c.onboarding,

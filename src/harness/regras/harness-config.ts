@@ -7,7 +7,7 @@
 export const URL_BASE_NVIDIA_NIM = 'https://integrate.api.nvidia.com/v1';
 export const MODELO_NVIDIA_ULTRA = 'nvidia/nemotron-3-ultra-550b-a55b';
 export const MODELO_VALIDADOR_PADRAO = 'nvidia/nemotron-3.5-super-vl-120b-a12b';
-export const MODELO_SINTETIZADOR_PADRAO = 'nvidia/nemotron-3.5-bolt-e4b';
+export const MODELO_TEXT_CHAT_PADRAO = 'nvidia/nemotron-3.5-bolt-e4b';
 export const MAX_TOKENS_THINKING_PROFUNDO = 8192;
 export const RECURSION_LIMIT_PADRAO = 3;
 export const DEBOUNCE_BALOES_PADRAO_MS = 6500;

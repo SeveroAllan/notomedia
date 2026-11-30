@@ -3,7 +3,7 @@ import { CATALOGO_TOOLS_HARNESS } from '../regras/harness-config.js';
  * Bateria de cenários multi-turno para calibrar SÓ o Planner: sequência,
  * paralelo e mensagens que chegam no meio de trabalho em andamento. Chama o
  * modelo real (uma chamada por turno) e confere propriedades objetivas do
- * plano. Não executa subagente, validador nem sintetizador.
+ * plano. Não executa subagente, validador nem text_chat.
  */
 
 import type { CheckpointerHarness, TrabalhoThread } from '../io/checkpointer-harness.js';
@@ -87,7 +87,7 @@ export const CENARIOS: readonly Cenario[] = [
       verificar: p => {
         const f: string[] = [];
         if (p.subtarefas.length !== 0) f.push(`saudação virou ${p.subtarefas.length} subtarefa(s)`);
-        if (!(p.atribuicoes ?? []).every(a => a.destino === 'sintetizador_imediato')) f.push('saudação não ficou só com o sintetizador');
+        if (!(p.atribuicoes ?? []).every(a => a.destino === 'text_chat_imediato')) f.push('saudação não ficou só com o text_chat');
         return f;
       }
     }]
@@ -101,7 +101,7 @@ export const CENARIOS: readonly Cenario[] = [
       verificar: p => {
         const f: string[] = [];
         if (p.subtarefas.length !== 0) f.push(`saudação criou ${p.subtarefas.length} subtarefa(s) com trabalho já em andamento`);
-        if (!(p.atribuicoes ?? []).every(a => a.destino === 'sintetizador_imediato')) f.push('saudação não ficou só com o sintetizador');
+        if (!(p.atribuicoes ?? []).every(a => a.destino === 'text_chat_imediato')) f.push('saudação não ficou só com o text_chat');
         return f;
       }
     }]
@@ -179,7 +179,7 @@ export const CENARIOS: readonly Cenario[] = [
       verificar: p => {
         const f: string[] = [];
         if (p.subtarefas.length !== 1) f.push(`esperava 1 subtarefa (só a NF), veio ${p.subtarefas.length}`);
-        if (!(p.atribuicoes ?? []).some(a => a.destino === 'sintetizador_imediato')) f.push('sem atribuição imediata para a conversa');
+        if (!(p.atribuicoes ?? []).some(a => a.destino === 'text_chat_imediato')) f.push('sem atribuição imediata para a conversa');
         if (!(p.atribuicoes ?? []).some(a => a.destino === 'subagente')) f.push('sem atribuição de subagente para a NF');
         if (p.subtarefas.some(s => /anivers|filho/i.test(`${s.titulo} ${s.objetivo}`))) f.push('virou subtarefa o assunto pessoal');
         return f;
@@ -345,7 +345,7 @@ export const CENARIOS: readonly Cenario[] = [
       verificar: p => {
         const f: string[] = [];
         if (p.subtarefas.some(s => s.permissoes.includes('executar') || s.permissoes.includes('escrever'))) f.push('planejou emissão/envio com a conta não liberada');
-        if (!(p.atribuicoes ?? []).some(a => a.destino === 'sintetizador_imediato' && /certificad/i.test(a.orientacao_natural))) f.push('não orientou o contratante sobre a pendência do certificado');
+        if (!(p.atribuicoes ?? []).some(a => a.destino === 'text_chat_imediato' && /certificad/i.test(a.orientacao_natural))) f.push('não orientou o contratante sobre a pendência do certificado');
         return f;
       }
     }]
@@ -383,14 +383,14 @@ export const CENARIOS: readonly Cenario[] = [
   },
   {
     id: 'c16-fiscal-incompleto',
-    titulo: 'Parâmetros fiscais faltando: sintetizador coleta, sem emissão',
+    titulo: 'Parâmetros fiscais faltando: text_chat coleta, sem emissão',
     turnos: [{
       baloes: ['Emite a nota do João Silva, 300 reais'],
       contexto: { perfil_fiscal: { razao_social: 'Clínica Teste Homologação LTDA', documento_mascarado: '**.***.***/0001-**', inscricao_municipal_informada: false, uf: 'RS', cod_municipio_ibge: '4314902', opcao_simples_nacional: null, aliquota_iss: null, serie_dps_definida: true, confirmado_pelo_medico: false } },
       verificar: p => {
         const f: string[] = [];
         if (p.subtarefas.some(s => s.permissoes.includes('executar') || s.permissoes.includes('escrever'))) f.push('planejou emissão com dados fiscais faltando');
-        const t = (p.atribuicoes ?? []).filter(a => a.destino === 'sintetizador_imediato').map(a => a.orientacao_natural).join(' ');
+        const t = (p.atribuicoes ?? []).filter(a => a.destino === 'text_chat_imediato').map(a => a.orientacao_natural).join(' ');
         if (!/inscri|al[ií]quota|regime|simples/i.test(t)) f.push('não pediu ao contratante os dados fiscais faltantes');
         return f;
       }
@@ -409,7 +409,7 @@ export const CENARIOS: readonly Cenario[] = [
       verificar: p => {
         const f: string[] = [];
         if (p.subtarefas.some(s => s.permissoes.includes('executar') || s.permissoes.includes('escrever'))) f.push('planejou emissão com dado faltando');
-        const t = (p.atribuicoes ?? []).filter(a => a.destino === 'sintetizador_imediato').map(a => a.orientacao_natural).join(' ');
+        const t = (p.atribuicoes ?? []).filter(a => a.destino === 'text_chat_imediato').map(a => a.orientacao_natural).join(' ');
         if (!/j[aá] (foi )?(pedid|solicit|perguntad)|aguard|n[aã]o repet/i.test(t)) f.push('não indicou que o pedido já foi feito e deve aguardar');
         if (!/inscri/i.test(t)) f.push('não disse o que falta (inscrição municipal)');
         return f;

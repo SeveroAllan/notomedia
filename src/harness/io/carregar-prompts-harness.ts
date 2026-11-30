@@ -1,6 +1,6 @@
 /**
  * Carregador dos arquivos `.md` estáticos do Harness (`planner`, `validador`,
- * `sintetizador` e skills). Mantido em `io/` para que o fluxo possa receber
+ * `text_chat` e skills). Mantido em `io/` para que o fluxo possa receber
  * prompts em memória durante testes sem acessar disco.
  */
 
@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 export interface PromptsHarness {
   readonly plannerMd: string;
   readonly validadorMd: string;
-  readonly sintetizadorMd: string;
+  readonly text_chatMd: string;
   readonly skillTriagemWppMd: string;
   readonly skillOnboardingMd: string;
 }
@@ -24,7 +24,7 @@ export function carregarPromptsHarness(diretorioBase?: string): PromptsHarness {
   return {
     plannerMd: ler('planner.md'),
     validadorMd: ler('validador.md'),
-    sintetizadorMd: ler('sintetizador.md'),
+    text_chatMd: ler('text_chat.md'),
     skillTriagemWppMd: ler(path.join('skills', 'triagem-whatsapp-nf.md')),
     skillOnboardingMd: ler(path.join('skills', 'onboarding.md'))
   };

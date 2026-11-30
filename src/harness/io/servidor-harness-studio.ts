@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { carregarEnvLocal } from '../../nativo/io/carregar-env-local.js';
 import {
   MODELO_NVIDIA_ULTRA,
-  MODELO_SINTETIZADOR_PADRAO,
+  MODELO_TEXT_CHAT_PADRAO,
   MODELO_VALIDADOR_PADRAO,
   TELEFONES_AUTORIZADOS_PADRAO
 } from '../regras/harness-config.js';
@@ -79,7 +79,7 @@ export async function iniciarServidorHarnessStudio(porta = Number(process.env['H
     opcoesGuardrails: { telefonesAllowlist },
     modeloPlannerExecutor: MODELO_NVIDIA_ULTRA,
     modeloValidador: MODELO_VALIDADOR_PADRAO,
-    modeloSintetizador: MODELO_SINTETIZADOR_PADRAO
+    modeloTextChat: MODELO_TEXT_CHAT_PADRAO
   };
 
   const classificarEspera = criarClassificadorEspera(modelo);

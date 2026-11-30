@@ -1,6 +1,6 @@
 /**
  * Trabalho aberto sem nenhuma fala nossa há tempo demais. Quando o contratante
- * volta com uma saudação, o sintetizador recebe esta lista e dá a satisfação
+ * volta com uma saudação, o text_chat recebe esta lista e dá a satisfação
  * (andamento real, sem inventar). Puro: sem relógio nem I/O.
  */
 

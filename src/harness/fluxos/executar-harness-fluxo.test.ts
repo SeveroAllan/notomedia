@@ -15,7 +15,7 @@ import type { PromptsHarness } from '../io/carregar-prompts-harness.js';
 const PROMPTS_TESTE: PromptsHarness = {
   plannerMd: 'planner md',
   validadorMd: 'validador md',
-  sintetizadorMd: 'sintetizador md',
+  text_chatMd: 'text_chat md',
   skillOnboardingMd: 'skill onboarding md',
   skillTriagemWppMd: 'skill wpp'
 };
@@ -30,6 +30,12 @@ describe('executar-harness-fluxo', () => {
     const modeloFake: PortaModeloJson = {
       async gerarJson(req) {
         modelosChamados.push(req.modelo);
+        if (req.systemPrompt === 'planner md' && req.userPrompt.includes('"fase":"planejar_continuidade"')) {
+          const entrada = JSON.parse(req.userPrompt);
+          return { tokensEntrada: 10, tokensSaida: 10, dados: req.schema.parse({ falar: true,
+            orientacao_text_chat: 'Comunique o resultado validado sem repetir a abertura.', fatos_autorizados: [],
+            resultados_utilizados_ids: entrada.resultados.map((r: {subtarefa_id:string}) => r.subtarefa_id), motivo_silencio: null }) };
+        }
         if (req.systemPrompt === 'planner md') {
           return {
             tokensEntrada: 100,
@@ -44,7 +50,7 @@ describe('executar-harness-fluxo', () => {
                   id: 'atr-1',
                   mensagens_referentes: ['Oi'],
                   tipo: 'saudacao_ou_relacionamento',
-                  destino: 'sintetizador_imediato',
+                  destino: 'text_chat_imediato',
                   orientacao_natural: 'Saudação; responda e avise que já está verificando o pedido.',
                   subtarefa_id: null
                 },
@@ -132,7 +138,7 @@ describe('executar-harness-fluxo', () => {
           };
         }
 
-        if (req.systemPrompt === 'sintetizador md') {
+        if (req.systemPrompt === 'text_chat md') {
           return {
             tokensEntrada: 50,
             tokensSaida: 30,
@@ -234,6 +240,12 @@ describe('executar-harness-fluxo', () => {
     const checkpointer = new CheckpointerHarness();
     const modeloDireto: PortaModeloJson = {
       async gerarJson(req) {
+        if (req.systemPrompt === 'planner md' && req.userPrompt.includes('"fase":"planejar_continuidade"')) {
+          const entrada = JSON.parse(req.userPrompt);
+          return { tokensEntrada: 10, tokensSaida: 10, dados: req.schema.parse({ falar: true,
+            orientacao_text_chat: 'Comunique o resultado validado sem repetir a abertura.', fatos_autorizados: [],
+            resultados_utilizados_ids: entrada.resultados.map((r: {subtarefa_id:string}) => r.subtarefa_id), motivo_silencio: null }) };
+        }
         if (req.systemPrompt === 'planner md') {
           return {
             tokensEntrada: 50,
@@ -313,12 +325,18 @@ describe('executar-harness-fluxo', () => {
     assert.equal(checkpointer.obterMemoriaRecente('th-ok').length, 2);
   });
 
-  it('envia retorno imediato paralelo ao sintetizador enquanto delega ao subagente', async () => {
+  it('envia retorno imediato paralelo ao text_chat enquanto delega ao subagente', async () => {
     const mensagensEnviadas: string[] = [];
     const ordem: string[] = [];
     const checkpointer = new CheckpointerHarness();
     const modeloParalelo: PortaModeloJson = {
       async gerarJson(req) {
+        if (req.systemPrompt === 'planner md' && req.userPrompt.includes('"fase":"planejar_continuidade"')) {
+          const entrada = JSON.parse(req.userPrompt);
+          return { tokensEntrada: 10, tokensSaida: 10, dados: req.schema.parse({ falar: true,
+            orientacao_text_chat: 'Comunique o resultado validado sem repetir a abertura.', fatos_autorizados: [],
+            resultados_utilizados_ids: entrada.resultados.map((r: {subtarefa_id:string}) => r.subtarefa_id), motivo_silencio: null }) };
+        }
         if (req.systemPrompt === 'planner md') {
           await new Promise(r => setTimeout(r, 40));
           ordem.push('planner-pronto');
@@ -337,7 +355,7 @@ describe('executar-harness-fluxo', () => {
                   id: 'atr-1',
                   mensagens_referentes: ['Oi', 'Boa tarde'],
                   tipo: 'saudacao_ou_relacionamento',
-                  destino: 'sintetizador_imediato',
+                  destino: 'text_chat_imediato',
                   orientacao_natural: 'Cumprimentar e avisar que já está verificando a nota da Ana.',
                   subtarefa_id: null
                 },
@@ -389,7 +407,7 @@ describe('executar-harness-fluxo', () => {
             })
           };
         }
-        if (req.systemPrompt === 'sintetizador md') {
+        if (req.systemPrompt === 'text_chat md') {
           const payload = JSON.parse(req.userPrompt) as { fase: string };
           return {
             tokensEntrada: 40,
@@ -501,6 +519,12 @@ describe('executar-harness-fluxo', () => {
 
     const modeloGrafo: PortaModeloJson = {
       async gerarJson(req) {
+        if (req.systemPrompt === 'planner md' && req.userPrompt.includes('"fase":"planejar_continuidade"')) {
+          const entrada = JSON.parse(req.userPrompt);
+          return { tokensEntrada: 10, tokensSaida: 10, dados: req.schema.parse({ falar: true,
+            orientacao_text_chat: 'Comunique o resultado validado sem repetir a abertura.', fatos_autorizados: [],
+            resultados_utilizados_ids: entrada.resultados.map((r: {subtarefa_id:string}) => r.subtarefa_id), motivo_silencio: null }) };
+        }
         if (req.systemPrompt === 'planner md') {
           return {
             tokensEntrada: 50,
@@ -546,7 +570,7 @@ describe('executar-harness-fluxo', () => {
             })
           };
         }
-        if (req.systemPrompt === 'sintetizador md') {
+        if (req.systemPrompt === 'text_chat md') {
           return {
             tokensEntrada: 30,
             tokensSaida: 20,
@@ -657,6 +681,12 @@ describe('executar-harness-fluxo', () => {
     });
     const modelo: PortaModeloJson = {
       async gerarJson(req) {
+        if (req.systemPrompt === 'planner md' && req.userPrompt.includes('"fase":"planejar_continuidade"')) {
+          const entrada = JSON.parse(req.userPrompt);
+          return { tokensEntrada: 10, tokensSaida: 10, dados: req.schema.parse({ falar: true,
+            orientacao_text_chat: 'Comunique o resultado validado sem repetir a abertura.', fatos_autorizados: [],
+            resultados_utilizados_ids: entrada.resultados.map((r: {subtarefa_id:string}) => r.subtarefa_id), motivo_silencio: null }) };
+        }
         if (req.systemPrompt === 'planner md') {
           const corpo = JSON.parse(req.userPrompt) as { pedido_consolidado: string; estado_trabalho: unknown };
           if (corpo.pedido_consolidado === 'primeiro') {
@@ -681,7 +711,7 @@ describe('executar-harness-fluxo', () => {
             })
           };
         }
-        if (req.systemPrompt === 'sintetizador md') {
+        if (req.systemPrompt === 'text_chat md') {
           return {
             tokensEntrada: 1,
             tokensSaida: 1,

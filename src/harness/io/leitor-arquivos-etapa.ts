@@ -45,8 +45,8 @@ const ARQUIVOS_POR_ETAPA: Record<string, readonly string[]> = {
     'prompts/validador.md',
     'regras/avaliar-rubrica-loop.ts'
   ],
-  sintetizador: [
-    'prompts/sintetizador.md',
+  text_chat: [
+    'prompts/text_chat.md',
     'io/adaptador-evolution-docker.ts'
   ],
   end: [

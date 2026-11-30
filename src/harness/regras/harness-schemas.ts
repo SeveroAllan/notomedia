@@ -1,6 +1,6 @@
 /**
  * Contratos Zod e tipos TypeScript compartilhados entre o Runtime do Harness
- * (Planner com Rubric, Montagem, Executor, Validador e Sintetizador) e a UI
+ * (Planner com Rubric, Montagem, Executor, Validador e TextChat) e a UI
  * do Studio em React Flow. Inclui normalização tolerante a booleanos/JSON de
  * provedores NVIDIA NIM.
  */
@@ -77,7 +77,7 @@ export const BlocoIntencaoSchema = z.object({
     'demanda_servico_com_acao',
     'pre_requisito_conta'
   ]),
-  destino: z.enum(['sintetizador_imediato', 'subagente']),
+  destino: z.enum(['text_chat_imediato', 'subagente']),
   orientacao_natural: z.string().min(1),
   subtarefa_id: z.string().nullable().optional()
 });
@@ -91,12 +91,14 @@ export const InterpretacaoTurnoSchema = z.object({
   confirmacao_conta: z.enum(['nenhuma', 'confirmada', 'recusada']).default('nenhuma'),
   conexao: z.enum(['nenhuma', 'confirmada_codigo', 'confirmada_qr', 'recusada']).default('nenhuma'),
   mensagens_confirmacao_ids: z.array(z.string()).default([]),
-  resposta_pendente: z.string().nullable().default(null)
+  resposta_pendente: z.string().nullable().default(null),
+  trabalhos_cancelados_ids: z.array(z.string()).default([])
 });
 export type InterpretacaoTurno = z.infer<typeof InterpretacaoTurnoSchema>;
 
 export const PlannerDecisaoSchema = z.object({
   interpretacao: InterpretacaoTurnoSchema.default({}),
+  orientacao_text_chat: z.string().nullable().default(null),
   analise_pedido: z.string().min(1),
   classificacao_assunto: z
     .enum([
@@ -229,7 +231,7 @@ export type StudioNodeId =
   | 'harness'
   | 'subagent'
   | 'validador'
-  | 'sintetizador'
+  | 'text_chat'
   | 'end';
 
 export type StudioNodeStatus = 'idle' | 'running' | 'done' | 'retry' | 'skipped' | 'interrupted' | 'error';

@@ -505,7 +505,7 @@
     .tl-badge.planner { background: var(--k-llm); }
     .tl-badge.executor { background: var(--k-humano); }
     .tl-badge.validador { background: var(--k-limite); }
-    .tl-badge.sintetizador { background: var(--k-codigo); }
+    .tl-badge.text_chat { background: var(--k-codigo); }
     .tl-badge.end { background: var(--k-estado); }
 
     .tl-chevron {
@@ -774,7 +774,7 @@
     function classificarTipoNo(id, label) {
       const s = (id + ' ' + label).toLowerCase();
       if (/start|gatilho|fim|end|concilia|parada|harness|codigo/.test(s)) return 'k-codigo';
-      if (/planner|validador|sintetizador|coletor|verificador|agente|subagente|redator|llm/.test(s)) return 'k-llm';
+      if (/planner|validador|text_chat|coletor|verificador|agente|subagente|redator|llm/.test(s)) return 'k-llm';
       if (/briefing|devolutiva|estado|banco|memoria/.test(s)) return 'k-estado';
       if (/limite|orcamento|kill/.test(s)) return 'k-limite';
       if (/humano|escalar|revisor|hitl/.test(s)) return 'k-humano';
@@ -856,7 +856,7 @@
         div.dataset.nodeId = no.id;
         const subModelo = no.id === 'planner' || no.id === 'executor' ? '<span class="modelo">ultra-550b</span>' :
                           no.id === 'validador' ? '<span class="modelo">super-vl</span>' :
-                          no.id === 'sintetizador' ? '<span class="modelo">bolt-e4b</span>' : '';
+                          no.id === 'text_chat' ? '<span class="modelo">bolt-e4b</span>' : '';
         div.innerHTML = `<span class="node-name"></span>${subModelo}<span class="port-out bottom" title="Arraste para conectar linha"></span>`;
         div.querySelector('.node-name').textContent = no.label;
 
@@ -1086,7 +1086,7 @@
       harness: 'H',
       subagent: 'S',
       validador: 'V',
-      sintetizador: 'R'
+      text_chat: 'R'
     };
 
     function escaparHtml(str) {

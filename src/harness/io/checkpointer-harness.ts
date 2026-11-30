@@ -1,3 +1,4 @@
+import { FilaFalasTextChat } from './continuidade-text-chat.js';
 import fs from 'node:fs';
 import path from 'node:path';
 /**
@@ -36,6 +37,7 @@ export interface TrabalhoThread {
   readonly status: 'em_execucao' | 'concluida' | 'finalizada';
   readonly resumo_resultado: string | null;
   readonly iniciado_em: string;
+  cancelada?: boolean;
 }
 
 /** Visão do trabalho da conversa entregue ao Planner (sem o status, que vira o agrupamento). */
@@ -73,6 +75,15 @@ export interface EstadoThreadStudio {
 }
 
 export class CheckpointerHarness {
+  readonly filaFalas = new FilaFalasTextChat();
+  private readonly versoesContexto = new Map<string, number>();
+  versaoContexto(thread: string): number { return this.versoesContexto.get(thread) ?? 0; }
+  cancelarTrabalhos(thread: string, ids: readonly string[]): void {
+    const estado = this.obterOuCriar(thread);
+    for (const t of estado.trabalho) if (ids.includes(t.subtarefa_id)) t.cancelada = true;
+    this.emitir(thread, estado);
+  }
+  trabalhoCancelado(thread: string, id: string): boolean { return this.obterOuCriar(thread).trabalho.some(t => t.subtarefa_id === id && t.cancelada); }
   private readonly threads = new Map<string, EstadoThreadStudio>();
   private readonly emitter = new EventEmitter();
 
@@ -223,6 +234,7 @@ export class CheckpointerHarness {
     const limpo = texto.trim();
     if (!limpo) return;
     const estado = this.obterOuCriar(threadId);
+    if (papel === 'contratante') this.versoesContexto.set(threadId, this.versaoContexto(threadId) + 1);
     estado.memoria_recente.push({ papel, texto: limpo, timestamp: new Date().toISOString() });
     if (estado.memoria_recente.length > 20) {
       estado.memoria_recente.splice(0, estado.memoria_recente.length - 20);

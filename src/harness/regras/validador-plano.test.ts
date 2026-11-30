@@ -11,7 +11,7 @@ const sub = (id: string, permissoes: string[], extra: Record<string, unknown> = 
 });
 const plano = (subtarefas: unknown[], atribuicoes: unknown[], extra: Record<string, unknown> = {}) =>
   ({ analise_pedido: 'a', classificacao_assunto: 'fiscal_operacional', modo_execucao: 'executar_subtarefas', estrategia: 'e', exige_confirmacao_humana: false, atribuicoes, subtarefas, ...extra }) as unknown as PlannerDecisao;
-const atr = (id: string, balao: string, subtarefa_id: string | null = null, destino = subtarefa_id ? 'subagente' : 'sintetizador_imediato') =>
+const atr = (id: string, balao: string, subtarefa_id: string | null = null, destino = subtarefa_id ? 'subagente' : 'text_chat_imediato') =>
   ({ id, mensagens_referentes: [balao], tipo: 'demanda_servico_com_acao', destino, orientacao_natural: 'o', subtarefa_id });
 const ctx = (baloes: string[], contexto = montarContextoUsuarioParaPlanner(CONTEXTO_USUARIO_HOMOLOGACAO), externos: never[] = []) => ({ baloes, externos, contexto });
 
@@ -30,7 +30,7 @@ describe('validador-plano', () => {
   });
   it('corrige destino/subtarefa_id e preserva dependência decidida semanticamente', () => {
     const c = ctx(['x']);
-    const p = corrigirPlano(plano([sub('a', ['ler'], { objetivo: 'Conferir Ana Paula' }), sub('b', ['ler'], { objetivo: 'Consultar NF 1043', depende_de: ['a'] })], [atr('1', 'x', 'a', 'sintetizador_imediato'), atr('2', 'x', 'b')]), c);
+    const p = corrigirPlano(plano([sub('a', ['ler'], { objetivo: 'Conferir Ana Paula' }), sub('b', ['ler'], { objetivo: 'Consultar NF 1043', depende_de: ['a'] })], [atr('1', 'x', 'a', 'text_chat_imediato'), atr('2', 'x', 'b')]), c);
     assert.equal(p.atribuicoes[0]!.destino, 'subagente');
     assert.deepEqual(p.subtarefas[1]!.depende_de, ['a']);
   });
