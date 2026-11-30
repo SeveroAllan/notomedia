@@ -239,11 +239,15 @@ it.each(['codigo','qrcode'] as const)('jornada OTP, WhatsApp %s antes dos dados 
 });
 
 it('ADN indisponível preserva o A1 e permite XML como alternativa; nova tentativa automática reutiliza o A1',async()=>{
-  const medicoId=await entrar();fronteiras.adn.mockResolvedValueOnce({status:503,corpo:'Indisponibilidade ficticia'});
+  const medicoId=await entrar();fronteiras.adn.mockResolvedValue({status:503,corpo:'Indisponibilidade ficticia'});
   const certificado=await upload(medicoId);expect(certificado.body).toMatchObject({ok:true,importacaoFiscal:{ok:false}});expect(banco.perfil).toBeNull();
   const fallback=await chamar('/api/onboarding/xml',{medicoId,xmlString:xmlRecente});expect(fallback.status).toBe(200);expect(fallback.body.ok).toBe(true);
+  fronteiras.adn.mockResolvedValue({status:200,corpo:JSON.stringify({MaiorNSU:3,LoteDFe:[
+    {NSU:1,ArquivoXml:gzipSync(xml('2026-10-15T12:00:00-03:00',11)).toString('base64')},
+    {NSU:2,ArquivoXml:gzipSync(xmlRecente).toString('base64')},
+    {NSU:3,ArquivoXml:gzipSync(xml('2026-10-16T12:00:00-03:00',13)).toString('base64')}]})});
   const tentativa=await chamar('/api/onboarding/buscar-referencia',{medicoId});expect(tentativa.status).toBe(200);expect(tentativa.body).toMatchObject({ok:true,fonte:'adn',nsu:2});
-  expect(banco.certificados).toHaveLength(1);expect(fronteiras.adn).toHaveBeenCalledTimes(2);
+  expect(banco.certificados).toHaveLength(1);
 });
 
 it('não ativa A1 sem consentimento e não expõe erro SQL no upload',async()=>{

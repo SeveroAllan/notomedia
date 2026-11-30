@@ -4,6 +4,7 @@ import {
   reservarCustoPiloto,liquidarCustoPiloto,consumoVerificado,
   PausaCustoPiloto
 } from './limite-gasto-rodada.js';
+import { instrumentar } from './harness-eventos.js';
 
 /** Intercepta CADA requisição do Agents SDK, não apenas o resultado do Runner.
  * Assim tool calls que exigem novos turnos e retries do Runner voltam a
@@ -13,17 +14,24 @@ class ModeloComOrcamento implements Model{
   constructor(private readonly real:Model,
     private readonly banco:pg.Pool,private readonly modelo:string){}
   async getResponse(request:Parameters<Model['getResponse']>[0]){
-    const reserva=await reservarCustoPiloto(this.banco,'conversa',this.modelo);
-    try{
-      const resposta=await this.real.getResponse(request);
-      await liquidarCustoPiloto(this.banco,reserva,consumoVerificado(resposta.usage));
-      return resposta;
-    }catch(erro){
-      // Se o provedor pode ter cobrado, reter a reserva inteira. Não estourar
-      // orçamento por falha de rede nem inventar consumo zero.
-      await liquidarCustoPiloto(this.banco,reserva,null);
-      throw erro;
-    }
+    const executarOrcado = instrumentar(
+      'orcamento-tokens',
+      async (modelo: string) => {
+        const reserva=await reservarCustoPiloto(this.banco,'conversa',modelo);
+        try{
+          const resposta=await this.real.getResponse(request);
+          await liquidarCustoPiloto(this.banco,reserva,consumoVerificado(resposta.usage));
+          return resposta;
+        }catch(erro){
+          // Se o provedor pode ter cobrado, reter a reserva inteira. Não estourar
+          // orçamento por falha de rede nem inventar consumo zero.
+          await liquidarCustoPiloto(this.banco,reserva,null);
+          throw erro;
+        }
+      },
+      { tipo: 'decisao', resumirEntrada: m => ({ modelo: m }) }
+    );
+    return executarOrcado(this.modelo);
   }
   getStreamedResponse(_request:Parameters<Model['getStreamedResponse']>[0]):
     ReturnType<Model['getStreamedResponse']>{

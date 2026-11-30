@@ -13,12 +13,16 @@ import type { AtendimentoAgendaResumo } from '../agenda/filtrar-atendimentos-age
 import type { CasoEmissaoRegistro, CasoEmissaoRepositorio } from '../emissao/caso-emissao-repositorio.js';
 import { chaveAtendimentoSemNota } from '../emissao/cruzar-comprovante-agenda.js';
 import type { ResultadoOperacaoEmissao } from '../emissao/orquestrar-emissao-conta.js';
+import { nomeProfissionalValido } from '../conta/validar-dados-emissao.js';
 import {
+  decidirAcompanhamentoSemAgenda,
+  decidirLembretePendenciaOnboarding,
+  ESTADOS_CASO_FOLLOWUP_TRAVADO,
   formatarAvisoProativoConsultas,
-  formatarFollowupCpfTravado,
+  formatarFollowupCasoTravado,
   HORA_INICIO_MAPEAMENTO_MANHA_SP,
   HORA_LIMITE_MAPEAMENTO_SP,
-  identificarCasosCpfTravados,
+  identificarCasosTravados,
   obterRelogioSp,
   planejarHorariosDoDia,
   reagendarSlotNaoFinalizado,
@@ -27,6 +31,7 @@ import {
   type ResumoItemProativo,
   type SlotConsultaMonitorado
 } from './rotina-proativa-regras.js';
+import { instrumentar } from './harness-eventos.js';
 
 export interface MotorRotinaProativaDeps {
   pool: Pick<pg.Pool, 'query'>;
@@ -44,7 +49,16 @@ export interface MotorRotinaProativaDeps {
     jaDetalhado: true;
     aprovadoAgora: false;
   }) => Promise<ResultadoOperacaoEmissao>;
+  retomarProntidaoFiscal?: (contaId: string) => Promise<{
+    retomados: number;
+    enfileirados: number;
+    pacientesEnfileirados: string[];
+  }>;
   enviarTextoMedico: (contaId: string, telefone: string, texto: string) => Promise<boolean>;
+  /** Acompanhamento periódico (a cada 45 min entre 08h e 20h SP) para contas sem agenda digital conectada. */
+  dispararVarreduraSemAgenda?: (contaId: string, telefone: string, opcoes?: { dias: number }) => Promise<void>;
+  possuiAgendaDigitalConectada?: (contaId: string) => Promise<boolean>;
+  intervaloAcompanhamentoSemAgendaMs?: number;
   intervaloMs?: number;
   agora?: () => Date;
 }
@@ -58,6 +72,8 @@ export function criarMotorRotinaProativa(deps: MotorRotinaProativaDeps) {
   const agoraFn = deps.agora ?? (() => new Date());
   const agendaPorConta = new Map<string, AgendaMonitoradaConta>();
   const followupsEnviados = new Set<string>();
+  const ultimoLembretePendenciaPorConta = new Map<string, number>();
+  const ultimaVarreduraSemAgendaMsPorConta = new Map<string, number>();
   let emExecucao = false;
   let ultimoCheckFollowupMs = 0;
 
@@ -172,29 +188,150 @@ export function criarMotorRotinaProativa(deps: MotorRotinaProativaDeps) {
                 where u.conta_id = c.conta_id and u.ativo = true and u.telefone is not null
                 order by u.criado_em asc limit 1) as telefone
          from public.noto_casos_emissao c
-        where c.estado = 'aguardando_cpf_paciente'
-          and c.atualizado_em < now() - interval '24 hours'`
+        where c.estado = any($1::text[])
+          and c.atualizado_em < now() - interval '24 hours'`,
+      [[...ESTADOS_CASO_FOLLOWUP_TRAVADO]]
     ).catch(() => ({ rows: [] as any[] }));
 
     for (const r of rows as Array<{ conta_id: string; telefone: string | null }>) {
       if (!r.conta_id || !r.telefone) continue;
+      const contaId = String(r.conta_id);
+
+      if (deps.retomarProntidaoFiscal) {
+        const retomada = await deps.retomarProntidaoFiscal(contaId).catch(() => null);
+        if (retomada && retomada.enfileirados > 0) {
+          const msg = `Retomei agora ${retomada.enfileirados === 1 ? 'a nota' : 'as notas'} de ${retomada.pacientesEnfileirados.join(', ')} que ${retomada.enfileirados === 1 ? 'estava esperando' : 'estavam esperando'} dados fiscais e já coloquei na fila.`;
+          await deps.enviarTextoMedico(contaId, r.telefone, msg).catch(() => false);
+        }
+      }
+
       const recentes: CasoEmissaoRegistro[] = await deps.repositorioCasos
-        .listarAbertosOuRecentes(String(r.conta_id), 15)
+        .listarAbertosOuRecentes(contaId, 20)
         .catch(() => []);
-      const travados = identificarCasosCpfTravados({
+      const travados = identificarCasosTravados({
         casos: recentes,
         agoraMs,
         jaAvisados: followupsEnviados
       });
       for (const caso of travados.slice(0, 2)) {
-        const ok = await deps.enviarTextoMedico(String(r.conta_id), r.telefone, formatarFollowupCpfTravado(caso))
+        const ok = await deps.enviarTextoMedico(contaId, r.telefone, formatarFollowupCasoTravado(caso))
           .catch(() => false);
         if (ok) followupsEnviados.add(caso.id);
       }
     }
+
+    await verificarLembretesPendenciasOnboarding(agoraMs, hora);
   }
 
-  async function executarCiclo(): Promise<void> {
+  async function verificarLembretesPendenciasOnboarding(agoraMs: number, horaSp: number): Promise<void> {
+    if (horaSp < 9 || horaSp > 18) return;
+    const { rows } = await deps.pool.query(
+      `select u.conta_id,
+              u.telefone,
+              (select m.nome_completo from public.medicos m
+                where m.conta_id = u.conta_id
+                  and not exists(
+                    select 1 from public.medico_certificados c
+                     where c.medico_id = m.id and c.status = 'ativo'
+                       and (c.valido_ate is null or c.valido_ate >= current_date)
+                  )
+                order by m.criado_em asc limit 1) as profissional_sem_cert,
+              not exists(
+                select 1 from public.conta_preferencias_emissao p
+                 where p.conta_id = u.conta_id
+                   and p.emitir_apenas_com_comprovante is not null
+                   and p.pedir_aprovacao_antes_de_emitir is not null
+                   and p.enviar_nota_para_paciente is not null
+                   and p.solicitar_cpf_direto_paciente is not null
+              ) as preferencias_incompletas,
+              (select max(mm.criado_em)::text from public.noto_memoria_mensagens mm
+                where mm.conta_id = u.conta_id) as ultima_interacao_iso
+         from (
+           select distinct on (u2.conta_id) u2.conta_id, u2.telefone
+             from public.usuarios u2
+            where u2.ativo = true and u2.auth_user_id is not null and u2.telefone is not null
+            order by u2.conta_id, u2.criado_em asc
+         ) u
+        where exists (
+          select 1 from public.whatsapp_instancias w
+           where w.conta_id = u.conta_id and w.oficial = false and w.status = 'conectado'
+        ) or exists (
+          select 1 from public.noto_memoria_mensagens mm
+           where mm.conta_id = u.conta_id
+        )`
+    ).catch(() => ({ rows: [] as any[] }));
+
+    for (const r of rows as Array<Record<string, unknown>>) {
+      const contaId = r.conta_id ? String(r.conta_id) : '';
+      const telefone = r.telefone ? String(r.telefone) : '';
+      if (!contaId || !telefone) continue;
+      const nomeCru = r.profissional_sem_cert ? String(r.profissional_sem_cert).trim() : '';
+      const profissionalSemCertificado = nomeProfissionalValido(nomeCru) ? nomeCru : null;
+      const texto = decidirLembretePendenciaOnboarding({
+        pendencia: {
+          contaId,
+          telefone,
+          profissionalSemCertificado,
+          preferenciasIncompletas: Boolean(r.preferencias_incompletas),
+          ultimaInteracaoIso: r.ultima_interacao_iso ? String(r.ultima_interacao_iso) : null
+        },
+        horaSp,
+        agoraMs,
+        ultimoLembreteMs: ultimoLembretePendenciaPorConta.get(contaId) ?? null
+      });
+      if (!texto) continue;
+      const ok = await deps.enviarTextoMedico(contaId, telefone, texto).catch(() => false);
+      if (ok) ultimoLembretePendenciaPorConta.set(contaId, agoraMs);
+    }
+  }
+
+  async function verificarVarreduraSemAgenda(
+    relogio: { diaIso: string; hora: number; minuto: number },
+    agoraMs: number
+  ): Promise<void> {
+    if (!deps.dispararVarreduraSemAgenda) return;
+    const preChecagem = decidirAcompanhamentoSemAgenda({
+      relogio,
+      agoraMs,
+      ultimaExecucaoMs: null,
+      intervaloMs: deps.intervaloAcompanhamentoSemAgendaMs
+    });
+    if (!preChecagem.disparar) return;
+
+    const { rows } = await deps.pool.query(
+      `select w.conta_id,
+              (select u.telefone from public.usuarios u
+                where u.conta_id = w.conta_id and u.ativo = true and u.telefone is not null
+                order by u.criado_em asc limit 1) as telefone
+         from public.whatsapp_instancias w
+         left join public.conta_preferencias_emissao p on p.conta_id = w.conta_id
+        where w.oficial = false
+          and w.status = 'conectado'
+          and w.conta_id is not null
+          and (p.emitir_apenas_com_comprovante is null or p.emitir_apenas_com_comprovante = true)`
+    ).catch(() => ({ rows: [] as any[] }));
+
+    for (const r of rows as Array<{ conta_id: string; telefone: string | null }>) {
+      const contaId = String(r.conta_id || '');
+      const telefone = r.telefone ? String(r.telefone) : '';
+      if (!contaId || !telefone) continue;
+      const decisao = decidirAcompanhamentoSemAgenda({
+        relogio,
+        agoraMs,
+        ultimaExecucaoMs: ultimaVarreduraSemAgendaMsPorConta.get(contaId) ?? null,
+        intervaloMs: deps.intervaloAcompanhamentoSemAgendaMs
+      });
+      if (!decisao.disparar) continue;
+      const temAgendaDigital = deps.possuiAgendaDigitalConectada
+        ? await deps.possuiAgendaDigitalConectada(contaId).catch(() => false)
+        : false;
+      if (temAgendaDigital) continue;
+      ultimaVarreduraSemAgendaMsPorConta.set(contaId, agoraMs);
+      await deps.dispararVarreduraSemAgenda(contaId, telefone, { dias: decisao.diasJanela }).catch(() => undefined);
+    }
+  }
+
+  const executarCiclo = instrumentar('acompanhamento-proativo', async function executarCicloBase(): Promise<void> {
     if (emExecucao) return;
     emExecucao = true;
     try {
@@ -204,14 +341,19 @@ export function criarMotorRotinaProativa(deps: MotorRotinaProativaDeps) {
       for (const conta of contas) {
         await processarContaNoCiclo(conta, relogio, agora).catch(() => undefined);
       }
+      await verificarVarreduraSemAgenda(relogio, agora.getTime()).catch(() => undefined);
       await verificarFollowupsTravados(agora.getTime(), relogio.hora).catch(() => undefined);
     } finally {
       emExecucao = false;
     }
-  }
+  });
 
   function iniciar() {
     let ativo = true;
+    const inicial = setTimeout(() => {
+      if (ativo) void executarCiclo();
+    }, 5_000);
+    inicial.unref();
     const timer = setInterval(() => {
       if (!ativo) return;
       void executarCiclo();
@@ -220,6 +362,7 @@ export function criarMotorRotinaProativa(deps: MotorRotinaProativaDeps) {
     return {
       parar() {
         ativo = false;
+        clearTimeout(inicial);
         clearInterval(timer);
       }
     };

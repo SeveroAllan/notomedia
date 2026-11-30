@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 
 /** agent.md é a fonte de comunicação/decisão; AGENTS.md continua exclusivo para regras de código. */
+const missao = readFileSync(new URL('../../missao-noto.md', import.meta.url), 'utf8').trim();
 const fonte = readFileSync(new URL('../../agent.md', import.meta.url), 'utf8').trim();
 const vozHumana = readFileSync(new URL('../../voz-humana-whatsapp.md', import.meta.url), 'utf8').trim();
 const experienciaProfissional = readFileSync(new URL('../../experiencia-profissional-noto.md', import.meta.url), 'utf8').trim();
@@ -14,6 +15,9 @@ export const CONTRATO_CONTINUAR_ONBOARDING = readFileSync(
 
 if (!skillAgenda.startsWith('# Conectar a agenda e descobrir os médicos') || !skillAgenda.includes('## Registro')) {
   throw new Error('NOTO_AGENDA_SKILL_INVALIDA');
+}
+if (!missao.startsWith('# Missão do Noto') || !missao.includes('## Independência')) {
+  throw new Error('NOTO_MISSAO_MD_INVALIDA');
 }
 if (!fonte.startsWith('# Noto — como você se comporta') ||
     !fonte.includes('## Como você decide') || !fonte.includes('## Segurança')) {
@@ -38,6 +42,8 @@ if (!CONTRATO_CONTINUAR_ONBOARDING.startsWith('# Resposta da ferramenta continua
 
 /** Restrições de capacidades são fatos do runtime, não instruções concorrentes de personalidade. */
 export const INSTRUCOES_NOTO = [
+  missao,
+  '',
   fonte,
   '',
   '### Naturalidade e proatividade no WhatsApp (perfil PT-BR)',

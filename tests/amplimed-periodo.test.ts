@@ -10,7 +10,7 @@ const id = '22222222-2222-4222-8222-222222222222';
 const ev = (h: string, cor: string, valor = 'R$ 180,00') => ({ texto: `${h} - 08:30\nPaciente Passado | Avaliação | Particular | ${valor} | 51990000009`, cor });
 const prof = 'Allan Severo (teste Noto)';
 
-it('persiste assinatura inativa como impedimento final e chama a conclusão sem refazer o login', async () => {
+it('persiste assinatura inativa como impedimento final e chama a conclusão sem refazer o login', { timeout: 15000 }, async () => {
   const verificar = vi.fn(async () => 'ASSINATURA_INATIVA' as const);
   let concluir!: (conectado: boolean) => void;
   const concluido = new Promise<boolean>(resolve => { concluir = resolve; });

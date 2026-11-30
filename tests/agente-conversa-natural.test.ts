@@ -23,6 +23,14 @@ describe('balões de WhatsApp como mensagens reais', () => {
     const frase='Vou pesquisar CRM e RQE nas fontes públicas e te mostrar os dados antes de salvar.';
     expect(separarBaloes(frase)).toEqual([frase]);
   });
+  it('nunca isola algarismos "1."/"2." nem quebra dois-pontos logo após parêntese', () => {
+    const numTexto = '1. Mandar o link do certificado?\n2. Passar o CPF da Tanise?';
+    const b1 = separarBaloes(numTexto);
+    expect(b1).toEqual(['1. Mandar o link do certificado?', '2. Passar o CPF da Tanise?']);
+
+    const parentesesDoisPontos = 'Patricia C Cademartori (pagamento 25/11, possível consulta também 25/11, R$ 450): falta confirmar a data da consulta.';
+    expect(separarBaloes(parentesesDoisPontos)).toEqual([parentesesDoisPontos]);
+  });
   it('classifica gestos por intenção, sem transformar cada frase em emoji', () => {
     expect(reacaoContextual('Sim, é isso')).toBe('👍');
     expect(reacaoContextual('Muito obrigado!')).toBe('❤️');

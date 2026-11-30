@@ -6,6 +6,7 @@
  */
 
 import OpenAI from 'openai';
+import type { SinalErroHarness } from '../regras/licoes-aprendidas-harness.js';
 import {
   COOLDOWN_SLEEP_TIME_MS,
   MIN_NOVAS_MENSAGENS_SLEEP_TIME,
@@ -20,6 +21,7 @@ export interface EntradaConsolidacaoSleepTime {
   perfilMedicoAtual: string;
   pendenciasAtuais: string;
   turnosRecentes: readonly string[];
+  sinaisErroRecentes?: readonly SinalErroHarness[];
 }
 
 export interface SaidaConsolidacaoSleepTime {
@@ -33,29 +35,59 @@ export interface ConsolidadorBlocosIa {
 
 const INSTRUCAO_SLEEP_TIME = [
   'Você mantém a memória núcleo de uma secretária médica no WhatsApp (Noto).',
-  'Receberá o estado real do banco (`estadoVivoConsultorio`), os blocos atuais (`perfilMedicoAtual` e `pendenciasAtuais`) e os turnos recentes da conversa.',
+  'Receberá o estado real do banco (`estadoVivoConsultorio`), os blocos atuais (`perfilMedicoAtual` e `pendenciasAtuais`), os turnos recentes (`turnosRecentes`) e eventuais sinais de erro ou correção (`sinaisErroRecentes`).',
   'Devolva JSON estrito: {"perfilMedico":"...","pendenciasECombinados":"..."}.',
-  'Regras para `perfilMedico`: guarde APENAS preferências pessoais de comunicação e hábitos do consultório que NÃO estejam em `estadoVivoConsultorio` (ex.: como gosta de ser chamado, prefere mensagens bem curtas, revisa notas toda sexta, paciente X não quer nota no WhatsApp). NUNCA copie status de agenda, certificado, fiscal ou regras de comprovante que já vivem em `estadoVivoConsultorio`. Máximo 5 linhas curtas.',
-  'Regras para `pendenciasECombinados`: guarde APENAS combinados ou pendências concretas realmente em aberto (ex.: aguardando CPF de paciente X, lembrar sexta de revisar notas). NUNCA grave restrições ou bloqueios repetindo regras de preferência (ex.: NUNCA escreva "emitir apenas após comprovante"). REMOVA imediatamente tudo que já foi resolvido ou contradiga `estadoVivoConsultorio`. Se não houver nada aberto, devolva string vazia "".',
+  'Regras para `perfilMedico`: guarde preferências de comunicação, hábitos do consultório, exceções/regras que o usuário (médico ou secretária) expressou em `turnosRecentes` (inclusive correções sobre o que não citar ou como responder, ex.: prefere mensagens curtas, não citar volume total de notas nem cobrar configuração sem pedido, pagamentos da secretária/convênios não entram nas notas) e lições práticas para não repetir falhas recorrentes indicadas em `sinaisErroRecentes`. É ESTRITAMENTE PROIBIDO copiar, inferir ou transformar campos de `estadoVivoConsultorio` (especialmente "Preferências de emissão pendentes", agenda, certificado A1 ou WhatsApp conectado) em regra de `perfilMedico`! Se não houver preferência, exceção ou correção aprendida, devolva `perfilMedico: ""`. Máximo 8 linhas curtas e objetivas.',
+  'Regras para `pendenciasECombinados`: guarde APENAS combinados ou pendências concretas realmente em aberto (ex.: aguardando CPF de paciente X, lembrar sexta de revisar notas). NUNCA grave restrições ou bloqueios repetindo regras de preferência (ex.: NUNCA escreva "emitir apenas após comprovante"). REMOVA imediatamente tudo que já foi resolvido, encerrado, não encontrado em busca completa ou que contradiga `estadoVivoConsultorio`. Se não houver nada aberto, devolva string vazia "".',
   'NUNCA inclua CPFs, senhas, links ou fatos inventados. Sem repetições. Português direto.'
 ].join(' ');
 
+async function chamarModeloConsolidacao(
+  client: OpenAI,
+  modelo: string,
+  usarChatCompletions: boolean,
+  payloadJson: string
+): Promise<string> {
+  if (usarChatCompletions) {
+    const resp = await client.chat.completions.create({
+      model: modelo,
+      messages: [
+        { role: 'system', content: INSTRUCAO_SLEEP_TIME },
+        { role: 'user', content: payloadJson }
+      ]
+    });
+    return resp.choices[0]?.message?.content?.trim() ?? '';
+  }
+  const resp = await client.responses.create({
+    model: modelo,
+    instructions: INSTRUCAO_SLEEP_TIME,
+    input: payloadJson
+  });
+  return resp.output_text?.trim() ?? '';
+}
+
 export function criarConsolidadorBlocosOpenAi(
   apiKey: string,
-  modelo = 'gpt-4.1-mini'
+  modelo = 'gpt-4.1-mini',
+  opcoes?: { readonly baseURL?: string }
 ): ConsolidadorBlocosIa {
-  const client = new OpenAI({ apiKey, maxRetries: 1 });
+  const baseURL = opcoes?.baseURL?.trim();
+  const client = new OpenAI({
+    apiKey,
+    ...(baseURL ? { baseURL } : {}),
+    maxRetries: 1
+  });
 
   return {
     async consolidar(entrada) {
       if (!apiKey || !entrada.turnosRecentes.length) return null;
       try {
-        const resp = await client.responses.create({
-          model: modelo,
-          instructions: INSTRUCAO_SLEEP_TIME,
-          input: JSON.stringify(entrada)
-        });
-        const texto = resp.output_text?.trim() ?? '';
+        const texto = await chamarModeloConsolidacao(
+          client,
+          modelo,
+          Boolean(baseURL),
+          JSON.stringify(entrada)
+        );
         const limpo = texto.replace(/^```(?:json)?\s*|\s*```$/g, '').trim();
         const json = JSON.parse(limpo) as Record<string, unknown>;
         return {
@@ -76,7 +108,7 @@ function extrairBloco(blocos: readonly BlocoMemoriaNucleo[], rotulo: BlocoMemori
 }
 
 export interface ServicoSleepTimeMemoria {
-  notificarTurno(contaId: string): void;
+  notificarTurno(contaId: string, sinais?: readonly SinalErroHarness[]): void;
   executarAgora(contaId: string): Promise<boolean>;
 }
 
@@ -95,6 +127,7 @@ export function criarConsolidadorSleepTime(deps: {
   const emExecucao = new Set<string>();
   const ultimoRunPorConta = new Map<string, number>();
   const turnosDesdeRun = new Map<string, number>();
+  const sinaisPendentesPorConta = new Map<string, SinalErroHarness[]>();
 
   async function executarAgora(contaId: string): Promise<boolean> {
     if (!contaId || !deps.consolidadorIa || emExecucao.has(contaId)) return false;
@@ -109,14 +142,17 @@ export function criarConsolidadorSleepTime(deps: {
 
       const perfilAtual = extrairBloco(blocos, 'perfil_medico');
       const pendenciasAtuais = extrairBloco(blocos, 'pendencias_e_combinados');
+      const sinaisBuffer = sinaisPendentesPorConta.get(contaId) ?? [];
       const resultado = await deps.consolidadorIa.consolidar({
         estadoVivoConsultorio: estadoVivo || extrairBloco(blocos, 'estado_vivo_consultorio'),
         perfilMedicoAtual: perfilAtual,
         pendenciasAtuais,
-        turnosRecentes: contexto.turnosCurtoPrazo.slice(-16)
+        turnosRecentes: contexto.turnosCurtoPrazo.slice(-16),
+        ...(sinaisBuffer.length ? { sinaisErroRecentes: sinaisBuffer } : {})
       });
       if (!resultado) return false;
 
+      sinaisPendentesPorConta.delete(contaId);
       let salvou = false;
       if (typeof resultado.perfilMedico === 'string') {
         const limpo = sanitizarConteudoBloco(resultado.perfilMedico);
@@ -146,14 +182,19 @@ export function criarConsolidadorSleepTime(deps: {
     }
   }
 
-  function notificarTurno(contaId: string): void {
+  function notificarTurno(contaId: string, sinais?: readonly SinalErroHarness[]): void {
     if (!contaId || !deps.consolidadorIa) return;
+    if (sinais?.length) {
+      const atuais = sinaisPendentesPorConta.get(contaId) ?? [];
+      sinaisPendentesPorConta.set(contaId, [...atuais, ...sinais].slice(-8));
+    }
     const contagem = (turnosDesdeRun.get(contaId) ?? 0) + 1;
     turnosDesdeRun.set(contaId, contagem);
     const ultimo = ultimoRunPorConta.get(contaId) ?? 0;
     const passouCooldown = agoraFn() - ultimo >= cooldownMs;
+    const temCorrecaoOuErro = Boolean(sinais?.length);
     if (emExecucao.has(contaId)) return;
-    if (contagem < minNovas && !passouCooldown) return;
+    if (!temCorrecaoOuErro && contagem < minNovas && !passouCooldown) return;
     void executarAgora(contaId);
   }
 

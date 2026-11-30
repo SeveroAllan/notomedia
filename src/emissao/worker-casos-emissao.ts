@@ -17,7 +17,7 @@ import {
   explicarErroEmissaoHumano
 } from './regras/classificar-falha-emissao.js';
 
-export { ehFalhaTransitoriaSefin, explicarErroEmissaoHumano };
+export { ehFalhaTransitoriaSefin, ehIndisponibilidadeGlobalSefin, explicarErroEmissaoHumano };
 
 const PREFIXO_DATA_URI_PDF = 'data:application/pdf;base64,';
 const MAX_TENTATIVAS_TRANSIENTES = 3;

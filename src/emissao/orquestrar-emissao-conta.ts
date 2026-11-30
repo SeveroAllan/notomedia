@@ -36,6 +36,7 @@ import {
   formatarValorReais
 } from './extrair-cpf-mensagem.js';
 import type { DadosPacienteConhecido } from './buscar-historico-paciente-conta.js';
+import type { ResultadoDataConsultaConversa } from '../whatsapp/regras/extrair-data-consulta-conversa.js';
 import type { ResultadoEnfileirarEmissaoWhatsapp } from './enfileirar-emissao-whatsapp.js';
 import {
   deslocarDiasIso,
@@ -73,6 +74,20 @@ export interface OrquestradorEmissaoDeps {
     pacienteNome?: string | null;
     pacienteTelefone?: string | null;
   }) => Promise<DadosPacienteConhecido | null>;
+  buscarDataConsultaConversa?: (entrada: {
+    instancia: string;
+    telefonePaciente: string;
+    dataReferenciaIso: string;
+  }) => Promise<ResultadoDataConsultaConversa | null>;
+  buscarDadosPacienteConversa?: (entrada: {
+    contaId: string;
+    nomeBusca?: string | null;
+    telefone?: string | null;
+  }) => Promise<{
+    cpf?: string | null;
+    nomeCompleto?: string | null;
+    telefone?: string | null;
+  } | null>;
   enfileirarEmissao: (caso: CasoEmissaoRegistro) => Promise<ResultadoEnfileirarEmissaoWhatsapp>;
   enviarTextoMedico: (contaId: string, telefone: string, texto: string) => Promise<boolean>;
   enviarPdfMedico?: (contaId: string, telefone: string, pdfBase64: string, nomeArquivo: string, legenda: string) => Promise<boolean>;
@@ -239,6 +254,78 @@ export function criarOrquestradorEmissaoConta(deps: OrquestradorEmissaoDeps) {
       const notificarMedico = entrada.origem === 'comprovante_paciente';
 
       if (cruzamento.tipo !== 'encontrado_unico') {
+        // Consultório sem agenda digital (agenda física): resolve pelo cadastro
+        // de pacientes já importados dos últimos PDFs de NFS-e / histórico do WhatsApp.
+        if (atendimentos.length === 0 && deps.buscarPacienteConhecido) {
+          const secundarioDireto = secundarios.find(s =>
+            (cpfPagadorHash && s.pagadorCpfHash === cpfPagadorHash)
+            || (entrada.comprovante.nomePagador && s.pagadorNomeNormalizado === normalizarNomeParaBusca(entrada.comprovante.nomePagador))
+          );
+          const conhecido = await deps.buscarPacienteConhecido({
+            contaId: entrada.contaId,
+            pacienteNome: secundarioDireto?.pacienteNome ?? entrada.comprovante.nomePagador ?? null,
+            pacienteTelefone: secundarioDireto?.pacienteTelefone ?? (entrada.origem === 'comprovante_paciente' ? entrada.telefoneRemetente : null)
+          }).catch(() => null);
+
+          if (conhecido?.nome) {
+            const usarCpfPag = secundarioDireto?.emitirNoCpfDe === 'pagador';
+            let cpfFinal = usarCpfPag && entrada.comprovante.cpfPagador && validarCpf(entrada.comprovante.cpfPagador)
+              ? entrada.comprovante.cpfPagador.replace(/\D/g, '')
+              : conhecido.cpf ?? (entrada.comprovante.cpfPagador && validarCpf(entrada.comprovante.cpfPagador)
+                  ? entrada.comprovante.cpfPagador.replace(/\D/g, '')
+                  : null);
+            let telFinal = conhecido.telefone
+              ?? secundarioDireto?.pacienteTelefone
+              ?? (entrada.origem === 'comprovante_paciente' ? entrada.telefoneRemetente : null)
+              ?? null;
+            if (!cpfFinal && ctx.instanciaConsultorio && deps.buscarDadosPacienteConversa) {
+              const hist = await deps.buscarDadosPacienteConversa({
+                contaId: entrada.contaId,
+                nomeBusca: conhecido.nome,
+                telefone: telFinal
+              }).catch(() => null);
+              if (hist?.cpf && validarCpf(hist.cpf)) cpfFinal = hist.cpf.replace(/\D/g, '');
+              if (!telFinal && hist?.telefone) telFinal = hist.telefone;
+            }
+            const dataConversa = ctx.instanciaConsultorio && telFinal && deps.buscarDataConsultaConversa
+              ? await deps.buscarDataConsultaConversa({
+                  instancia: ctx.instanciaConsultorio,
+                  telefonePaciente: telFinal,
+                  dataReferenciaIso: dataBase
+                }).catch(() => null)
+              : null;
+            const dataConsultaFinal = dataConversa?.encontrada && dataConversa.dataConsultaIso
+              ? dataConversa.dataConsultaIso
+              : dataBase;
+            const casoSemAgenda = await deps.repositorio.criar({
+              contaId: entrada.contaId,
+              medicoId: ctx.medicoPadraoId,
+              origem: entrada.origem,
+              chaveIdempotencia: chave,
+              estado: 'aguardando_aprovacao_medico',
+              pacienteNome: conhecido.nome,
+              pacienteTelefone: telFinal,
+              pacienteCpf: cpfFinal,
+              pagadorNome: entrada.comprovante.nomePagador,
+              pagadorCpf: entrada.comprovante.cpfPagador,
+              dataConsulta: dataConsultaFinal,
+              valorCentavos: entrada.comprovante.valorCentavos ?? conhecido.ultimoValorCentavos,
+              ambiente: ctx.prontidaoFiscal.ambiente,
+              origemMensagemChave: entrada.chaveMensagemMedico ?? null
+            });
+            const valorDivergente = Boolean(
+              conhecido.ultimoValorCentavos
+              && entrada.comprovante.valorCentavos
+              && conhecido.ultimoValorCentavos !== entrada.comprovante.valorCentavos
+            );
+            const dataAmbigua = dataConversa?.confianca === 'media';
+            return finalizarDecisao(casoSemAgenda, ctx, {
+              matchAmbiguoOuDivergente: valorDivergente || dataAmbigua,
+              notificarMedico
+            });
+          }
+        }
+
         const caso = await deps.repositorio.criar({
           contaId: entrada.contaId,
           medicoId: ctx.medicoPadraoId,
@@ -260,7 +347,7 @@ export function criarOrquestradorEmissaoConta(deps: OrquestradorEmissaoDeps) {
           await deps.enviarTextoMedico(
             entrada.contaId,
             ctx.telefoneMedico,
-            `Recebi um comprovante de ${formatarValorReais(entrada.comprovante.valorCentavos)} de ${nomePag}, mas não achei uma consulta sem nota com esse nome nos últimos dias. De qual paciente é esse pagamento? Se quiser, já salvo como pagador secundário.`
+            `Recebi um comprovante de ${formatarValorReais(entrada.comprovante.valorCentavos)} de ${nomePag}, mas não achei consulta sem nota com esse nome nos últimos dias. De qual paciente é esse pagamento para eu já vincular?`
           );
         }
         return {
@@ -297,6 +384,15 @@ export function criarOrquestradorEmissaoConta(deps: OrquestradorEmissaoDeps) {
         }).catch(() => null);
         if (!cpfResolvido && conhecido?.cpf && validarCpf(conhecido.cpf)) cpfResolvido = conhecido.cpf;
         if (!telefoneResolvido && conhecido?.telefone) telefoneResolvido = conhecido.telefone;
+      }
+      if ((!cpfResolvido || !validarCpf(cpfResolvido)) && ctx.instanciaConsultorio && deps.buscarDadosPacienteConversa) {
+        const hist = await deps.buscarDadosPacienteConversa({
+          contaId: entrada.contaId,
+          nomeBusca: nomeResolvido,
+          telefone: telefoneResolvido
+        }).catch(() => null);
+        if (hist?.cpf && validarCpf(hist.cpf)) cpfResolvido = hist.cpf.replace(/\D/g, '');
+        if (!telefoneResolvido && hist?.telefone) telefoneResolvido = hist.telefone;
       }
 
       const caso = await deps.repositorio.criar({
@@ -356,7 +452,7 @@ export function criarOrquestradorEmissaoConta(deps: OrquestradorEmissaoDeps) {
         }
       }
 
-      const dataConsulta = entrada.dataConsulta?.slice(0, 10) ?? alvo?.data.slice(0, 10) ?? hoje;
+      let dataConsulta = entrada.dataConsulta?.slice(0, 10) ?? alvo?.data.slice(0, 10) ?? hoje;
       const valorCentavos = entrada.valorCentavos ?? detalhe?.valorCentavos ?? alvo?.valorCentavos ?? null;
       let cpfLimpo = entrada.pacienteCpf?.replace(/\D/g, '') || detalhe?.cpf?.replace(/\D/g, '') || alvo?.cpf?.replace(/\D/g, '') || null;
       let telefoneFinal = entrada.pacienteTelefone ?? detalhe?.telefone ?? alvo?.telefone ?? null;
@@ -375,6 +471,28 @@ export function criarOrquestradorEmissaoConta(deps: OrquestradorEmissaoDeps) {
         }
         if (!telefoneFinal && conhecido?.telefone) telefoneFinal = conhecido.telefone;
         if (!valorCentavos && conhecido?.ultimoValorCentavos) valorSugeridoCentavos = conhecido.ultimoValorCentavos;
+      }
+      if ((!cpfLimpo || !validarCpf(cpfLimpo)) && ctx.instanciaConsultorio && deps.buscarDadosPacienteConversa) {
+        const hist = await deps.buscarDadosPacienteConversa({
+          contaId: entrada.contaId,
+          nomeBusca: nomeFinal,
+          telefone: telefoneFinal
+        }).catch(() => null);
+        if (hist?.cpf && validarCpf(hist.cpf)) cpfLimpo = hist.cpf.replace(/\D/g, '');
+        if (!telefoneFinal && hist?.telefone) telefoneFinal = hist.telefone;
+      }
+
+      let dataConversaAmbigua = false;
+      if (!entrada.dataConsulta && !alvo && telefoneFinal && ctx.instanciaConsultorio && deps.buscarDataConsultaConversa) {
+        const dataConversa = await deps.buscarDataConsultaConversa({
+          instancia: ctx.instanciaConsultorio,
+          telefonePaciente: telefoneFinal,
+          dataReferenciaIso: hoje
+        }).catch(() => null);
+        if (dataConversa?.encontrada && dataConversa.dataConsultaIso) {
+          dataConsulta = dataConversa.dataConsultaIso;
+          dataConversaAmbigua = dataConversa.confianca === 'media';
+        }
       }
 
       const chave = gerarChaveIdempotenciaPedido({
@@ -400,7 +518,11 @@ export function criarOrquestradorEmissaoConta(deps: OrquestradorEmissaoDeps) {
         origemMensagemChave: entrada.chaveMensagemMedico ?? null
       });
 
-      return finalizarDecisao(caso, ctx, { notificarMedico: false, valorSugeridoCentavos });
+      return finalizarDecisao(caso, ctx, {
+        matchAmbiguoOuDivergente: dataConversaAmbigua,
+        notificarMedico: false,
+        valorSugeridoCentavos
+      });
     },
 
     async confirmarOuCancelarEmissao(entrada: {

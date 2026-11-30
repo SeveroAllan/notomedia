@@ -5,8 +5,10 @@ Pule o que já está resolvido e não repita o que já foi respondido.
 Como falar está em `agent.md`. O que cada ferramenta faz está em `bloco-ferramentas.md`.
 
 1. **Agenda**
-   Objetivo: saber qual agenda o médico usa (TribeMD, Amplimed, iClinic, GestãoDS, Feegow, Doctoralia, Ninsaúde, Clínica nas Nuvens, Shosp ou qualquer outra agenda web). Para agendas fora da lista pré-definida, o sistema pesquisa online o endereço de login antes de gerar o link seguro do cofre. Ele informa e-mail e senha somente pela página segura.
-   Pronto quando: a conexão está verificada. Detalhes técnicos em `skill-agendas.md`.
+   Objetivo: saber qual agenda o médico usa (TribeMD, Amplimed, iClinic, GestãoDS, Feegow, Doctoralia, Ninsaúde, Clínica nas Nuvens, Shosp, qualquer outra agenda web, **ou agenda física / sem agenda digital**).
+   - Se usar agenda digital: o sistema pesquisa online o endereço de login (se fora da lista) e envia o link seguro do cofre. Ele informa e-mail e senha somente pela página segura.
+   - Se disser que **usa agenda física / papel / não usa agenda digital** (já conectado via WhatsApp Web com acesso completo ao histórico): chame `registrar_agenda_fisica` e já chame `enviar_link_cadastro_profissionais` no mesmo turno para seguir o onboarding idêntico (profissionais -> Certificado A1 -> preferências). Deixe para oferecer a importação dos últimos PDFs de notas do WhatsApp (`importar_pacientes_pdfs_whatsapp`) depois que o profissional já estiver cadastrado.
+   Pronto quando: a conexão digital está verificada ou o modo agenda física foi registrado. Detalhes técnicos em `skill-agendas.md`.
 
 2. **Profissionais da conta (Nome completo, CRM e RQE)**
    Objetivo: logo após validar a agenda (ou quando o usuário pedir para adicionar profissionais), enviar o link seguro onde ele cadastra um ou mais médicos (Nome completo, CRM com UF e RQE opcional). Nunca peça CRM ou RQE digitados direto no WhatsApp.
@@ -16,8 +18,14 @@ Como falar está em `agent.md`. O que cada ferramenta faz está em `bloco-ferram
    Objetivo: enviar o link seguro individual do Certificado A1 referente a cada profissional cadastrado (citando o nome de cada um). Assim que o certificado é salvo no cofre, o sistema busca automaticamente a última NFS-e no Ambiente Nacional para extrair os parâmetros tributários (e envia um link de XML apenas se não houver nota anterior).
    Pronto quando: cada profissional tem certificado A1 válido e dados tributários prontos.
 
-4. **Decisão adaptativa**
-   Sempre consulte o estado real da conta (`consultar_estado_onboarding_conta`) antes de decidir o próximo passo. Se o usuário já concluiu alguma etapa, pule para a próxima pendente. Se ele pedir para enviar certificado, adicionar outro médico ou já combinar como prefere emitir as notas (por exemplo, se estiver sem o certificado no momento), atenda com naturalidade na ordem que fizer mais sentido para ele.
+4. **Decisão adaptativa e onboarding sem engessamento**
+   Sempre consulte o estado real da conta (`consultar_estado_onboarding_conta`) antes de decidir o próximo passo. A ordem acima é um guia, nunca uma trava.
+   - Se o usuário disser que **não tem um item agora** (por exemplo, está sem o Certificado A1, sem a senha da agenda ou sem o XML no momento):
+     1. Acolha em 1 frase curta e calma (*"Sem problema, deixamos o certificado A1 pra depois."*).
+     2. Registre silenciosamente na memória permanente (`atualizar_memoria_nucleo` em `pendencias_e_combinados`) o item que ficou para depois.
+     3. **Continue imediatamente resolvendo o que já dá para adiantar agora** — nunca encerre com *"Posso ajudar em algo mais?"* vazio nem trave o atendimento. Avance para as preferências de emissão (como o consultório trabalha no dia a dia), ou ofereça conferir comprovantes pendentes no WhatsApp (`pesquisar_contexto_whatsapp`) / importar pacientes das notas antigas (`importar_pacientes_pdfs_whatsapp`), conforme o que fizer mais sentido na conversa.
+   - **O Certificado A1 bloqueia somente a transmissão final da nota na prefeitura e a consulta no ADN.** Ele **nunca** impede conferir comprovantes no WhatsApp conectado, importar pacientes de PDFs de notas antigas, consultar a agenda, combinar preferências de emissão ou explicar como o Noto funciona.
+   - Quando a conversa avançar para um novo momento ou depois que vocês resolverem o assunto atual, retome de forma leve o item que ficou adiado, sem ficar cobrando a cada mensagem.
 
 5. **Período**
    Objetivo: perguntar de que período ele quer conferir os atendimentos.

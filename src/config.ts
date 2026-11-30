@@ -33,6 +33,15 @@ export interface AppConfig {
   openserpBaseUrl?: string;
   nvidiaApiKey?: string;
   nvidiaRegistroModel?: string;
+  notoLlmBaseUrl?: string;
+  notoLlmApiKey?: string;
+  notoPesquisaApiKey?: string;
+  notoLlmTextoModel?: string;
+  notoLlmVisaoModel?: string;
+  notoLlmPesquisaModel?: string;
+  notoAudioBaseUrl?: string;
+  notoAudioApiKey?: string;
+  notoAudioModel?: string;
   openaiApiKey?: string;
   openaiVisaoModel?: string;
   openaiTextoModel?: string;
@@ -54,6 +63,8 @@ export interface AppConfig {
   envioPacienteRealAtivo?: boolean;
   envioRealAllowlist?: string[];
   notoPilotoRestrito?: boolean;
+  /** Quando false (padrão fora de testes), mantém o Noto restrito aos contatos atuais / allowlist. */
+  notoCadastroAberto?: boolean;
   atendimentoTesteTomadorConfigurado?: boolean;
   atendimentoTesteWhatsApp?: EscopoEmissaoWhatsApp;
   ambienteEmissaoWhatsApp?: EscopoEmissaoWhatsApp & {ambiente:'homologacao'};
@@ -152,9 +163,18 @@ export function carregarConfig(env: NodeJS.ProcessEnv = process.env): AppConfig 
     openserpBaseUrl: env['OPENSERP_BASE_URL']?.trim() || undefined,
     nvidiaApiKey: env['NVIDIA_API_KEY']?.trim() || undefined,
     nvidiaRegistroModel: env['NVIDIA_REGISTRO_MODEL']?.trim() || 'meta/llama-3.2-90b-vision-instruct',
+    notoLlmBaseUrl: env['NOTO_LLM_BASE_URL']?.trim() || undefined,
+    notoLlmApiKey: env['NOTO_LLM_API_KEY']?.trim() || undefined,
+    notoPesquisaApiKey: env['NOTO_PESQUISA_API_KEY']?.trim() || undefined,
+    notoLlmTextoModel: env['NOTO_LLM_TEXTO_MODEL']?.trim() || env['OPENAI_TEXTO_MODEL']?.trim() || (env['NOTO_PILOTO_RESTRITO'] === 'true' ? 'gpt-4o-mini' : 'gpt-6-luna'),
+    notoLlmVisaoModel: env['NOTO_LLM_VISAO_MODEL']?.trim() || env['OPENAI_VISAO_MODEL']?.trim() || 'gpt-4o-mini',
+    notoLlmPesquisaModel: env['NOTO_LLM_PESQUISA_MODEL']?.trim() || env['OPENAI_PESQUISA_MODEL']?.trim() || env['NOTO_LLM_TEXTO_MODEL']?.trim() || env['OPENAI_TEXTO_MODEL']?.trim() || 'gpt-6-luna',
+    notoAudioBaseUrl: env['NOTO_AUDIO_BASE_URL']?.trim() || undefined,
+    notoAudioApiKey: env['NOTO_AUDIO_API_KEY']?.trim() || undefined,
+    notoAudioModel: env['NOTO_AUDIO_MODEL']?.trim() || undefined,
     openaiApiKey: env['OPENAI_API_KEY']?.trim() || undefined,
     openaiVisaoModel: env['OPENAI_VISAO_MODEL']?.trim() || 'gpt-4o-mini',
-    openaiTextoModel: env['OPENAI_TEXTO_MODEL']?.trim() || 'gpt-4o-mini',
+    openaiTextoModel: env['OPENAI_TEXTO_MODEL']?.trim() || (env['NOTO_PILOTO_RESTRITO'] === 'true' ? 'gpt-4o-mini' : 'gpt-6-luna'),
     agenteFiscalAtivo: env['AGENTE_FISCAL_ATIVO'] === 'true',
     notoAgentAtivo: env['NOTO_AGENT_ATIVO'] === 'true',
     notoAgentEnvioAtivo: env['NOTO_AGENT_ENVIO_ATIVO'] === 'true',
@@ -180,6 +200,9 @@ export function carregarConfig(env: NodeJS.ProcessEnv = process.env): AppConfig 
     envioPacienteRealAtivo: env['ENVIO_PACIENTE_REAL_ATIVO'] === 'true',
     envioRealAllowlist: (env['ENVIO_REAL_ALLOWLIST'] || '').split(/[,;\s]+/).filter(Boolean),
     notoPilotoRestrito: env['NOTO_PILOTO_RESTRITO'] === 'true',
+    notoCadastroAberto: env['NOTO_CADASTRO_ABERTO'] !== undefined
+      ? env['NOTO_CADASTRO_ABERTO'] === 'true'
+      : env['NODE_ENV'] === 'test',
     meuDanfeApiKey: env['MEU_DANFE_API_KEY'],
     hubDesenvolvedorToken: env['HUB_DESENVOLVEDOR_TOKEN'],
   };

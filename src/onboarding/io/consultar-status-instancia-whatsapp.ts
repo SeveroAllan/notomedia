@@ -5,12 +5,18 @@
  */
 
 import type pg from 'pg';
+import type { CanalWhatsappTipo } from '../../whatsapp-web/whatsapp-web-tipos.js';
+import {
+  buscarCanalWhatsappDoMedico,
+  type PortaWhatsappWebOnboarding
+} from './conectar-canal-whatsapp-conta.js';
 
 export type ConsultarStatusWhatsappInput = {
   medicoId: string;
   evolutionUrl: string;
   evolutionApiKey: string;
   consultarCodigo?: boolean;
+  whatsappWeb?: PortaWhatsappWebOnboarding;
   aoConectar?: (medicoId: string) => Promise<void> | void;
 };
 
@@ -20,6 +26,7 @@ export type ResultadoStatusWhatsapp = {
   status: 'conectado' | 'pendente' | 'desconectado' | 'erro';
   state?: string;
   pairingCode?: string;
+  canalWhatsapp?: CanalWhatsappTipo;
   detalhe?: string;
 };
 
@@ -27,6 +34,16 @@ export async function consultarStatusInstanciaWhatsapp(
   pool: pg.Pool,
   input: ConsultarStatusWhatsappInput
 ): Promise<ResultadoStatusWhatsapp> {
+  if (input.whatsappWeb) {
+    const { canalWhatsapp } = await buscarCanalWhatsappDoMedico(pool, input.medicoId);
+    if (canalWhatsapp === 'whatsapp_web') {
+      const st = await input.whatsappWeb.consultarStatus({
+        medicoId: input.medicoId,
+        consultarCodigo: input.consultarCodigo
+      });
+      return { ...st, canalWhatsapp: 'whatsapp_web' };
+    }
+  }
   const { medicoId, evolutionUrl, evolutionApiKey } = input;
   const baseUrl = evolutionUrl.replace(/\/+$/, '');
   const nomeInstancia = `medico_${medicoId.replace(/-/g, '').slice(0, 12)}`;

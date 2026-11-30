@@ -10,6 +10,7 @@ export type PeriodoDiaBr = 'manha' | 'tarde' | 'noite';
 export interface AvaliacaoCortesiaTemporal {
   horarioBr: string;
   periodoDia: PeriodoDiaBr;
+  ehMadrugada: boolean;
   saudacao: 'Bom dia' | 'Boa tarde' | 'Boa noite';
   minutosSemFalar: number | null;
   hiatoLongo: boolean;
@@ -18,8 +19,15 @@ export interface AvaliacaoCortesiaTemporal {
 
 const MINUTOS_HIATO_LONGO = 180; // 3 horas sem interação
 
-function extrairHoraMinutoDiaSp(agora: Date): { hora: number; minuto: number; diaIso: string; horarioBr: string } {
+function extrairHoraMinutoDiaSp(agora: Date): {
+  hora: number;
+  minuto: number;
+  diaIso: string;
+  horarioBr: string;
+  ehFimDeSemana: boolean;
+} {
   const diaIso = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(agora);
+  const diaSemana = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Sao_Paulo', weekday: 'short' }).format(agora);
   const partes = new Intl.DateTimeFormat('pt-BR', {
     timeZone: 'America/Sao_Paulo',
     hour: '2-digit',
@@ -34,17 +42,19 @@ function extrairHoraMinutoDiaSp(agora: Date): { hora: number; minuto: number; di
     hora,
     minuto,
     diaIso,
-    horarioBr: `${String(hora).padStart(2, '0')}:${String(minuto).padStart(2, '0')}`
+    horarioBr: `${String(hora).padStart(2, '0')}:${String(minuto).padStart(2, '0')}`,
+    ehFimDeSemana: diaSemana === 'Sat' || diaSemana === 'Sun'
   };
 }
 
 function classificarPeriodoDia(hora: number): {
   periodoDia: PeriodoDiaBr;
+  ehMadrugada: boolean;
   saudacao: 'Bom dia' | 'Boa tarde' | 'Boa noite';
 } {
-  if (hora >= 5 && hora < 12) return { periodoDia: 'manha', saudacao: 'Bom dia' };
-  if (hora >= 12 && hora < 18) return { periodoDia: 'tarde', saudacao: 'Boa tarde' };
-  return { periodoDia: 'noite', saudacao: 'Boa noite' };
+  if (hora >= 5 && hora < 12) return { periodoDia: 'manha', ehMadrugada: false, saudacao: 'Bom dia' };
+  if (hora >= 12 && hora < 18) return { periodoDia: 'tarde', ehMadrugada: false, saudacao: 'Boa tarde' };
+  return { periodoDia: 'noite', ehMadrugada: hora >= 0 && hora < 5, saudacao: 'Boa noite' };
 }
 
 function extrairPrimeiroNome(nomeProfissional?: string | null): string | null {
@@ -63,9 +73,8 @@ export function avaliarCortesiaTemporal(entrada: {
 }): AvaliacaoCortesiaTemporal {
   const agora = entrada.agora ?? new Date();
   const { hora, diaIso, horarioBr } = extrairHoraMinutoDiaSp(agora);
-  const { periodoDia, saudacao } = classificarPeriodoDia(hora);
+  const { periodoDia, ehMadrugada, saudacao } = classificarPeriodoDia(hora);
   const primeiroNome = extrairPrimeiroNome(entrada.nomeProfissional);
-  const vocativo = primeiroNome ? `, ${primeiroNome}` : '';
 
   let minutosSemFalar: number | null = null;
   let mudouDeDia = false;
@@ -83,15 +92,19 @@ export function avaliarCortesiaTemporal(entrada: {
     (minutosSemFalar !== null && minutosSemFalar >= MINUTOS_HIATO_LONGO) ||
     (mudouDeDia && (minutosSemFalar ?? 0) >= 60);
 
+  const periodoLabel = ehMadrugada ? 'madrugada (noite)' : periodoDia === 'manha' ? 'manhã' : periodoDia;
+  const dicaNome = primeiroNome ? `; se soar natural, pode usar o primeiro nome (${primeiroNome})` : '';
+
   if (hiatoLongo) {
     const horas = Math.max(1, Math.round((minutosSemFalar ?? MINUTOS_HIATO_LONGO) / 60));
     return {
       horarioBr,
       periodoDia,
+      ehMadrugada,
       saudacao,
       minutosSemFalar,
       hiatoLongo: true,
-      orientacaoCortesiaTurno: `Faz cerca de ${horas}h que vocês não se falam (agora são ${horarioBr} — ${saudacao}). Como uma pessoa real, comece com cortesia natural ("${saudacao}${vocativo}! Tudo bem?" ou "Como estão as coisas?") antes de responder ou pedir algo.`
+      orientacaoCortesiaTurno: `Hiato longo (${horas}h desde o último contato; agora são ${horarioBr}, ${periodoLabel}${dicaNome}). Responda com naturalidade adequada ao horário (à noite/madrugada trate como noite) e ao que o usuário trouxe.`
     };
   }
 
@@ -99,20 +112,22 @@ export function avaliarCortesiaTemporal(entrada: {
     return {
       horarioBr,
       periodoDia,
+      ehMadrugada,
       saudacao,
       minutosSemFalar: null,
       hiatoLongo: false,
-      orientacaoCortesiaTurno: `Agora são ${horarioBr} (${saudacao}). Se for o primeiro contato, cumprimente com "${saudacao}${vocativo}!" de forma natural.`
+      orientacaoCortesiaTurno: `Primeiro contato deste turno (${horarioBr}, ${periodoLabel}${dicaNome}). Responda de forma natural adequada ao horário (à noite/madrugada trate como noite).`
     };
   }
 
   return {
     horarioBr,
     periodoDia,
+    ehMadrugada,
     saudacao,
     minutosSemFalar,
     hiatoLongo: false,
-    orientacaoCortesiaTurno: `Conversa já ativa (última fala há ${minutosSemFalar} min; agora são ${horarioBr}). Continue o assunto diretamente sem repetir "${saudacao}" no meio do papo.`
+    orientacaoCortesiaTurno: `Conversa ativa (última fala há ${minutosSemFalar} min; agora são ${horarioBr}, ${periodoLabel}${dicaNome}). Responda diretamente ao que o usuário disse agora.`
   };
 }
 
@@ -135,27 +150,30 @@ export function envolverMensagemProativaComCortesia(entrada: {
     return textoLimpo;
   }
 
+  const agora = entrada.agora ?? new Date();
   const avaliacao = avaliarCortesiaTemporal({
-    agora: entrada.agora,
+    agora,
     ultimaInteracaoIso: entrada.ultimaInteracaoIso,
     nomeProfissional: entrada.nomeProfissional
   });
 
   if (!avaliacao.hiatoLongo) return textoLimpo;
 
+  const { hora, ehFimDeSemana } = extrairHoraMinutoDiaSp(agora);
+  const foraHorarioComercial = hora < 8 || hora >= 19 || ehFimDeSemana;
   const primeiroNome = extrairPrimeiroNome(entrada.nomeProfissional);
   const vocativo = primeiroNome ? `, ${primeiroNome}` : '';
   const pedeAjuda = Boolean(entrada.ehPedidoDeAjudaOuDado) || textoLimpo.includes('?');
 
-  if (avaliacao.periodoDia === 'noite') {
-    const aberturaNoite = pedeAjuda
+  if (foraHorarioComercial) {
+    const aberturaForaHorario = pedeAjuda
       ? `${avaliacao.saudacao}${vocativo}! Tudo bem? Desculpa te incomodar a essa hora, você consegue me ajudar rapidinho com uma informação?`
       : `${avaliacao.saudacao}${vocativo}! Tudo bem? Desculpa te incomodar a essa hora, só passando para te dar um retorno:`;
-    return `${aberturaNoite}\n${textoLimpo}`;
+    return `${aberturaForaHorario}\n${textoLimpo}`;
   }
 
-  const aberturaDia = pedeAjuda
-    ? `${avaliacao.saudacao}${vocativo}, tudo bem por aí? Desculpa incomodar na correria, você consegue me ajudar com um detalhe?`
-    : `${avaliacao.saudacao}${vocativo}, tudo bem? Passando rapidinho para te atualizar:`;
-  return `${aberturaDia}\n${textoLimpo}`;
+  const aberturaComercial = pedeAjuda
+    ? `${avaliacao.saudacao}${vocativo}, rapidinho:`
+    : `${avaliacao.saudacao}${vocativo}, passando com uma atualização:`;
+  return `${aberturaComercial}\n${textoLimpo}`;
 }

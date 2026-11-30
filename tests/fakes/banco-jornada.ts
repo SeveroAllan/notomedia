@@ -98,7 +98,13 @@ export class BancoJornada {
     if (s.startsWith('update whatsapp_instancias set status')) {if(this.whatsapp){this.whatsapp.status='conectado';this.whatsapp.conectado_em??=new Date();}return ret();}
     if (s.startsWith('select id, medico_id, nome_instancia, oficial from whatsapp_instancias')) return ret(this.whatsapp?.nome_instancia===p[0]?[{...this.whatsapp,oficial:false}]:[]);
     if (s.startsWith('select nome_instancia from whatsapp_instancias')) return ret(this.whatsapp?.status==='conectado'?[this.whatsapp]:[]);
+    if (s.startsWith('select usa_agenda_fisica, agenda_inicial_informada, nome_agenda_informada from public.conta_preferencias_emissao')) return ret(this.perfil?[{usa_agenda_fisica:this.perfil.usa_agenda_fisica??false,agenda_inicial_informada:this.perfil.agenda_inicial_informada??false,nome_agenda_informada:this.perfil.nome_agenda_informada??null}]:[]);
+    if (s.startsWith('select canal_tipo, nome_instancia from whatsapp_instancias where medico_id')) return ret(this.whatsapp?[{canal_tipo:this.whatsapp.canal_tipo??'evolution',nome_instancia:this.whatsapp.nome_instancia}]:[]);
+    if (s.startsWith('select nome_instancia, canal_tipo from whatsapp_instancias where medico_id')) return ret(this.whatsapp?[{nome_instancia:this.whatsapp.nome_instancia,canal_tipo:this.whatsapp.canal_tipo??'evolution'}]:[]);
+    if (s.startsWith('select to_jsonb(m)->>\'conta_id\' as conta_id from public.medicos m where m.id')) return ret(this.medico?[{conta_id:this.medico.conta_id}]:[]);
     if (s.includes('from notas_fiscais')) return ret();
+    // Permitir queries com colunas em ordem diferente ou filtros extras (public., where completo, etc)
+    if (s.includes('nome_instancia, canal_tipo from') && s.includes('whatsapp_instancias')) return ret(this.whatsapp?[{nome_instancia:this.whatsapp.nome_instancia,canal_tipo:this.whatsapp.canal_tipo??'evolution'}]:[]);
     this.desconhecidas.push(s);throw Error(`SQL_JORNADA_DESCONHECIDO: ${s}`);
   }
 }

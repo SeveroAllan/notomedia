@@ -212,10 +212,12 @@ export async function garantirSchemaLocalDev(pool: pg.Pool, chaveVault: string):
       enviar_nota_para_paciente boolean,
       pedir_aprovacao_antes_emitir boolean,
       solicitar_cpf_direto_paciente boolean,
+      usa_agenda_fisica boolean NOT NULL DEFAULT false,
       configuracao_concluida_em timestamptz,
       criado_em timestamptz NOT NULL DEFAULT now(),
       atualizado_em timestamptz NOT NULL DEFAULT now()
     );
+    ALTER TABLE public.conta_preferencias_emissao ADD COLUMN IF NOT EXISTS usa_agenda_fisica boolean NOT NULL DEFAULT false;
     CREATE TABLE IF NOT EXISTS public.noto_memoria_mensagens (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
       conta_id uuid NOT NULL REFERENCES public.contas(id) ON DELETE CASCADE,
@@ -253,6 +255,33 @@ export async function garantirSchemaLocalDev(pool: pg.Pool, chaveVault: string):
     );
     CREATE INDEX IF NOT EXISTS idx_noto_memoria_blocos_conta_atualizado
       ON public.noto_memoria_blocos (conta_id, atualizado_em DESC);
+    CREATE TABLE IF NOT EXISTS public.noto_assuntos_conversa (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      conta_id uuid NOT NULL REFERENCES public.contas(id) ON DELETE CASCADE,
+      assunto_chave text NOT NULL,
+      titulo text NOT NULL,
+      categoria text NOT NULL CHECK (categoria IN ('assunto_usuario', 'tarefa_interna')),
+      estado text NOT NULL CHECK (estado IN (
+        'em_tratamento_agente',
+        'aguardando_usuario',
+        'aguardando_externo',
+        'adiado',
+        'encerrado_resolvido',
+        'encerrado_sem_resultado',
+        'encerrado_pelo_usuario'
+      )),
+      resumo_curto text NOT NULL DEFAULT '',
+      follow_ups_enviados integer NOT NULL DEFAULT 0,
+      ultimo_follow_up_em timestamptz,
+      ultima_mencao_em timestamptz NOT NULL DEFAULT now(),
+      encerrado_em timestamptz,
+      motivo_encerramento text,
+      atualizado_em timestamptz NOT NULL DEFAULT now(),
+      criado_em timestamptz NOT NULL DEFAULT now(),
+      UNIQUE (conta_id, assunto_chave)
+    );
+    CREATE INDEX IF NOT EXISTS idx_noto_assuntos_conversa_conta_estado
+      ON public.noto_assuntos_conversa (conta_id, estado, atualizado_em DESC);
     CREATE TABLE IF NOT EXISTS public.pacientes (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
       medico_id uuid NOT NULL REFERENCES public.medicos(id) ON DELETE CASCADE,
@@ -280,6 +309,8 @@ export async function garantirSchemaLocalDev(pool: pg.Pool, chaveVault: string):
     ALTER TABLE public.pacientes ADD COLUMN IF NOT EXISTS numero text;
     ALTER TABLE public.pacientes ADD COLUMN IF NOT EXISTS complemento text;
     ALTER TABLE public.pacientes ADD COLUMN IF NOT EXISTS bairro text;
+    ALTER TABLE public.pacientes ADD COLUMN IF NOT EXISTS valor_padrao_centavos integer;
+    ALTER TABLE public.pacientes ADD COLUMN IF NOT EXISTS ultima_emissao_pdf_em date;
     CREATE TABLE IF NOT EXISTS public.solicitacoes_nota (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
       medico_id uuid NOT NULL REFERENCES public.medicos(id) ON DELETE CASCADE,
@@ -363,6 +394,98 @@ export async function garantirSchemaLocalDev(pool: pg.Pool, chaveVault: string):
       atualizado_em timestamptz NOT NULL DEFAULT now(),
       UNIQUE (conta_id, chave_idempotencia)
     );
+    CREATE TABLE IF NOT EXISTS public.noto_adn_cursor_conta (
+      conta_id uuid NOT NULL REFERENCES public.contas(id) ON DELETE CASCADE,
+      medico_id uuid NOT NULL REFERENCES public.medicos(id) ON DELETE CASCADE,
+      ultimo_nsu bigint NOT NULL DEFAULT 0,
+      max_nsu bigint,
+      sincronizado_em timestamptz NOT NULL DEFAULT now(),
+      PRIMARY KEY (conta_id, medico_id)
+    );
+    CREATE TABLE IF NOT EXISTS public.noto_xml_tomadores_indice (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      conta_id uuid NOT NULL REFERENCES public.contas(id) ON DELETE CASCADE,
+      medico_id uuid REFERENCES public.medicos(id) ON DELETE SET NULL,
+      nsu bigint,
+      chave_acesso text NOT NULL,
+      numero_nota text,
+      data_emissao date,
+      data_competencia date,
+      valor_centavos integer,
+      descricao_servico text,
+      informacoes_adicionais text,
+      tomador_nome text,
+      tomador_nome_norm text,
+      tomador_telefone text,
+      tomador_email text,
+      tomador_cep text,
+      cpf_cnpj_hash text,
+      cpf_cnpj_encriptado bytea,
+      origem text NOT NULL DEFAULT 'adn',
+      criado_em timestamptz NOT NULL DEFAULT now(),
+      atualizado_em timestamptz NOT NULL DEFAULT now(),
+      UNIQUE (conta_id, chave_acesso)
+    );
+    ALTER TABLE public.noto_xml_tomadores_indice
+      ADD COLUMN IF NOT EXISTS data_competencia date,
+      ADD COLUMN IF NOT EXISTS descricao_servico text,
+      ADD COLUMN IF NOT EXISTS informacoes_adicionais text;
+    CREATE TABLE IF NOT EXISTS public.noto_trabalhos_investigacao (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      conta_id uuid NOT NULL REFERENCES public.contas(id) ON DELETE CASCADE,
+      gatilho text NOT NULL,
+      escopo jsonb NOT NULL DEFAULT '{}'::jsonb,
+      estado text NOT NULL DEFAULT 'pendente',
+      tentativas integer NOT NULL DEFAULT 0,
+      proxima_execucao_em timestamptz NOT NULL DEFAULT now(),
+      resultado jsonb,
+      erro_motivo text,
+      notificado_em timestamptz,
+      criado_em timestamptz NOT NULL DEFAULT now(),
+      atualizado_em timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE TABLE IF NOT EXISTS public.noto_acoes_agendadas (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      conta_id uuid NOT NULL REFERENCES public.contas(id) ON DELETE CASCADE,
+      telefone_contratante text,
+      origem text NOT NULL DEFAULT 'orquestrador',
+      tipo text NOT NULL,
+      motivo text NOT NULL,
+      objetivo text NOT NULL,
+      alvo text,
+      chave_dedup text NOT NULL,
+      oportunidades jsonb NOT NULL DEFAULT '[]'::jsonb,
+      estado text NOT NULL DEFAULT 'agendada',
+      executar_em timestamptz NOT NULL,
+      repetir_a_cada_min integer,
+      execucoes integer NOT NULL DEFAULT 0,
+      max_execucoes integer NOT NULL DEFAULT 6,
+      requer_contato boolean NOT NULL DEFAULT false,
+      condicao_parada text,
+      ultimo_erro text,
+      ultima_execucao_em timestamptz,
+      criado_em timestamptz NOT NULL DEFAULT now(),
+      atualizado_em timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS idx_noto_acoes_agendadas_vencimento
+      ON public.noto_acoes_agendadas (estado, executar_em ASC)
+      WHERE estado IN ('agendada', 'em_execucao');
+    CREATE INDEX IF NOT EXISTS idx_noto_acoes_agendadas_conta_dedup
+      ON public.noto_acoes_agendadas (conta_id, chave_dedup)
+      WHERE estado IN ('agendada', 'em_execucao');
+    ALTER TABLE public.whatsapp_instancias ADD COLUMN IF NOT EXISTS canal_tipo text NOT NULL DEFAULT 'evolution';
+    ALTER TABLE public.conta_preferencias_emissao ADD COLUMN IF NOT EXISTS agenda_inicial_informada boolean NOT NULL DEFAULT false;
+    ALTER TABLE public.conta_preferencias_emissao ADD COLUMN IF NOT EXISTS nome_agenda_informada text;
+    UPDATE public.conta_preferencias_emissao p
+       SET agenda_inicial_informada = true
+     WHERE p.agenda_inicial_informada = false
+       AND (
+         p.usa_agenda_fisica = true
+         OR EXISTS (
+           SELECT 1 FROM public.whatsapp_instancias w
+            WHERE w.conta_id = p.conta_id AND w.oficial = false AND w.status = 'conectado'
+         )
+       );
   `);
 }
 

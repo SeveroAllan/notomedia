@@ -46,10 +46,9 @@ export function explicarErroEmissaoHumano(entrada: {
     case 'PACIENTE_NOME_INVALIDO':
       return `Preciso do nome completo${alvo} para a prefeitura aceitar a nota. Pode me confirmar aqui?`;
     case 'SEFIN_HTTP_403_IIS':
-      return 'Tentei transmitir agora na SEFIN de homologação, mas o servidor oficial segue recusando conexões (erro 403). Suas notas continuam salvas aqui e sigo monitorando para emitir automaticamente assim que o serviço voltar.';
     case 'SEFIN_TIMEOUT':
     case 'SEFIN_INDISPONIVEL':
-      return 'Tentei transmitir agora no Ambiente Nacional da NFS-e, mas o servidor oficial está sem resposta no momento. Suas notas continuam salvas e eu emito automaticamente assim que estabilizar.';
+      return 'A prefeitura está instável agora; suas notas seguem salvas e eu emito assim que normalizar.';
     default:
       return `Não consegui concluir a nota${alvo} na prefeitura agora (${entrada.erroSanitizado}).`;
   }

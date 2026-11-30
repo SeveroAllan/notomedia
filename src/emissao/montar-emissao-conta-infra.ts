@@ -5,10 +5,14 @@
  */
 
 import type pg from 'pg';
-import { consultarPreferenciasEmissaoConta } from '../conta/preferencias-emissao-repositorio.js';
+import {
+  consultarPreferenciasEmissaoConta,
+  consultarUsaAgendaFisica
+} from '../conta/preferencias-emissao-repositorio.js';
 import { cofreIdDaConta } from '../cofre/identidade-conta.js';
 import type { AtendimentoAgendaResumo } from '../agenda/filtrar-atendimentos-agenda.js';
 import type { MensagemPacienteConsultorio } from '../whatsapp/webhook-pareamento.js';
+import type { ResultadoDataConsultaConversa } from '../whatsapp/regras/extrair-data-consulta-conversa.js';
 import {
   decodificarBase64Midia,
   type PortaBaixarMidia,
@@ -41,8 +45,28 @@ export interface InfraEmissaoContaDeps {
   enviarTextoConsultorio?: (instancia: string, telefonePaciente: string, texto: string) => Promise<boolean>;
   enviarPdfConsultorio?: (instancia: string, telefonePaciente: string, pdfBase64: string, nomeArquivo: string, legenda: string) => Promise<boolean>;
   reagirMensagemMedico?: (chave: ChaveMensagemCaso, emoji: '✅') => Promise<boolean>;
+  buscarDataConsultaConversa?: (entrada: {
+    instancia: string;
+    telefonePaciente: string;
+    dataReferenciaIso: string;
+  }) => Promise<ResultadoDataConsultaConversa | null>;
+  buscarDadosPacienteConversa?: (entrada: {
+    contaId: string;
+    nomeBusca?: string | null;
+    telefone?: string | null;
+  }) => Promise<{
+    cpf?: string | null;
+    nomeCompleto?: string | null;
+    telefone?: string | null;
+  } | null>;
   baixarMidia?: PortaBaixarMidia['baixarBase64'];
   lerComprovante?: PortaLerComprovante['ler'];
+  investigarComprovanteSemAgenda?: (entrada: {
+    contaId: string;
+    remoteJid?: string | null;
+    telefoneRemetente: string;
+    nomePagador?: string | null;
+  }) => Promise<void>;
 }
 
 export function montarInfraEmissaoConta(deps: InfraEmissaoContaDeps) {
@@ -110,6 +134,8 @@ export function montarInfraEmissaoConta(deps: InfraEmissaoContaDeps) {
     obterAtendimentosAgenda: deps.obterAtendimentosAgenda,
     obterDetalheAtendimento: deps.obterDetalheTribemd,
     buscarPacienteConhecido: entrada => buscarDadosConhecidosPacienteConta(deps.pool, deps.chaveCriptografia, entrada),
+    buscarDataConsultaConversa: deps.buscarDataConsultaConversa,
+    buscarDadosPacienteConversa: deps.buscarDadosPacienteConversa,
     enfileirarEmissao: caso => enfileirarEmissaoWhatsapp(caso, {
       pool: deps.pool,
       chaveCriptografia: deps.chaveCriptografia,
@@ -155,6 +181,26 @@ export function montarInfraEmissaoConta(deps: InfraEmissaoContaDeps) {
       const leitura = await deps.lerComprovante(dec.midia).catch(() => ({ ok: false as const, motivo: 'ERRO' }));
       if (!leitura.ok || !leitura.dados.ehComprovante) return;
 
+      if (deps.investigarComprovanteSemAgenda) {
+        const [ctx, usaFisica] = await Promise.all([
+          obterContextoConta(contaId).catch(() => null),
+          consultarUsaAgendaFisica(deps.pool, contaId).catch(() => false)
+        ]);
+        if (ctx && (usaFisica || ctx.preferencias.emitirApenasComComprovante !== false)) {
+          const agendaHoje = await deps.obterAtendimentosAgenda(contaId, new Date().toISOString().slice(0, 10), new Date().toISOString().slice(0, 10)).catch(() => []);
+          if (usaFisica || agendaHoje.length === 0) {
+            await deps.investigarComprovanteSemAgenda({
+              contaId,
+              remoteJid: msg.remoteJid ?? (msg.telefoneRemetente ? `${msg.telefoneRemetente}@s.whatsapp.net` : null),
+              telefoneRemetente: msg.telefoneRemetente,
+              nomePagador: leitura.dados.nomePagador
+            });
+            return;
+          }
+        }
+      }
+
+      if (!msg.telefoneRemetente) return;
       await orquestrador.processarComprovanteRecebido({
         contaId,
         origem: 'comprovante_paciente',
@@ -206,7 +252,7 @@ export function montarInfraEmissaoConta(deps: InfraEmissaoContaDeps) {
       ok: true,
       emAndamento: true,
       periodo: { inicio: entrada.dataInicio, fim: entrada.dataFim },
-      aviso: 'A leitura detalhada da agenda ainda está em andamento em segundo plano. NÃO diga que não encontrou consultas nem que deu erro — apenas avise em uma frase curta que está puxando os atendimentos e envia o resultado assim que terminar.'
+      aviso: 'A leitura detalhada da agenda está rodando em segundo plano. NÃO diga que não encontrou consultas nem que deu erro — responda curto sem repetir o pedido, como "Sim, consigo. Aviso assim que terminar." ou "Posso sim. Aviso assim que terminar."'
     };
   };
 

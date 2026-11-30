@@ -14,7 +14,7 @@ export interface ContextoConexaoAgenda {
 
 // Protege credenciais antes de qualquer classificação, memória ou log do texto.
 export function contemCredencialAgenda(texto: string): boolean {
-    return /\b(senha|password|token|secret|segredo|api[_ -]?key)\b/i.test(texto) ||
+    return /(?:^|[^\p{L}\p{N}_])(senha|password|token|secret|segredo|api[_ -]?key)(?=$|[^\p{L}\p{N}_])/iu.test(texto) ||
         /\/c\/[A-Za-z0-9_-]{43}|Bearer\s+\S+/i.test(texto) ||
         /^\S{12,}$/.test(texto.trim()) && /[0-9@#$_-]/.test(texto);
 }

@@ -7,6 +7,17 @@
  */
 
 import { higienizarComunicacaoProfissional } from './regras/higienizar-comunicacao-profissional.js';
+import {
+  limparTelemetriaBrutaSaida,
+  type OpcoesLimpezaTelemetria
+} from './regras/limpar-telemetria-bruta-saida.js';
+import {
+  limparMuletaSeQuiser,
+  mascararCpfsSensiveisTexto
+} from './regras/mascarar-dados-sensiveis-saida.js';
+import { removerNarracaoDeAndamento } from './regras/remover-narracao-andamento.js';
+import { removerVazamentoAutomacao } from './regras/remover-vazamento-automacao.js';
+import { instrumentar } from './harness-eventos.js';
 
 const MULETAS_ENCERRAMENTO: RegExp[] = [
   /(?:\s*\n+|\s+)(?:posso\s+(?:te\s+)?ajudar\s+(?:com|em)\s+(?:mais\s+)?alguma\s+(?:outra\s+)?coisa(?:\s+agora)?\??)\s*$/i,
@@ -44,24 +55,59 @@ function removerNegritoMarkdownPreservandoUrls(texto: string): string {
   return semNegrito.replace(/__URL_PROTEGIDA_(\d+)__/g, (_m, idx) => urls[Number(idx)] ?? '');
 }
 
-export function humanizarSaidaWhatsApp(texto: string): string {
-  const original = repararMojibakeUtf8(texto).trim();
-  if (!original || original.startsWith('{')) return original;
+function limparFormatacaoSinteticaLista(texto: string): string {
+  const linhas = texto
+    .split('\n')
+    .filter(linha => !/^\s*(?:o\s+que\s+(?:voc[êe]\s+)?(?:quer|gostaria\s+de)\s+fazer|pr[óo]ximos?\s+passos?)\s*:\s*$/i.test(linha))
+    .map(linha => linha.replace(/^\s*(?:[-•*]|\d+[.)])\s+(?=\S)/, '').trimEnd());
+  return linhas.join('\n').trim();
+}
 
-  let limpo = higienizarComunicacaoProfissional(removerNegritoMarkdownPreservandoUrls(original));
+const humanizarSaidaWhatsAppImpl = instrumentar(
+  'humanizacao-whatsapp',
+  function humanizarSaidaBase(
+    texto: string,
+    opcoes?: OpcoesLimpezaTelemetria
+  ): string {
+    const original = repararMojibakeUtf8(texto).trim();
+    if (!original || original.startsWith('{')) return original;
 
-  for (const muleta of MULETAS_ENCERRAMENTO) {
-    const candidato = limpo.replace(muleta, '').trim();
-    // Só remove a frase de encerramento se restar conteúdo real antes dela.
-    if (candidato.length >= 12) {
-      limpo = candidato;
+    let limpo = mascararCpfsSensiveisTexto(
+      limparMuletaSeQuiser(
+        removerVazamentoAutomacao(
+          removerNarracaoDeAndamento(
+            limparTelemetriaBrutaSaida(
+              higienizarComunicacaoProfissional(
+                limparFormatacaoSinteticaLista(removerNegritoMarkdownPreservandoUrls(original))
+              ),
+              opcoes
+            )
+          )
+        )
+      )
+    );
+
+    for (const muleta of MULETAS_ENCERRAMENTO) {
+      const candidato = limpo.replace(muleta, '').trim();
+      // Só remove a frase de encerramento se restar conteúdo real antes dela.
+      if (candidato.length >= 12) {
+        limpo = candidato;
+      }
     }
-  }
 
-  limpo = limpo
-    .replace(/[ \t]{2,}/g, ' ')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
+    limpo = limpo
+      .replace(/[ \t]{2,}/g, ' ')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
 
-  return limpo || original;
+    return limpo || original;
+  },
+  { resumirEntrada: t => ({ chars: t.length }), resumirSaida: s => ({ chars: s.length }) }
+);
+
+export function humanizarSaidaWhatsApp(
+  texto: string,
+  opcoes?: OpcoesLimpezaTelemetria
+): string {
+  return humanizarSaidaWhatsAppImpl(texto, opcoes);
 }

@@ -77,7 +77,9 @@ it('adaptador fiscal real recusa produção antes do cliente SEFIN', async () =>
     throw new Error('Produção não pode consultar paciente nem certificado');
   });
   const emissor = new PostgresEmissorDpsService({ query } as any, 'ficticia', undefined, undefined, {} as any, { transmitirDps } as any, true, true);
-  expect(await emissor.emitir(item)).toMatchObject({ sucesso: false, codigoErroSefin: 'AMBIENTE_FISCAL_BLOQUEADO' });
+  const resultado = await emissor.emitir(item);
+  expect(resultado.sucesso).toBe(false);
+  if (!resultado.sucesso) expect(resultado.codigoErroSefin).toBe('AMBIENTE_FISCAL_BLOQUEADO');
   expect(transmitirDps).not.toHaveBeenCalled();
   expect(query).toHaveBeenCalledTimes(2);
 });

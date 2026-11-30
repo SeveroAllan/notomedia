@@ -11,7 +11,10 @@ import {
   type PreferenciasEmissaoConta,
   type ResumoPreferenciasEmissao
 } from '../conta/preferencias-emissao.js';
-import { consultarPreferenciasEmissaoConta } from '../conta/preferencias-emissao-repositorio.js';
+import {
+  consultarPreferenciasEmissaoConta,
+  consultarUsaAgendaFisica
+} from '../conta/preferencias-emissao-repositorio.js';
 import { nomeProfissionalValido } from '../conta/validar-dados-emissao.js';
 import type { StatusFontes } from './agente.js';
 
@@ -47,18 +50,24 @@ export interface UltimaAgendaSolicitada {
 export interface EstadoProntidaoConta {
   agenda: AgendaConectadaResumo;
   ultimaAgendaSolicitada?: UltimaAgendaSolicitada | null;
+  whatsappConectado?: boolean;
   profissionais: ProfissionalProntidaoConta[];
   proximaEtapa: ProximaEtapaOnboarding;
+  /** Todas as etapas pendentes em paralelo (evita travar o atendimento em um item adiado). */
+  etapasPendentes?: ProximaEtapaOnboarding[];
+  /** Ações que já podem ser feitas agora, mesmo com Certificado A1 pendente. */
+  acoesDisponiveisAgora?: string[];
   profissionaisSemCertificado: Array<{ id: string; nome: string }>;
   profissionaisSemFiscal: Array<{ id: string; nome: string }>;
   preferenciasEmissao?: ResumoPreferenciasEmissao;
 }
 
-/** Regra pura: decide a próxima etapa correta com base apenas no que já existe. */
+/** Regra pura: decide a próxima etapa e o que já pode ser resolvido em paralelo sem travar no A1. */
 export function decidirProximoPassoOnboarding(entrada: {
   agenda: AgendaConectadaResumo;
   profissionais: ProfissionalProntidaoConta[];
   preferenciasEmissao?: PreferenciasEmissaoConta;
+  whatsappConectado?: boolean;
 }): EstadoProntidaoConta {
   const semCert = entrada.profissionais
     .filter(p => !p.certificadoValido)
@@ -70,23 +79,39 @@ export function decidirProximoPassoOnboarding(entrada: {
     ? avaliarPreferenciasEmissao(entrada.preferenciasEmissao)
     : undefined;
 
-  let proximaEtapa: ProximaEtapaOnboarding = 'pronto';
-  if (!entrada.agenda.conectada) {
-    proximaEtapa = 'conectar_agenda';
-  } else if (entrada.profissionais.length === 0) {
-    proximaEtapa = 'cadastrar_profissionais';
-  } else if (semCert.length > 0) {
-    proximaEtapa = 'enviar_certificados';
-  } else if (semFiscal.length > 0) {
-    proximaEtapa = 'enviar_xml_referencia';
-  } else if (resumoPreferencias && !resumoPreferencias.completas) {
-    proximaEtapa = 'definir_preferencias';
+  const etapasPendentes: ProximaEtapaOnboarding[] = [];
+  if (!entrada.agenda.conectada) etapasPendentes.push('conectar_agenda');
+  if (entrada.profissionais.length === 0) etapasPendentes.push('cadastrar_profissionais');
+  if (semCert.length > 0) etapasPendentes.push('enviar_certificados');
+  if (semFiscal.length > 0) etapasPendentes.push('enviar_xml_referencia');
+  if (resumoPreferencias && !resumoPreferencias.completas) etapasPendentes.push('definir_preferencias');
+
+  const proximaEtapa: ProximaEtapaOnboarding = etapasPendentes[0] ?? 'pronto';
+
+  const acoesDisponiveisAgora: string[] = [];
+  if (resumoPreferencias && !resumoPreferencias.completas) {
+    acoesDisponiveisAgora.push('combinar preferências de emissão (rotina de comprovante, aprovação, envio e CPF)');
+  }
+  if (entrada.whatsappConectado) {
+    acoesDisponiveisAgora.push('verificar conversas e comprovantes sem nota no WhatsApp conectado (pesquisar_contexto_whatsapp)');
+    if (entrada.profissionais.length > 0) {
+      acoesDisponiveisAgora.push('importar dados de pacientes pelos PDFs de notas antigas do WhatsApp (importar_pacientes_pdfs_whatsapp)');
+    }
+  }
+  if (entrada.agenda.conectada && entrada.agenda.provedor !== 'agenda_fisica') {
+    acoesDisponiveisAgora.push('consultar atendimentos na agenda conectada');
+  }
+  if (entrada.profissionais.length === 0) {
+    acoesDisponiveisAgora.push('cadastrar profissionais da conta pelo link seguro');
   }
 
   return {
     agenda: entrada.agenda,
+    ...(typeof entrada.whatsappConectado === 'boolean' ? { whatsappConectado: entrada.whatsappConectado } : {}),
     profissionais: entrada.profissionais,
     proximaEtapa,
+    etapasPendentes,
+    acoesDisponiveisAgora,
     profissionaisSemCertificado: semCert,
     profissionaisSemFiscal: semFiscal,
     ...(resumoPreferencias ? { preferenciasEmissao: resumoPreferencias } : {})
@@ -99,7 +124,7 @@ export async function consultarEstadoProntidaoConta(deps: {
   consultarAgendasPadrao: () => Promise<StatusFontes>;
   consultarAgendaGenerica?: () => Promise<{ conectada: boolean; provedor: string | null; nomeAgenda: string | null }>;
 }): Promise<EstadoProntidaoConta> {
-  const [padrao, generica, medsRes, ultimoLinkRes, preferenciasEmissao] = await Promise.all([
+  const [padrao, generica, medsRes, ultimoLinkRes, preferenciasEmissao, usaAgendaFisica, whatsappRes] = await Promise.all([
     deps.consultarAgendasPadrao().catch(() => null),
     deps.consultarAgendaGenerica ? deps.consultarAgendaGenerica().catch(() => null) : Promise.resolve(null),
     deps.pool.query(
@@ -136,7 +161,14 @@ export async function consultarEstadoProntidaoConta(deps: {
        limit 1`,
       [deps.contaId]
     ).catch(() => ({ rows: [] as any[] })),
-    consultarPreferenciasEmissaoConta(deps.pool, deps.contaId)
+    consultarPreferenciasEmissaoConta(deps.pool, deps.contaId),
+    consultarUsaAgendaFisica(deps.pool, deps.contaId),
+    deps.pool.query(
+      `select 1 from public.whatsapp_instancias
+        where conta_id = $1 and oficial = false and status = 'conectado'
+        limit 1`,
+      [deps.contaId]
+    ).catch(() => ({ rows: [] as any[] }))
   ]);
 
   let agenda: AgendaConectadaResumo = { conectada: false, provedor: null, nomeAgenda: null };
@@ -146,6 +178,8 @@ export async function consultarEstadoProntidaoConta(deps: {
     agenda = { conectada: true, provedor: 'tribemd', nomeAgenda: 'TribeMD' };
   } else if (padrao?.amplimed.conectada) {
     agenda = { conectada: true, provedor: 'amplimed', nomeAgenda: 'Amplimed' };
+  } else if (usaAgendaFisica) {
+    agenda = { conectada: true, provedor: 'agenda_fisica', nomeAgenda: 'Agenda Física (WhatsApp)' };
   }
 
   const linhaLink = ultimoLinkRes.rows[0] as { agenda?: string; usado_em?: unknown; metadados?: { nomeAgenda?: string } | null } | undefined;
@@ -170,7 +204,12 @@ export async function consultarEstadoProntidaoConta(deps: {
     .filter(p => nomeProfissionalValido(p.nomeCompleto));
 
   return {
-    ...decidirProximoPassoOnboarding({ agenda, profissionais, preferenciasEmissao }),
+    ...decidirProximoPassoOnboarding({
+      agenda,
+      profissionais,
+      preferenciasEmissao,
+      whatsappConectado: whatsappRes.rows.length > 0
+    }),
     ultimaAgendaSolicitada
   };
 }

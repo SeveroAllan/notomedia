@@ -455,7 +455,9 @@ describe('Fase 3 — Proatividade (manhã + 10 min pós-consulta + follow-up 24h
     });
     expect(avHiato.hiatoLongo).toBe(true);
     expect(avHiato.saudacao).toBe('Boa noite');
-    expect(avHiato.orientacaoCortesiaTurno).toContain('Boa noite, Alice! Tudo bem?');
+    expect(avHiato.orientacaoCortesiaTurno).toContain('noite');
+    expect(avHiato.orientacaoCortesiaTurno).toContain('Alice');
+    expect(avHiato.orientacaoCortesiaTurno).not.toContain('Tudo bem?');
 
     const msgProativaNoite = envolverMensagemProativaComCortesia({
       texto: 'Faltou o CPF da paciente Marina para eu fechar a nota. Você consegue me confirmar?',
@@ -466,6 +468,26 @@ describe('Fase 3 — Proatividade (manhã + 10 min pós-consulta + follow-up 24h
     });
     expect(msgProativaNoite).toContain('Boa noite, Alice! Tudo bem? Desculpa te incomodar a essa hora');
     expect(msgProativaNoite).toContain('você consegue me ajudar rapidinho');
+
+    // Em horário comercial (dia útil 14h), vai direto sem pedido de desculpas
+    const tardeUtil = new Date('2026-11-23T14:30:00-03:00');
+    const ultimaManha = new Date('2026-11-23T09:00:00-03:00').toISOString();
+    const msgProativaDia = envolverMensagemProativaComCortesia({
+      texto: 'A nota da Marina foi autorizada.',
+      agora: tardeUtil,
+      ultimaInteracaoIso: ultimaManha,
+      nomeProfissional: 'Alice Xavier'
+    });
+    expect(msgProativaDia).toBe('Boa tarde, Alice, passando com uma atualização:\nA nota da Marina foi autorizada.');
+
+    const msgProativaDiaPedido = envolverMensagemProativaComCortesia({
+      texto: 'Faltou o CPF da Marina.',
+      agora: tardeUtil,
+      ultimaInteracaoIso: ultimaManha,
+      nomeProfissional: 'Alice Xavier',
+      ehPedidoDeAjudaOuDado: true
+    });
+    expect(msgProativaDiaPedido).toBe('Boa tarde, Alice, rapidinho:\nFaltou o CPF da Marina.');
 
     // Em conversa ativa (há 5 minutos), não repete saudação
     const ultimaHa5Min = new Date('2026-11-21T21:25:00-03:00').toISOString();

@@ -17,11 +17,58 @@ function extensaoPorMime(mimetype: string): string {
   return 'ogg';
 }
 
+export interface ConfigTranscritorAudioResolvida {
+  readonly apiKey: string;
+  readonly baseURL?: string;
+  readonly modelo: string;
+}
+
+/**
+ * Resolve endpoint e chave para transcrição de áudio. Provedores OpenAI-compatíveis
+ * só de chat/visão (ex.: NVIDIA NIM) nem sempre oferecem `/audio/transcriptions`;
+ * por isso só usa `NOTO_LLM_BASE_URL` automaticamente para áudio quando explícito
+ * via `NOTO_AUDIO_BASE_URL` ou quando é endpoint sabidamente compatível (OpenAI/Groq).
+ */
+export function resolverConfigTranscritorAudioEnv(
+  env: Record<string, string | undefined>
+): ConfigTranscritorAudioResolvida | null {
+  const audioBaseExplicit = env['NOTO_AUDIO_BASE_URL']?.trim() || undefined;
+  const llmBase = env['NOTO_LLM_BASE_URL']?.trim() || undefined;
+  const llmEhAudioCompativel = Boolean(llmBase && /groq\.com|api\.openai\.com/i.test(llmBase));
+  const baseURL = audioBaseExplicit || (llmEhAudioCompativel ? llmBase : undefined);
+
+  const apiKey = (
+    env['NOTO_AUDIO_API_KEY']?.trim() ||
+    (baseURL
+      ? env['NOTO_LLM_API_KEY']?.trim() || env['NOTO_PESQUISA_API_KEY']?.trim() || env['OPENAI_API_KEY']?.trim()
+      : env['OPENAI_API_KEY']?.trim())
+  ) || '';
+
+  if (!apiKey) return null;
+
+  const modelo =
+    env['NOTO_AUDIO_MODEL']?.trim() ||
+    (baseURL && /groq\.com/i.test(baseURL) ? 'whisper-large-v3-turbo' : 'gpt-4o-mini-transcribe');
+
+  return {
+    apiKey,
+    ...(baseURL ? { baseURL } : {}),
+    modelo
+  };
+}
+
 export function criarTranscritorAudioOpenAi(
   apiKey: string,
-  modelo = 'gpt-4o-mini-transcribe'
+  modelo = 'gpt-4o-mini-transcribe',
+  opcoes?: { readonly baseURL?: string }
 ): PortaTranscreverAudio {
-  const client = new OpenAI({ apiKey, maxRetries: 1, timeout: 15_000 });
+  const baseURL = opcoes?.baseURL?.trim() || undefined;
+  const client = new OpenAI({
+    apiKey,
+    ...(baseURL ? { baseURL } : {}),
+    maxRetries: 1,
+    timeout: 15_000
+  });
 
   return {
     async transcrever(midia: MidiaBaixada) {

@@ -17,6 +17,7 @@ import type { ResultadoDescobertaAgendaOnline } from '../agenda/descobrir-url-ag
 import { normalizarNomeMedico } from '../conta/medicos-conta.js';
 import type { EstadoProntidaoConta } from './estado-prontidao-conta.js';
 import type { CodigoFerramenta, FerramentaNoto } from './diagnostico.js';
+import { schemaObjetoVazioTool } from './regras/schemas-ferramentas-flexiveis.js';
 
 export interface DependenciasLinksOnboarding {
   consultarEstadoConta?: () => Promise<EstadoProntidaoConta>;
@@ -50,7 +51,7 @@ export function criarFerramentasLinksOnboarding(
     ferramentas.push(tool({
       name: 'consultar_estado_onboarding_conta',
       description: 'Consulta interna do estado real da conta (agenda, profissionais, certificado, fiscal e preferências). Use em silêncio só para decidir o próximo passo — NUNCA recite esse relatório de volta ao médico nem repita pendências que ele já sabe.',
-      parameters: z.object({}),
+      parameters: schemaObjetoVazioTool(),
       async execute() {
         const inicio = Date.now();
         try {

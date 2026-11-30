@@ -17,6 +17,7 @@ describe('skill de agendas efetivamente consumida pela IA',()=>{
   it('tres imagens Docker recebem a mesma skill, nao um documento isolado',()=>{
     for(const docker of ['Dockerfile','Dockerfile.homologacao','Dockerfile.piloto-agente']){
       const texto=readFileSync(new URL('../'+docker,import.meta.url),'utf8');
+      expect(texto).toContain('COPY missao-noto.md ./missao-noto.md');
       expect(texto).toContain('COPY bloco-ferramentas.md ./bloco-ferramentas.md');
       expect(texto).toContain('COPY contrato-continuar-onboarding.md ./contrato-continuar-onboarding.md');
       expect(texto).toContain('COPY .agents/skills/noto-acesso-agendas/SKILL.md ./.agents/skills/noto-acesso-agendas/SKILL.md');

@@ -9,7 +9,26 @@ import { normalizarNomeMedico, linkCertificadoMedico } from '../conta/medicos-co
 import { contemCredencialAgenda } from '../cofre/links.js';
 import { normalizarCrm,nomeProfissionalValido } from '../conta/validar-dados-emissao.js';
 import { semUso, type CodigoFerramenta, type DiagnosticoAgente, type EventoFerramenta, type FerramentaNoto } from './diagnostico.js';
+import type { PortaObservabilidade } from './regras/observabilidade-harness.js';
+import { schemaObjetoVazioTool } from './regras/schemas-ferramentas-flexiveis.js';
 import { CONTRATO_CONTINUAR_ONBOARDING, INSTRUCOES_NOTO } from './instrucoes.js';
+import {
+  CONFIRMACOES_SEGUNDO_PLANO,
+  ENVIAR_ANDAMENTO_INTERMEDIARIO,
+  escolherConfirmacaoSegundoPlano
+} from './andamento-config.js';
+import {
+  avaliarCicloTentativasFalha,
+  detectarFalhaOperacionalResposta,
+  simplificarFalhaFinal
+} from './regras/simplificar-falha-final.js';
+import {
+  construirInstrucoesOrquestradorSdk,
+  type ContextoOperacionalEstruturado
+} from './prompts/construir-instrucoes-orquestrador.js';
+import { montarBlocoEvidenciasTurno } from './prompts/montar-evidencias-turno.js';
+import { criarFerramentaCarregarCapacidade, selecionarCapacidadesTurno } from './capacidades/selecionar-capacidades.js';
+import { montarFerramentasMultiagenteSdk } from './especialistas/montar-ferramentas-multiagente-sdk.js';
 import { escolhaAgendaExplicita, type EstadoConversa, type AgendaEscolhida } from './estado-conversa.js';
 import type { ComprovanteTarefa } from './tarefas.js';
 import { descreverPanoramaFiscal, type ResultadoPanoramaFiscal } from './panorama-operacional.js';
@@ -23,12 +42,40 @@ import {
 } from './ferramentas-onboarding-autonomo.js';
 import type { ContextoMemoriaAgente } from './memoria/memoria-repositorio.js';
 import type { MemoriaNucleoPrompt } from './memoria/blocos-memoria-config.js';
+import {
+  ehEstadoAssuntoEncerrado,
+  filtrarTurnosPorAssuntosEncerrados,
+  type AssuntoConversaRegistro
+} from './memoria/assuntos-conversa-regras.js';
+import type { CasoOperacionalRegistro } from './memoria/casos-operacionais-regras.js';
+import {
+  avaliarCompletudeDossie,
+  respostaRespeitaCompletudePesquisa,
+  type CompletudePesquisa
+} from './regras/validar-completude-pesquisa.js';
+import { auditarFontesAfirmadas } from './regras/auditar-fontes-afirmadas.js';
+import { resolverConfiguracaoModelo } from './regras/resolver-max-tokens-modelo.js';
+import type { DossiePesquisaWhatsapp, OportunidadeRelacionada } from './subagentes/contratos-pesquisa.js';
+import type { AcaoAgendadaRegistro } from './acoes-agendadas-repositorio.js';
 import { humanizarSaidaWhatsApp } from './humanizar-saida-whatsapp.js';
+import { limparTelemetriaBrutaSaida } from './regras/limpar-telemetria-bruta-saida.js';
+import {
+  limparHistoricoAssistantParaContexto,
+  type SinalErroHarness
+} from './regras/licoes-aprendidas-harness.js';
+import { removerFrasesJaDitasNosParciais } from './regras/higienizar-comunicacao-profissional.js';
+import {
+  adaptarTextoAoTratamento,
+  analisarEmocaoMensagem,
+  ehSaudacaoPuraMensagem,
+  type LeituraEmocionalMensagem
+} from './regras/analisar-emocao-mensagem.js';
 import { avaliarCortesiaTemporal } from './regras/cortesia-retomada-conversa.js';
 import {
   acompanhamentoVerificado,
   agendaDaPergunta,
   descreverReconexao,
+  diagnosticarCompatibilidadeFala,
   respostaCompativelComFerramentas
 } from './regras/validar-fala-com-evidencias.js';
 import {
@@ -42,6 +89,7 @@ import {
   type DecisaoPeriodo,
   type OrientacaoCertificado
 } from './regras/relatar-transicoes-piloto.js';
+import { instrumentar } from './harness-eventos.js';
 
 export { acompanhamentoVerificado, respostaCompativelComFerramentas };
 
@@ -59,6 +107,14 @@ export interface EntradaAgente {
   memoriaLongoPrazo?: ContextoMemoriaAgente['resumosLongoPrazo'];
   /** Blocos de memória núcleo (Letta): perfil do médico, estado vivo do banco e combinados. */
   memoriaNucleo?: MemoriaNucleoPrompt;
+  /** Memória operacional longitudinal por caso/paciente (linha do tempo de evidências e estado da tarefa). */
+  casosOperacionais?: readonly CasoOperacionalRegistro[];
+  /** Ciclo de vida dos assuntos da conversa (ativos vs encerrados). */
+  assuntosConversa?: readonly AssuntoConversaRegistro[];
+  /** Estado estruturado da conta (substitui inferência por substring em texto livre). */
+  contextoOperacional?: ContextoOperacionalEstruturado;
+  /** Permite desligar a Skill `raciocinio_operacional` apenas em experimentos controlados A/B. */
+  desabilitarRaciocinioOperacional?: boolean;
   estadoConversa?: EstadoConversa;
   /** Estado consultado em banco, sem token/URL/ID; aceite nao e entrega. */
   verificacaoAgendaPendente?:boolean;
@@ -66,8 +122,31 @@ export interface EntradaAgente {
   trabalhos?: SituacaoTrabalhoNoto[];
   /** Resultado já processado quando o médico encaminha um comprovante (imagem/PDF) neste turno. */
   comprovanteRecebidoNoTurno?: Record<string, unknown>;
+  /** Dossiê retornado por investigação em segundo plano ao acordar o Orquestrador. */
+  dossiePesquisaRecebido?: { gatilho: string; dossie: DossiePesquisaWhatsapp };
+  acaoAgendadaRecebida?: {
+    id: string;
+    tipo: string;
+    motivo: string;
+    objetivo: string;
+    alvo: string | null;
+    execucaoAtual: number;
+    maxExecucoes: number;
+    requerContato: boolean;
+    condicaoParada: string | null;
+    oportunidades: readonly OportunidadeRelacionada[];
+  };
+  agendamentosAtivos?: readonly AcaoAgendadaRegistro[];
   /** Timestamp ISO da última mensagem trocada na conversa para cálculo de cortesia pós-hiato. */
   ultimaInteracaoIso?: string | null;
+  /** Leitura emocional pré-LLM e registro linguístico (`tu` vs `você`). */
+  leituraEmocional?: LeituraEmocionalMensagem;
+  /** Atualizações parciais já enviadas no turno/memória recente para evitar repetição. */
+  parciaisJaEnviadas?: readonly string[];
+  /** Callback para emitir progresso parcial em tempo real ao WhatsApp. */
+  aoNotificarProgresso?: (texto: string) => Promise<void> | void;
+  /** Consulta parciais enviadas pelo watchdog/controlador durante a execução do turno. */
+  obterParciaisEnviadasNoTurno?: () => readonly string[];
 }
 
 type ResultadoContinuidade={
@@ -130,11 +209,20 @@ export interface DependenciasAgente {
   exigirControleCusto?:boolean;
   tracesAtivos?: boolean;
   aoDiagnostico?: (registro: DiagnosticoAgente) => void;
+  aoEventoObservabilidade?: PortaObservabilidade;
+  aoSinalErroHarness?: (sinal: SinalErroHarness) => void;
   registrarFerramenta?: (evento: EventoFerramenta) => void;
   /** Evidência de ferramenta real, privada ao turno; nunca exposta no diagnóstico. */
   aoComprovante?: (comprovante: ComprovanteTarefa) => void;
   /** Ferramentas do onboarding autônomo via cofre (qualquer agenda, múltiplos médicos e A1 individual). */
   onboardingAutonomo?: DependenciasOnboardingAutonomo;
+  /** Ativa composição por especialistas (`Agent.asTool`) com contexto reduzido no Orquestrador. */
+  arquiteturaMultiagente?: boolean;
+  /** Modelos determinísticos opcionais por especialista para testes do fluxo multiagente. */
+  modelosEspecialistas?: {
+    onboarding?: string | Model;
+    emissao?: string | Model;
+  };
 }
 
 function painelSeguro(origem?: string): string {
@@ -192,7 +280,15 @@ function exigeRevisaoRegistro(entrada:EntradaAgente,deps:DependenciasAgente):boo
     pesquisa?.estado==='aguardando_confirmacao'&&!pesquisa.confirmacaoAdiada);
 }
 
-export function criarAgenteNoto(entrada: EntradaAgente, deps: DependenciasAgente) {
+export function criarAgenteNoto(
+  entrada: EntradaAgente,
+  deps: DependenciasAgente,
+  opcoesTurno?: {
+    readonly aoIniciarBackground?: () => void;
+    readonly aoCompletudePesquisa?: (completude: CompletudePesquisa) => void;
+    readonly leituraEmocional?: LeituraEmocionalMensagem;
+  }
+) {
   const escolhaAtual = escolhaAgendaExplicita(entrada.texto);
   const agendaEmFoco = escolhaAtual ?? entrada.estadoConversa?.agendaEscolhida;
   const agendaConsulta = escolhaAtual ?? agendaDaPergunta(entrada.texto) ?? agendaEmFoco;
@@ -202,6 +298,10 @@ export function criarAgenteNoto(entrada: EntradaAgente, deps: DependenciasAgente
   // ou esclarecer); o código nunca converte um "sim" em autorização por regex.
   // Sem essa evidência, nenhum toolChoice de escrita é imposto.
   const confirmacaoPendente=exigeDecisaoVinculo(entrada,deps);
+  const ehSaudacaoPura = ehSaudacaoPuraMensagem(entrada.texto)
+    && !entrada.dossiePesquisaRecebido
+    && !entrada.comprovanteRecebidoNoTurno
+    && !entrada.acaoAgendadaRecebida;
   // Nunca expor o ID técnico ao modelo, nem usá-lo como nome de profissional.
   const ancoraDaConta = async () => entrada.semConta ? null : await deps.referenciaContaAgenda?.() ?? null;
   const registrar = (nome: FerramentaNoto, codigo: CodigoFerramenta, inicio: number) =>
@@ -209,7 +309,7 @@ export function criarAgenteNoto(entrada: EntradaAgente, deps: DependenciasAgente
   const consultarConta = tool({
     name: 'consultar_contexto_conta',
     description: 'Primeiro passo: verificar se há conta e quais profissionais estão autorizados. Não cria cadastros.',
-    parameters: z.object({}),
+    parameters: schemaObjetoVazioTool(),
     async execute() {
       const inicio = Date.now();
       registrar('consultar_contexto_conta', entrada.semConta ? 'CONTA_NAO_ENCONTRADA' : 'CONTA_AUTORIZADA', inicio);
@@ -1116,21 +1216,95 @@ export function criarAgenteNoto(entrada: EntradaAgente, deps: DependenciasAgente
     }
   }));
 
+  const usaAutonomia = Boolean(deps.onboardingAutonomo);
+  const usarMultiagente = usaAutonomia && (deps.arquiteturaMultiagente ?? Boolean(deps.apiKey && !deps.modeloTeste));
+  const leituraEmocional = opcoesTurno?.leituraEmocional ?? entrada.leituraEmocional ?? analisarEmocaoMensagem(entrada.texto, entrada.contexto);
+
+  const origemTurno = (entrada.dossiePesquisaRecebido || entrada.comprovanteRecebidoNoTurno || entrada.acaoAgendadaRecebida)
+    ? ('evidencia_externa' as const)
+    : ('contratante' as const);
+  const ferramentaPesquisaWhatsappAtiva = Boolean(
+    deps.onboardingAutonomo?.pesquisaSubagentes?.habilitarSubagentesPesquisa &&
+    deps.onboardingAutonomo?.pesquisaSubagentes?.pesquisadorWhatsappDeps &&
+    !entrada.dossiePesquisaRecebido
+  );
+
   if (deps.onboardingAutonomo) {
-    extras.push(...criarFerramentasOnboardingAutonomo(deps.onboardingAutonomo, registrar, entrada.texto));
+    const pesquisaBase = deps.onboardingAutonomo.pesquisaSubagentes;
+    const depsOnboarding = pesquisaBase
+      ? {
+          ...deps.onboardingAutonomo,
+          origemTurno,
+          pesquisaSubagentes: {
+            ...pesquisaBase,
+            ...(entrada.dossiePesquisaRecebido ? { habilitarSubagentesPesquisa: false } : {}),
+            ...((pesquisaBase.aoProgresso || entrada.aoNotificarProgresso)
+              ? {
+                  aoProgresso: async (texto: string) => {
+                    await pesquisaBase.aoProgresso?.(texto);
+                    await entrada.aoNotificarProgresso?.(texto);
+                  }
+                }
+              : {}),
+            aoIniciarBackground: () => {
+              pesquisaBase.aoIniciarBackground?.();
+              opcoesTurno?.aoIniciarBackground?.();
+            },
+            aoCompletudePesquisa: (completude: CompletudePesquisa) => {
+              pesquisaBase.aoCompletudePesquisa?.(completude);
+              opcoesTurno?.aoCompletudePesquisa?.(completude);
+            }
+          }
+        }
+      : { ...deps.onboardingAutonomo, origemTurno };
+    const capacidadesAtivas = selecionarCapacidadesTurno(entrada);
+    if (usarMultiagente) {
+      extras.push(
+        ...montarFerramentasMultiagenteSdk({
+          depsOnboarding,
+          modeloPadrao: deps.modeloNome ?? 'gpt-6-luna',
+          modelosEspecialistas: deps.modelosEspecialistas,
+          registrar,
+          textoMensagemAtual: entrada.texto,
+          semConta: Boolean(entrada.semConta),
+          capacidadesAtivas
+        })
+      );
+    } else if (entrada.semConta) {
+      extras.push(criarFerramentaCarregarCapacidade(registrar));
+    } else {
+      extras.push(
+        criarFerramentaCarregarCapacidade(registrar),
+        ...criarFerramentasOnboardingAutonomo(depsOnboarding, registrar, entrada.texto)
+      );
+    }
   }
+
+  const modeloAtivo = deps.modeloTeste ?? deps.modeloNome ?? 'gpt-4o-mini';
+  const nomeModeloEfetivo = deps.modeloNome ?? (typeof modeloAtivo === 'string' ? modeloAtivo : '');
+  const baseUrlCustom = process.env['NOTO_LLM_BASE_URL']?.trim();
+  const cfgModelo = resolverConfiguracaoModelo(nomeModeloEfetivo, Boolean(deps.modeloTeste || baseUrlCustom));
 
   return new Agent<unknown,typeof falaContinuidadeSchema|'text'>({
     name: 'Noto Assistente',
-    model: deps.modeloTeste ?? deps.modeloNome ?? 'gpt-4o-mini',
-    instructions: INSTRUCOES_NOTO,
+    model: modeloAtivo,
+    instructions: usaAutonomia
+      ? construirInstrucoesOrquestradorSdk(entrada, {
+          multiagente: usarMultiagente,
+          ferramentaPesquisaWhatsappAtiva,
+          leituraEmocional
+        })
+      : INSTRUCOES_NOTO,
     outputType:profissionalComVinculoConfirmado(entrada) && !deps.onboardingAutonomo ? falaContinuidadeSchema : 'text',
     modelSettings:{
-      maxTokens:1024,
+      maxTokens: cfgModelo.maxTokens,
+      ...(cfgModelo.usaReasoningOpenAi ? { reasoning: { effort: 'medium' as const } } : {}),
       // O agente escolhe as ferramentas; chamadas sequenciais preservam a ordem
       // e impedem gravações concorrentes no mesmo turno.
       parallelToolCalls:false,
-      ...(confirmacaoPendente ? {
+    ...(ehSaudacaoPura
+      ? {}
+      : confirmacaoPendente ? {
         // Vínculo exige decisão tipada antes de qualquer resposta livre.
         toolChoice:'confirmar_profissionais_descobertos'
       } : !profissionalComVinculoConfirmado(entrada)&&exigeRegistroPeriodo(entrada,deps)?{
@@ -1139,16 +1313,20 @@ export function criarAgenteNoto(entrada: EntradaAgente, deps: DependenciasAgente
         toolChoice:'revisar_registro_profissional'
       } : {})
     },
-    tools: [
-      ...(deps.onboardingAutonomo?.consultarEstadoConta && deps.onboardingAutonomo?.enviarLinkAgendaQualquer
-        ? []
-        : [
-            consultarConta,
-            consultarAgendas,
-            ...(deps.onboardingAutonomo?.enviarLinkAgendaQualquer ? [] : [orientarConexao])
-          ]),
-      ...extras
-    ],
+    tools: ehSaudacaoPura
+      ? []
+      : usaAutonomia && entrada.semConta
+      ? [criarFerramentaCarregarCapacidade(registrar)]
+      : [
+          ...(usarMultiagente || (deps.onboardingAutonomo?.consultarEstadoConta && deps.onboardingAutonomo?.enviarLinkAgendaQualquer)
+            ? []
+            : [
+                consultarConta,
+                consultarAgendas,
+                ...(deps.onboardingAutonomo?.enviarLinkAgendaQualquer ? [] : [orientarConexao])
+              ]),
+          ...extras
+        ],
     // Vincular é um marco transacional: o resultado da ferramenta já é
     // narrado com base na evidência. Evita segunda inferência cara/lenta,
     // que estava abortando o turno de confirmação após 20 segundos.
@@ -1166,14 +1344,29 @@ export function criarAgenteNoto(entrada: EntradaAgente, deps: DependenciasAgente
   });
 }
 
-export async function responderAgente(entrada: EntradaAgente, deps: DependenciasAgente): Promise<string> {
+const responderAgenteImpl = instrumentar(
+  'agente-principal',
+  async function responderAgenteBase(entrada: EntradaAgente, deps: DependenciasAgente): Promise<string> {
   const inicio = Date.now();
   const ferramentas: EventoFerramenta[] = [];
   let contratoFala:'VALIDO'|'INVALIDO'|undefined;
   let rejeicaoFala:DiagnosticoAgente['rejeicaoFala'];
   let continuidade:DiagnosticoAgente['continuidade'];
   let rejeicaoPeriodo:DiagnosticoAgente['rejeicaoPeriodo'];
-  const registrar = (codigo: DiagnosticoAgente['codigo'], uso = semUso()) => {
+  const registrar = (
+    codigo: DiagnosticoAgente['codigo'],
+    uso = semUso(),
+    bloqueio?: { regra?: string; trecho?: string; respostaPreview?: string }
+  ) => {
+    const duracao = Math.max(0, Date.now() - inicio);
+    deps.aoEventoObservabilidade?.({
+      tag: 'AGENTE',
+      status: codigo === 'RESPOSTA' ? 'concluido' : codigo === 'RESPOSTA_BLOQUEADA' ? 'rejeitado' : 'erro',
+      titulo: `Agente finalizou (${codigo})`,
+      detalhe: `tools=[${ferramentas.map(f => `${f.nome}:${f.codigo}`).join(', ') || 'nenhuma'}]${rejeicaoFala ? ` | rejeicao=${rejeicaoFala}` : ''}${bloqueio?.regra ? ` | regra=${bloqueio.regra}` : ''}${bloqueio?.trecho ? ` | trecho="${bloqueio.trecho}"` : ''}`,
+      duracaoMs: duracao,
+      dados: { codigo, rejeicaoFala, contratoFala, uso, ...(bloqueio ? { bloqueio } : {}) }
+    });
     const temFerramenta=ferramentas.some(f=>f.nome==='confirmar_profissionais_descobertos');
     const temPendencia=entrada.estadoConversa?.faseAgenda==='CONFIRMACAO_PENDENTE';
     deps.aoDiagnostico?.({
@@ -1230,11 +1423,47 @@ export async function responderAgente(entrada: EntradaAgente, deps: Dependencias
   const linkRegistroTurno:{atual?:{ok:boolean;nome:string;motivo?:string;anteriorInvalidado?:boolean}}={};
   const linkConsultado: { atual?: { agenda: AgendaEscolhida; estado: {estado:string;comId:boolean}|null } } = {};
   const abort = new AbortController();
-  const relogio = setTimeout(() => abort.abort(), 40_000);
+  const baseUrlCustomTimeout = Boolean(process.env['NOTO_LLM_BASE_URL']?.trim());
+  const usarMultiagenteTimeout = Boolean(deps.onboardingAutonomo) && (deps.arquiteturaMultiagente ?? Boolean(deps.apiKey && !deps.modeloTeste));
+  const timeoutTurnoMs = usarMultiagenteTimeout
+    ? (baseUrlCustomTimeout ? 180_000 : 105_000)
+    : deps.onboardingAutonomo
+      ? (baseUrlCustomTimeout ? 120_000 : 75_000)
+      : 40_000;
+  const relogio = setTimeout(() => abort.abort(), timeoutTurnoMs);
+  const capacidadesAtivas = selecionarCapacidadesTurno(entrada);
+  const ehSaudacaoPura = ehSaudacaoPuraMensagem(entrada.texto)
+    && !entrada.dossiePesquisaRecebido
+    && !entrada.comprovanteRecebidoNoTurno
+    && !entrada.acaoAgendadaRecebida;
+  const leituraEmocional = entrada.leituraEmocional ?? analisarEmocaoMensagem(entrada.texto, entrada.contexto);
+  const agoraRef = new Date();
+  const cortesiaTemporal = avaliarCortesiaTemporal({
+    agora: agoraRef,
+    ultimaInteracaoIso: entrada.ultimaInteracaoIso,
+    nomeProfissional: entrada.profissionais[0]?.nome ?? null
+  });
+  const parciaisInternos: string[] = [];
+  let pesquisaBackgroundIniciada = false;
+  let completudePesquisaTurno: CompletudePesquisa | null = entrada.dossiePesquisaRecebido
+    ? avaliarCompletudeDossie(entrada.dossiePesquisaRecebido.dossie).completude
+    : null;
+  const entradaTurno: EntradaAgente = {
+    ...entrada,
+    leituraEmocional,
+    // Andamento intermediário é descartado por política (ver andamento-config.ts):
+    // o contratante recebe só confirmação curta, execução e resultado.
+    aoNotificarProgresso: async texto => {
+      if (!ENVIAR_ANDAMENTO_INTERMEDIARIO) return;
+      const textoLimpo = texto.trim();
+      if (textoLimpo) parciaisInternos.push(textoLimpo);
+      await entrada.aoNotificarProgresso?.(textoLimpo);
+    }
+  };
   try {
     const panoramaTurno: { resultado?: ResultadoPanoramaFiscal } = {};
     const conferenciaTurno: { resultado?: ResultadoConferencia } = {};
-    const agent = criarAgenteNoto(entrada, {
+    const agent = criarAgenteNoto(entradaTurno, {
       ...deps,
       aoPanorama: (foco, resultado) => {
         panoramaTurno.resultado = resultado;
@@ -1256,83 +1485,167 @@ export async function responderAgente(entrada: EntradaAgente, deps: Dependencias
       aoContinuidadeOnboarding:r=>{continuidadeTurno.atual=r;},
       aoDiagnosticoContinuidade:r=>{continuidade=r;deps.aoDiagnosticoContinuidade?.(r);},
       aoLinkRegistro:r=>{linkRegistroTurno.atual=r;},
-      registrarFerramenta: e => ferramentas.push(e)
+      registrarFerramenta: e => {
+        ferramentas.push(e);
+        deps.aoEventoObservabilidade?.({
+          tag: 'FERRAMENTA',
+          status: e.codigo === 'FERRAMENTA_INDISPONIVEL' || e.codigo === 'STATUS_INDISPONIVEL' ? 'erro' : 'concluido',
+          titulo: e.nome,
+          detalhe: `código=${e.codigo}`,
+          duracaoMs: e.duracaoMs
+        });
+        deps.registrarFerramenta?.(e);
+      }
+    }, {
+      aoIniciarBackground: () => { pesquisaBackgroundIniciada = true; },
+      aoCompletudePesquisa: c => { completudePesquisaTurno = c; },
+      leituraEmocional
     });
+    deps.aoEventoObservabilidade?.({
+      tag: 'AGENTE',
+      status: 'processando',
+      titulo: `Agente iniciou turno (${deps.modeloNome || 'padrão'})`,
+      detalhe: entrada.texto.slice(0, 180),
+      dados: {
+        timeoutTurnoMs,
+        profissionais: entrada.profissionais.length,
+        temDossie: Boolean(entrada.dossiePesquisaRecebido),
+        temAcaoAgendada: Boolean(entrada.acaoAgendadaRecebida),
+        capacidades: capacidadesAtivas,
+        toolsDisponiveis: agent.tools.map(t => t.name)
+      }
+    });
+    const baseUrlCustom = process.env['NOTO_LLM_BASE_URL']?.trim();
+    const apiKeyEfetiva = baseUrlCustom
+      ? (process.env['NOTO_LLM_API_KEY']?.trim() || deps.apiKey!)
+      : deps.apiKey!;
     const runner = new Runner({
-      ...(deps.modeloTeste ? {} : { modelProvider: deps.controleCusto?
-        new ProvedorAgenteComOrcamento(new OpenAIProvider({openAIClient:new OpenAI({apiKey:deps.apiKey!,maxRetries:0}),useResponses:true}),deps.controleCusto):
-        new OpenAIProvider({apiKey:deps.apiKey!,useResponses:true}) }),
+      ...(deps.modeloTeste ? {} : { modelProvider: baseUrlCustom
+        ? new OpenAIProvider({ openAIClient: new OpenAI({ apiKey: apiKeyEfetiva, baseURL: baseUrlCustom, maxRetries: /groq\.com/i.test(baseUrlCustom) ? 3 : 1 }), useResponses: false })
+        : deps.controleCusto
+          ? new ProvedorAgenteComOrcamento(new OpenAIProvider({openAIClient:new OpenAI({apiKey:apiKeyEfetiva,maxRetries:0}),useResponses:true}),deps.controleCusto)
+          : new OpenAIProvider({apiKey:apiKeyEfetiva,useResponses:true}) }),
       tracingDisabled: !deps.tracesAtivos,
       traceIncludeSensitiveData: false,
       workflowName: 'Noto Assistente - Entrega A'
     });
+    const assuntosEncerrados = (entrada.assuntosConversa ?? []).filter(a => ehEstadoAssuntoEncerrado(a.estado));
+    const contextoFiltrado = filtrarTurnosPorAssuntosEncerrados({
+      turnos: (entrada.contexto ?? []).slice(-24),
+      mensagemAtual: entrada.texto,
+      assuntosEncerrados
+    });
     const historicoDialogo: Array<ReturnType<typeof user> | ReturnType<typeof assistant>> = [];
     const contextoLegado: string[] = [];
-    for (const item of (entrada.contexto ?? []).slice(-24)) {
+    for (const item of contextoFiltrado) {
       if (item.startsWith('Médico: ')) historicoDialogo.push(user(item.slice(8).slice(0, 600)));
-      else if (item.startsWith('Noto: ')) historicoDialogo.push(assistant(item.slice(6).slice(0, 600)));
-      else contextoLegado.push(item.slice(0, 500));
+      else if (item.startsWith('Noto: ')) {
+        const falaLimpa = limparHistoricoAssistantParaContexto(item.slice(6), entrada.texto);
+        if (falaLimpa) historicoDialogo.push(assistant(falaLimpa.slice(0, 600)));
+      } else contextoLegado.push(item.slice(0, 500));
     }
-    const agoraRef = new Date();
     const hojeIso = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(agoraRef);
     const diaSemana = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', weekday: 'long' }).format(agoraRef);
-    const cortesiaTemporal = avaliarCortesiaTemporal({
-      agora: agoraRef,
-      ultimaInteracaoIso: entrada.ultimaInteracaoIso,
-      nomeProfissional: entrada.profissionais[0]?.nome ?? null
+    const turnoSemCapacidadeOperacional = capacidadesAtivas.length === 0;
+    const turnoComOnboardingAtivo = capacidadesAtivas.includes('onboarding');
+    const filtrarEstadoVivoParaTurno = (bruto: string): string => {
+      if (turnoComOnboardingAtivo) return bruto;
+      return bruto
+        .split('\n')
+        .filter(linha => !/^(?:Prefer[êe]ncias de emiss[ãa]o pendentes|Pr[óo]xima etapa operacional|Outras pend[êe]ncias que podem avan[çc]ar|J[áa] pode fazer agora|Nota operacional:)/i.test(linha.trim()))
+        .join('\n')
+        .trim();
+    };
+    const memoriaNucleoTurno = !entrada.memoriaNucleo
+      ? undefined
+      : turnoSemCapacidadeOperacional
+        ? {
+            ...entrada.memoriaNucleo,
+            estado_vivo_consultorio: '',
+            pendencias_e_combinados: ''
+          }
+        : {
+            ...entrada.memoriaNucleo,
+            estado_vivo_consultorio: filtrarEstadoVivoParaTurno(entrada.memoriaNucleo.estado_vivo_consultorio),
+            ...(turnoComOnboardingAtivo ? {} : { pendencias_e_combinados: '' })
+          };
+    const blocosEvidencia = montarBlocoEvidenciasTurno({
+      mensagemAtual: entrada.texto,
+      memoriaNucleo: memoriaNucleoTurno,
+      memoriaLongoPrazo: entrada.memoriaLongoPrazo,
+      contextoAnterior: contextoLegado.length ? contextoLegado : undefined,
+      casosOperacionais: turnoSemCapacidadeOperacional ? undefined : entrada.casosOperacionais,
+      assuntosConversa: turnoSemCapacidadeOperacional ? undefined : entrada.assuntosConversa,
+      comprovanteRecebidoNoTurno: entrada.comprovanteRecebidoNoTurno,
+      dossiePesquisaRecebido: entrada.dossiePesquisaRecebido
     });
-    const resultado = await runner.run(agent, [
+    const metadadosTurno = {
+      referenciaTemporal: {
+        hoje: hojeIso,
+        mesAtual: hojeIso.slice(0, 7),
+        anoAtual: Number(hojeIso.slice(0, 4)),
+        diaSemana,
+        horarioLocal: cortesiaTemporal.horarioBr,
+        periodoDia: cortesiaTemporal.periodoDia,
+        saudacaoPeriodo: cortesiaTemporal.saudacao,
+        minutosSemFalar: cortesiaTemporal.minutosSemFalar,
+        retomadaAposHiatoLongo: cortesiaTemporal.hiatoLongo,
+        orientacaoCortesia: cortesiaTemporal.orientacaoCortesiaTurno
+      },
+      preferenciaTratamento: {
+        tratamento: leituraEmocional.tratamento,
+        fixoNoTurno: true
+      },
+      orientacaoEmocional: {
+        emocao: leituraEmocional.emocaoPrincipal,
+        intensidade: leituraEmocional.intensidade,
+        postura: leituraEmocional.posturaRecomendada
+      },
+      ...(entrada.parciaisJaEnviadas?.length ? { parciaisJaEnviadas: entrada.parciaisJaEnviadas.slice(-3) } : {}),
+      ...(deps.onboardingAutonomo || turnoSemCapacidadeOperacional
+        ? {}
+        : {
+            missaoOnboarding: {
+              objetivo: 'preparar cada medico autorizado para emissao fiscal com dados verificados',
+              continuidade: 'retomar com base no estado persistido e nos resultados das ferramentas',
+              conclusao: 'exige prontidao fiscal verificada por profissional',
+              faseAgenda: entrada.estadoConversa?.faseAgenda ?? 'A_VERIFICAR',
+              profissionalConfirmado: profissionalComVinculoConfirmado(entrada)?.nome ?? null
+            }
+          }),
+      ...(entrada.acaoAgendadaRecebida ? { acaoAgendadaRecebida: entrada.acaoAgendadaRecebida } : {}),
+      ...(entrada.agendamentosAtivos?.length ? { agendamentosAtivos: entrada.agendamentosAtivos.slice(0, 10) } : {}),
+      // IDs de mensagens e referências de tarefas ficam no orquestrador,
+      // nunca no contexto enviado ao modelo externo.
+      estadoConversacionalVerificado: Object.fromEntries(
+        Object.entries(entrada.estadoConversa ?? {}).filter(([campo]) =>
+          campo !== 'tarefasPendentes' && campo !== 'pesquisasRegistro')
+      ),
+      vinculoProfissionalVerificado:profissionalComVinculoConfirmado(entrada)
+        ?{nome:profissionalComVinculoConfirmado(entrada)!.nome,estado:'CONFIRMADO',
+          novaConfirmacaoNecessaria:false}:null,
+      periodoSolicitado:entrada.estadoConversa?.periodoConferencia
+        ?{inicio:entrada.estadoConversa.periodoConferencia.inicio,significado:'ESCOPO_DE_CONFERENCIA_PEDIDO',
+          comprovaAusenciaDeNotas:false}:null,
+      verificacaoAgendaPendente: entrada.verificacaoAgendaPendente??false,
+      situacaoUltimoLink: entrada.situacaoUltimoLink??null,
+      trabalhosEmAndamento: (entrada.trabalhos??[]).slice(0,4),
+      registrosPublicosEmRevisao: Object.values(entrada.estadoConversa?.pesquisasRegistro??{}).slice(0,8)
+        .map(r=>({profissional:r.nome,etapa:r.estado,resultado:r.razao,confirmacaoAdiada:r.estado==='aguardando_confirmacao'&&r.confirmacaoAdiada===true,
+          candidatos:r.confirmacaoAdiada?undefined:r.candidatos?.map(c=>({crm:c.crm,rqes:c.rqes,origem:c.origem})),
+          proposta:!r.confirmacaoAdiada&&r.proposta?{crm:r.proposta.crm,rqe:r.proposta.rqe??null}:null}))
+    };
+    const mensagensTurno = [
       ...historicoDialogo,
-      { role: 'user', content: JSON.stringify({
-        mensagem: entrada.texto.slice(0, 1500),
-        referenciaTemporal: {
-          hoje: hojeIso,
-          mesAtual: hojeIso.slice(0, 7),
-          anoAtual: Number(hojeIso.slice(0, 4)),
-          diaSemana,
-          horarioLocal: cortesiaTemporal.horarioBr,
-          periodoDia: cortesiaTemporal.periodoDia,
-          saudacaoPeriodo: cortesiaTemporal.saudacao,
-          minutosSemFalar: cortesiaTemporal.minutosSemFalar,
-          retomadaAposHiatoLongo: cortesiaTemporal.hiatoLongo,
-          orientacaoCortesia: cortesiaTemporal.orientacaoCortesiaTurno
-        },
-        missaoOnboarding:{
-          objetivo:'preparar cada medico autorizado para emissao fiscal com dados verificados',
-          continuidade:'retomar com base no estado persistido e nos resultados das ferramentas',
-          conclusao:'exige prontidao fiscal verificada por profissional',
-          faseAgenda:entrada.estadoConversa?.faseAgenda??'A_VERIFICAR',
-          profissionalConfirmado:profissionalComVinculoConfirmado(entrada)?.nome??null
-        },
-        contextoAnterior: contextoLegado,
-        ...(entrada.memoriaNucleo ? { memoriaNucleo: entrada.memoriaNucleo } : {}),
-        ...(entrada.memoriaLongoPrazo?.length ? { memoriaConversacionalLongoPrazo: entrada.memoriaLongoPrazo } : {}),
-        ...(entrada.comprovanteRecebidoNoTurno ? { comprovanteRecebidoNoTurno: entrada.comprovanteRecebidoNoTurno } : {}),
-        // IDs de mensagens e referências de tarefas ficam no orquestrador,
-        // nunca no contexto enviado ao modelo externo.
-        estadoConversacionalVerificado: Object.fromEntries(
-          Object.entries(entrada.estadoConversa ?? {}).filter(([campo]) =>
-            campo !== 'tarefasPendentes' && campo !== 'pesquisasRegistro')
-        ),
-        vinculoProfissionalVerificado:profissionalComVinculoConfirmado(entrada)
-          ?{nome:profissionalComVinculoConfirmado(entrada)!.nome,estado:'CONFIRMADO',
-            novaConfirmacaoNecessaria:false}:null,
-        periodoSolicitado:entrada.estadoConversa?.periodoConferencia
-          ?{inicio:entrada.estadoConversa.periodoConferencia.inicio,significado:'ESCOPO_DE_CONFERENCIA_PEDIDO',
-            comprovaAusenciaDeNotas:false}:null,
-        verificacaoAgendaPendente: entrada.verificacaoAgendaPendente??false,
-        situacaoUltimoLink: entrada.situacaoUltimoLink??null,
-        trabalhosEmAndamento: (entrada.trabalhos??[]).slice(0,4),
-        registrosPublicosEmRevisao: Object.values(entrada.estadoConversa?.pesquisasRegistro??{}).slice(0,8)
-          .map(r=>({profissional:r.nome,etapa:r.estado,resultado:r.razao,confirmacaoAdiada:r.estado==='aguardando_confirmacao'&&r.confirmacaoAdiada===true,
-            candidatos:r.confirmacaoAdiada?undefined:r.candidatos?.map(c=>({crm:c.crm,rqes:c.rqes,origem:c.origem})),
-            proposta:!r.confirmacaoAdiada&&r.proposta?{crm:r.proposta.crm,rqe:r.proposta.rqe??null}:null}))
-      }) }
-    ], { maxTurns: 6, signal: abort.signal });
-    const resposta = typeof resultado.finalOutput === 'string' ? resultado.finalOutput.trim() :
+      ...blocosEvidencia.map(b => user(b)),
+      user(`<contexto_turno>\n${JSON.stringify(metadadosTurno)}\n</contexto_turno>`),
+      user(entrada.texto.slice(0, 1500))
+    ];
+    const resultado = await runner.run(agent, mensagensTurno, { maxTurns: deps.onboardingAutonomo ? 10 : 6, signal: abort.signal });
+    let resposta = typeof resultado.finalOutput === 'string' ? resultado.finalOutput.trim() :
       resultado.finalOutput?JSON.stringify(resultado.finalOutput):'';
     const u = resultado.state.usage;
-    const uso = {
+    let uso = {
       requisicoes: u.requests, tokensEntrada: u.inputTokens, tokensSaida: u.outputTokens, tokensTotal: u.totalTokens
     };
     const reconexao=descreverReconexao(ferramentas);
@@ -1498,6 +1811,20 @@ export async function responderAgente(entrada: EntradaAgente, deps: Dependencias
       registrar('RESPOSTA',uso);
       return narracao;
     }
+    if (pesquisaBackgroundIniciada && !entrada.dossiePesquisaRecebido) {
+      registrar('RESPOSTA', uso);
+      const parciaisTurno = [
+        ...(entrada.parciaisJaEnviadas ?? []),
+        ...(entrada.obterParciaisEnviadasNoTurno?.() ?? [])
+      ];
+      const jaConfirmouNoTurno = parciaisTurno.length > 0;
+      const jaConfirmouRecentemente = jaConfirmouNoTurno || [
+        ...(entrada.contexto ?? []).filter(l => l.startsWith('Noto: ')).slice(-2)
+      ].some(l => /vou\s+conferir\s+e\s+te\s+trago/i.test(l) || CONFIRMACOES_SEGUNDO_PLANO.some(c => l.includes(c)));
+      return jaConfirmouRecentemente
+        ? ''
+        : adaptarTextoAoTratamento(escolherConfirmacaoSegundoPlano(entrada.texto), leituraEmocional.tratamento);
+    }
     // Sem ferramenta, a fala livre não pode reescrever vínculo ou histórico fiscal.
     // Os fatos abaixo são do estado da conta; nenhuma data é prova de emissão.
     const confirmado=profissionalComVinculoConfirmado(entrada);
@@ -1508,24 +1835,244 @@ export async function responderAgente(entrada: EntradaAgente, deps: Dependencias
       return descreverEstadoSemAcao(entrada);
     }
     const estadoVivo = entrada.memoriaNucleo?.estado_vivo_consultorio ?? '';
-    const evidenciasEstadoVivo: EventoFerramenta[] = estadoVivo.includes('Agenda conectada:')
-      ? [{ nome: 'consultar_estado_onboarding_conta', codigo: 'STATUS_CONECTADO', duracaoMs: 0 }]
-      : estadoVivo.includes('Agenda ainda não conectada')
-        ? [{ nome: 'consultar_estado_onboarding_conta', codigo: 'STATUS_NAO_CONECTADO', duracaoMs: 0 }]
-        : [];
+    const evidenciasEstadoVivo: EventoFerramenta[] = [
+      ...(estadoVivo.includes('Agenda conectada:')
+        ? [{ nome: 'consultar_estado_onboarding_conta' as const, codigo: 'STATUS_CONECTADO' as const, duracaoMs: 0 }]
+        : estadoVivo.includes('Agenda ainda não conectada')
+          ? [{ nome: 'consultar_estado_onboarding_conta' as const, codigo: 'STATUS_NAO_CONECTADO' as const, duracaoMs: 0 }]
+          : []),
+      ...(entrada.dossiePesquisaRecebido
+        ? [{ nome: 'pesquisar_contexto_whatsapp' as const, codigo: 'PESQUISA_WHATSAPP_CONCLUIDA' as const, duracaoMs: 0 }]
+        : [])
+    ];
     const eventosParaValidacao = evidenciasEstadoVivo.length
       ? [...ferramentas, ...evidenciasEstadoVivo]
       : ferramentas;
-    if(resposta && !respostaCompativelComFerramentas(resposta,eventosParaValidacao)) {
-      registrar('RESPOSTA_BLOQUEADA',uso);
+    if(resposta && completudePesquisaTurno && !respostaRespeitaCompletudePesquisa(resposta, completudePesquisaTurno).ok) {
+      registrar('RESPOSTA_BLOQUEADA', uso);
+      if (deps.onboardingAutonomo?.agendarRetornoOuVerificacao && !entrada.acaoAgendadaRecebida) {
+        await Promise.resolve(deps.onboardingAutonomo.agendarRetornoOuVerificacao({
+          tipo: 'verificar_periodicamente',
+          motivo: 'varredura_continuacao_pendente',
+          objetivo: entrada.texto.slice(0, 450),
+          alvo: null,
+          atrasoMinutos: 5,
+          repetirACadaMinutos: 10,
+          maxExecucoes: 3,
+          requerContatoComUsuarioAoDespertar: true,
+          condicaoParada: 'Verificação concluída ou limite de tentativas atingido.'
+        })).catch(() => undefined);
+      }
+      if (entrada.acaoAgendadaRecebida) {
+        const { ocultarTentativaIntermediaria, esgotouTentativasComFalha } = avaliarCicloTentativasFalha({
+          tentativasRealizadas: entrada.acaoAgendadaRecebida.execucaoAtual,
+          limiteTentativas: entrada.acaoAgendadaRecebida.maxExecucoes,
+          operacaoConcluida: false
+        });
+        if (ocultarTentativaIntermediaria) return '';
+        return adaptarTextoAoTratamento(
+          humanizarSaidaWhatsApp(simplificarFalhaFinal('', esgotouTentativasComFalha)),
+          leituraEmocional.tratamento
+        );
+      }
+      return 'Tô terminando de olhar isso aqui e já te aviso assim que sair.';
+    }
+    const pesquisaWhatsappDisponivel = Boolean(
+      deps.onboardingAutonomo?.pesquisaSubagentes?.habilitarSubagentesPesquisa
+      && deps.onboardingAutonomo?.pesquisaSubagentes?.pesquisadorWhatsappDeps
+    );
+    const exigeConsultaPendenciasTurno = Boolean(
+      (deps.onboardingAutonomo?.consultarEmissoesConta || deps.onboardingAutonomo?.pesquisaSubagentes)
+      && (
+        /\b(?:pend[êe]ncia|pendencias|nota\s+pra\s+emitir|algu[eé]m\s+sem\s+nota|tem\s+nota|todos?\s+(?:t[eê]m|receberam)\s+nota|comprovantes?)\b/i.test(entrada.texto)
+        || (
+          /\b(?:tem\s+certeza|certeza|verifi(?:ca|que)\s+de\s+novo|procur[ae]\s+de\s+novo|confere(?:\s+de\s+novo)?|olha\s+(?:de\s+novo|direito)|ignora\s+o\s+hist[óo]rico|n[ãa]o\s+bate)\b/i.test(entrada.texto)
+          && contextoLegado.some(linha => /\b(?:pend[êe]ncia|comprovante|varredura|nota)\b/i.test(linha))
+        )
+      )
+    );
+    if (resposta) {
+      let auditoriaFontes = auditarFontesAfirmadas({
+        resposta,
+        eventos: eventosParaValidacao,
+        dossieWhatsappRecebido: Boolean(entrada.dossiePesquisaRecebido),
+        comprovanteRecebido: Boolean(entrada.comprovanteRecebidoNoTurno),
+        exigeConsultaPendenciasTurno,
+        pesquisaWhatsappDisponivel
+      });
+      if (!auditoriaFontes.ok && deps.onboardingAutonomo && !abort.signal.aborted && auditoriaFontes.mensagemCorrecaoInterna) {
+        try {
+          const corretivo = await runner.run(
+            agent,
+            [...mensagensTurno, assistant(resposta), user(auditoriaFontes.mensagemCorrecaoInterna)],
+            { maxTurns: 6, signal: abort.signal }
+          );
+          const u2 = corretivo.state.usage;
+          uso = {
+            requisicoes: uso.requisicoes + u2.requests,
+            tokensEntrada: uso.tokensEntrada + u2.inputTokens,
+            tokensSaida: uso.tokensSaida + u2.outputTokens,
+            tokensTotal: uso.tokensTotal + u2.totalTokens
+          };
+          const respostaCorrigida = typeof corretivo.finalOutput === 'string'
+            ? corretivo.finalOutput.trim()
+            : corretivo.finalOutput
+              ? JSON.stringify(corretivo.finalOutput)
+              : '';
+          if (respostaCorrigida) resposta = respostaCorrigida;
+        } catch {
+          // Mantém o fallback determinístico abaixo se o turno corretivo falhar ou estourar tempo.
+        }
+        const eventosAtualizados = evidenciasEstadoVivo.length
+          ? [...ferramentas, ...evidenciasEstadoVivo]
+          : ferramentas;
+        auditoriaFontes = auditarFontesAfirmadas({
+          resposta,
+          eventos: eventosAtualizados,
+          dossieWhatsappRecebido: Boolean(entrada.dossiePesquisaRecebido),
+          comprovanteRecebido: Boolean(entrada.comprovanteRecebidoNoTurno),
+          exigeConsultaPendenciasTurno,
+          pesquisaWhatsappDisponivel
+        });
+      }
+      if (!auditoriaFontes.ok) {
+        rejeicaoFala = 'AFIRMACAO_SEM_EVIDENCIA';
+        deps.aoSinalErroHarness?.({
+          tipo: 'guardrail_bloqueio',
+          detalhe: `Bloqueado por afirmar fontes não consultadas (${auditoriaFontes.fontesNaoConsultadas.join(', ')})`,
+          em: new Date().toISOString()
+        });
+        registrar('RESPOSTA_BLOQUEADA', uso);
+        if (entrada.acaoAgendadaRecebida) {
+          const { ocultarTentativaIntermediaria, esgotouTentativasComFalha } = avaliarCicloTentativasFalha({
+            tentativasRealizadas: entrada.acaoAgendadaRecebida.execucaoAtual,
+            limiteTentativas: entrada.acaoAgendadaRecebida.maxExecucoes,
+            operacaoConcluida: false
+          });
+          if (ocultarTentativaIntermediaria) return '';
+          return adaptarTextoAoTratamento(
+            humanizarSaidaWhatsApp(simplificarFalhaFinal('', esgotouTentativasComFalha)),
+            leituraEmocional.tratamento
+          );
+        }
+        return auditoriaFontes.fallbackSeguro!;
+      }
+    }
+    const eventosValidacaoFinal = evidenciasEstadoVivo.length
+      ? [...ferramentas, ...evidenciasEstadoVivo]
+      : ferramentas;
+    const compatibilidadeFala = resposta
+      ? diagnosticarCompatibilidadeFala(resposta, eventosValidacaoFinal)
+      : { ok: true };
+    if (resposta && !compatibilidadeFala.ok) {
+      const respostaPreview = resposta.replace(/\s+/g, ' ').trim().slice(0, 220);
+      deps.aoSinalErroHarness?.({
+        tipo: 'guardrail_bloqueio',
+        detalhe: `Bloqueado por compatibilidade (${compatibilidadeFala.regra ?? 'desconhecida'})`,
+        em: new Date().toISOString()
+      });
+      registrar('RESPOSTA_BLOQUEADA', uso, {
+        regra: compatibilidadeFala.regra,
+        trecho: compatibilidadeFala.trecho,
+        respostaPreview
+      });
+      if (entrada.acaoAgendadaRecebida) {
+        const { ocultarTentativaIntermediaria, esgotouTentativasComFalha } = avaliarCicloTentativasFalha({
+          tentativasRealizadas: entrada.acaoAgendadaRecebida.execucaoAtual,
+          limiteTentativas: entrada.acaoAgendadaRecebida.maxExecucoes,
+          operacaoConcluida: false
+        });
+        if (ocultarTentativaIntermediaria) return '';
+        return adaptarTextoAoTratamento(
+          humanizarSaidaWhatsApp(simplificarFalhaFinal('', esgotouTentativasComFalha)),
+          leituraEmocional.tratamento
+        );
+      }
       return ferramentas.some(e=>e.codigo==='INTEGRACAO_NAO_CONFIGURADA')
         ? 'A integração ainda não está configurada neste ambiente. É uma pendência local do Noto. Sua senha só entra na página segura.'
-        : 'Não consegui confirmar isso pelas verificações disponíveis. Vou preservar a etapa atual sem afirmar que a ação foi concluída.';
+        : deps.onboardingAutonomo
+          ? 'Não consegui confirmar isso aqui agora, mas já vou olhar de novo e te aviso.'
+          : 'Não consegui confirmar isso por aqui agora. Vou manter tudo salvo pra gente seguir sem perder nada.';
     }
-    const respostaLimpa = resposta.replace(/\[\[RESULTADO_ACAO\]\]/g, '').trim();
-    const respostaHumanizada = respostaLimpa ? humanizarSaidaWhatsApp(respostaLimpa) : '';
-    registrar(respostaHumanizada ? 'RESPOSTA' : 'SEM_RESPOSTA', uso);
-    return respostaHumanizada ? respostaHumanizada.slice(0, 1200) : 'Não consegui concluir essa verificação. Podemos continuar com a conexão da agenda?';
+    const parciaisTurno = [
+      ...(entrada.parciaisJaEnviadas ?? []),
+      ...parciaisInternos,
+      ...(entrada.obterParciaisEnviadasNoTurno?.() ?? [])
+    ];
+    let respostaLimpa = resposta.replace(/\[\[RESULTADO_ACAO\]\]/g, '').trim();
+    const aceitaSilencioAutomatico =
+      Boolean(entrada.acaoAgendadaRecebida) ||
+      entrada.dossiePesquisaRecebido?.gatilho === 'rotina_agendada';
+    if (aceitaSilencioAutomatico && respostaLimpa.includes('[[SILENCIO_SEM_NOVIDADE]]')) {
+      const semToken = respostaLimpa.replace(/\[\[SILENCIO_SEM_NOVIDADE\]\]/g, '').trim();
+      if (!semToken) {
+        registrar('RESPOSTA', uso);
+        return '';
+      }
+      respostaLimpa = semToken;
+    }
+    if (respostaLimpa && parciaisTurno.length > 0) {
+      const semDuplicadas = removerFrasesJaDitasNosParciais(respostaLimpa, parciaisTurno);
+      if (semDuplicadas) respostaLimpa = semDuplicadas;
+    }
+    const ultimaRespostaNoto = (entrada.contexto ?? []).filter(l => l.startsWith('Noto: ')).at(-1)?.slice(6).trim() ?? '';
+    const repeticaoRecenteSemFerramenta =
+      Boolean(respostaLimpa)
+      && Boolean(ultimaRespostaNoto)
+      && ferramentas.length === 0
+      && !entrada.dossiePesquisaRecebido
+      && cortesiaTemporal.minutosSemFalar !== null
+      && cortesiaTemporal.minutosSemFalar <= 5
+      && removerFrasesJaDitasNosParciais(respostaLimpa, [ultimaRespostaNoto]).trim().length === 0;
+    if (repeticaoRecenteSemFerramenta) {
+      deps.aoSinalErroHarness?.({
+        tipo: 'repeticao_evitada',
+        detalhe: 'Modelo repetiu praticamente a mesma resposta sem chamar ferramentas.',
+        em: new Date().toISOString()
+      });
+      respostaLimpa = 'Como te falei agora há pouco, segue tudo na mesma por aqui. Quer que eu olhe algum paciente ou período específico?';
+    }
+    const falhouNaTentativa = detectarFalhaOperacionalResposta({
+      ferramentasComErro: ferramentas.some(f => f.codigo === 'FERRAMENTA_INDISPONIVEL' || f.codigo === 'STATUS_INDISPONIVEL'),
+      completudeIncompleta: Boolean(completudePesquisaTurno && completudePesquisaTurno !== 'completa'),
+      respostaBloqueada: Boolean(rejeicaoFala),
+      textoResposta: respostaLimpa
+    });
+    const { ocultarTentativaIntermediaria, esgotouTentativasComFalha } = avaliarCicloTentativasFalha({
+      tentativasRealizadas: entrada.acaoAgendadaRecebida?.execucaoAtual,
+      limiteTentativas: entrada.acaoAgendadaRecebida?.maxExecucoes,
+      operacaoConcluida: !falhouNaTentativa
+    });
+    if (ocultarTentativaIntermediaria) {
+      registrar('RESPOSTA', uso);
+      return '';
+    }
+    const respostaAposLoop = simplificarFalhaFinal(
+      respostaLimpa,
+      esgotouTentativasComFalha
+    );
+    if (respostaAposLoop && limparTelemetriaBrutaSaida(respostaAposLoop, { mensagemUsuario: entrada.texto }) !== respostaAposLoop.trim()) {
+      deps.aoSinalErroHarness?.({
+        tipo: 'telemetria_filtrada',
+        detalhe: 'Saída continha contagens volumétricas ou jargão interno não solicitado pelo usuário.',
+        em: new Date().toISOString()
+      });
+    }
+    const respostaHumanizada = respostaAposLoop
+      ? adaptarTextoAoTratamento(
+          humanizarSaidaWhatsApp(respostaAposLoop, { mensagemUsuario: entrada.texto }),
+          leituraEmocional.tratamento
+        )
+      : '';
+    const limiteSaida = entrada.dossiePesquisaRecebido || entrada.acaoAgendadaRecebida ? 2_400 : 1_200;
+    const fallbackDossie = !respostaHumanizada && entrada.dossiePesquisaRecebido?.dossie.resumoExecutivo
+      ? adaptarTextoAoTratamento(humanizarSaidaWhatsApp(entrada.dossiePesquisaRecebido.dossie.resumoExecutivo), leituraEmocional.tratamento)
+      : '';
+    const saidaFinal = (respostaHumanizada || fallbackDossie).slice(0, limiteSaida);
+    registrar(saidaFinal ? 'RESPOSTA' : 'SEM_RESPOSTA', uso);
+    return saidaFinal || (deps.onboardingAutonomo
+      ? 'Tô com uma instabilidade aqui agora e não tô conseguindo fechar isso, mas vou continuando aqui e te aviso assim que sair.'
+      : 'Não deu pra puxar isso agora. Quer continuar com a conexão da agenda?');
   } catch (erro) {
     const reconexao=descreverReconexao(ferramentas);
     if(reconexao){registrar('RESPOSTA');return reconexao;}
@@ -1559,15 +2106,55 @@ export async function responderAgente(entrada: EntradaAgente, deps: Dependencias
     }
     const natureza=abort.signal.aborted?'ABORT_SIGNAL':
       erro instanceof Error && erro.name==='MaxTurnsExceededError'?'MAX_TURNS':'FALHA_RUNNER';
+    const msgErro = erro instanceof Error ? erro.message : String(erro);
+    deps.aoEventoObservabilidade?.({
+      tag: 'AGENTE',
+      status: 'erro',
+      titulo: `Agente interrompido (${natureza})`,
+      detalhe: msgErro.slice(0, 400),
+      duracaoMs: Math.max(0, Date.now() - inicio),
+      dados: { natureza, ferramentas: ferramentas.map(f => ({ nome: f.nome, codigo: f.codigo, duracaoMs: f.duracaoMs })) }
+    });
     deps.aoDiagnostico?.({codigo:'FALLBACK_MODELO',ferramentas:[...ferramentas],uso:semUso(),
       duracaoMs:Math.max(0,Date.now()-inicio),falha:{natureza}});
     // Sem texto, senha, nome, número, argumentos nem stack em observabilidade.
     console.warn('NOTO_AGENT_EXECUCAO',JSON.stringify({codigo:natureza,duracaoMs:Math.max(0,Date.now()-inicio),
       ferramentas:ferramentas.map(f=>({nome:f.nome,codigo:f.codigo,duracaoMs:f.duracaoMs}))}));
-    return natureza==='ABORT_SIGNAL'
-      ? 'A consulta demorou mais que o esperado. Ainda não tenho o resultado.'
-      : 'Não consegui continuar esta etapa da conversa agora. Vou preservar o que já foi confirmado para retomarmos sem recomeçar.';
+    if (entrada.acaoAgendadaRecebida) {
+      const { ocultarTentativaIntermediaria, esgotouTentativasComFalha } = avaliarCicloTentativasFalha({
+        tentativasRealizadas: entrada.acaoAgendadaRecebida.execucaoAtual,
+        limiteTentativas: entrada.acaoAgendadaRecebida.maxExecucoes,
+        operacaoConcluida: false
+      });
+      if (ocultarTentativaIntermediaria || !esgotouTentativasComFalha) return '';
+      return adaptarTextoAoTratamento(
+        humanizarSaidaWhatsApp(simplificarFalhaFinal('', true)),
+        leituraEmocional.tratamento
+      );
+    }
+    if (ehSaudacaoPura) {
+      const primeiroNome = entrada.profissionais[0]?.nome?.trim().split(/\s+/)[0] ?? '';
+      return primeiroNome ? `${cortesiaTemporal.saudacao}, ${primeiroNome}!` : `${cortesiaTemporal.saudacao}!`;
+    }
+    const temTrabalhoOuPesquisaAtiva = pesquisaBackgroundIniciada || Boolean(trabalhoTurno.atual?.estado.ok);
+    if (!deps.onboardingAutonomo) {
+      return 'Não consegui continuar esta etapa da conversa agora. Vou preservar o que já foi confirmado para retomarmos sem recomeçar.';
+    }
+    if (temTrabalhoOuPesquisaAtiva) {
+      return 'Tô terminando de olhar isso aqui e já te aviso assim que sair.';
+    }
+    return simplificarFalhaFinal('', true);
   } finally {
     clearTimeout(relogio);
   }
+  },
+  {
+    tipo: 'decisao',
+    resumirEntrada: e => ({ semConta: Boolean(e.semConta), textoChars: e.texto.length }),
+    resumirSaida: s => ({ respostaChars: s.length })
+  }
+);
+
+export async function responderAgente(entrada: EntradaAgente, deps: DependenciasAgente): Promise<string> {
+  return responderAgenteImpl(entrada, deps);
 }

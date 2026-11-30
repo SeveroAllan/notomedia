@@ -19,6 +19,7 @@ export interface MensagemPacienteConsultorio {
   instancia: string;
   mensagemId: string;
   telefoneRemetente: string;
+  remoteJid?: string;
   tipoMidia: 'texto' | 'imagem' | 'documento' | 'audio';
   texto: string;
   mimetype?: string;
@@ -65,11 +66,11 @@ export function criarRouterWebhookPareamento(deps: {
           ?? (jidBruto.endsWith('@lid') ? /^(\d{10,13})@s\.whatsapp\.net$/.exec(jidAlt) : null))
         : null;
       const msgBruta = (req.body?.data?.message ?? {}) as Record<string, any>;
-      if (matchTel?.[1] && key?.id) {
-        const tipoMidia = msgBruta['imageMessage'] ? 'imagem'
-          : msgBruta['documentMessage'] ? 'documento'
-          : msgBruta['audioMessage'] ? 'audio'
-          : 'texto';
+      const tipoMidiaPreview = msgBruta['imageMessage'] ? 'imagem' : msgBruta['documentMessage'] ? 'documento' : null;
+      const ehMidiaLid = Boolean(!ignorar && jidBruto.endsWith('@lid') && tipoMidiaPreview);
+      if ((matchTel?.[1] || ehMidiaLid) && key?.id) {
+        const tipoMidia = tipoMidiaPreview
+          ?? (msgBruta['audioMessage'] ? 'audio' : 'texto');
         const texto = String(
           msgBruta['conversation']
           || msgBruta['extendedTextMessage']?.['text']
@@ -89,7 +90,8 @@ export function criarRouterWebhookPareamento(deps: {
         void deps.aoReceberMensagemPaciente({
           instancia,
           mensagemId: String(key.id),
-          telefoneRemetente: matchTel[1],
+          telefoneRemetente: matchTel?.[1] ?? '',
+          remoteJid: jidBruto,
           tipoMidia,
           texto,
           mimetype,

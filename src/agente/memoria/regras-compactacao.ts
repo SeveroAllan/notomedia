@@ -11,6 +11,7 @@ import {
   MAX_CHARS_RESUMO_MEMORIA
 } from './memoria-config.js';
 import type { MensagemMemoria, ResumoMemoria } from './memoria-repositorio.js';
+import { instrumentar } from '../harness-eventos.js';
 
 export interface LoteParaCompactar {
   mensagens: MensagemMemoria[];
@@ -23,21 +24,32 @@ export interface LoteParaCompactar {
  * 1) Todas as mensagens de dias anteriores ao `diaAtual` (prioridade);
  * 2) Se o próprio `diaAtual` ultrapassar o gatilho, compacta apenas o bloco mais antigo.
  */
+const selecionarMensagensParaCompactarImpl = instrumentar(
+  'compactacao-memoria',
+  function selecionarMensagensBase(
+    pendentes: readonly MensagemMemoria[],
+    diaAtual: string
+  ): LoteParaCompactar | null {
+    if (!pendentes.length) return null;
+
+    const deDiasAnteriores = pendentes.filter(m => m.diaReferencia < diaAtual);
+    if (deDiasAnteriores.length > 0) {
+      return montarLote(deDiasAnteriores);
+    }
+
+    if (pendentes.length < GATILHO_COMPACTACAO_MESMO_DIA) return null;
+    const quantidade = pendentes.length - MANTER_EM_ABERTO_APOS_COMPACTACAO;
+    if (quantidade <= 0) return null;
+    return montarLote(pendentes.slice(0, quantidade));
+  },
+  { resumirEntrada: (p, dia) => ({ pendentes: p.length, dia }) }
+);
+
 export function selecionarMensagensParaCompactar(
   pendentes: readonly MensagemMemoria[],
   diaAtual: string
 ): LoteParaCompactar | null {
-  if (!pendentes.length) return null;
-
-  const deDiasAnteriores = pendentes.filter(m => m.diaReferencia < diaAtual);
-  if (deDiasAnteriores.length > 0) {
-    return montarLote(deDiasAnteriores);
-  }
-
-  if (pendentes.length < GATILHO_COMPACTACAO_MESMO_DIA) return null;
-  const quantidade = pendentes.length - MANTER_EM_ABERTO_APOS_COMPACTACAO;
-  if (quantidade <= 0) return null;
-  return montarLote(pendentes.slice(0, quantidade));
+  return selecionarMensagensParaCompactarImpl(pendentes, diaAtual);
 }
 
 function montarLote(mensagens: MensagemMemoria[]): LoteParaCompactar {

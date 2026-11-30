@@ -17,7 +17,8 @@ Este documento é a base factual de como o Noto opera nos bastidores. Não são 
 
 ## Certificado A1 e dados fiscais
 
-- O Certificado Digital A1 (enviado pelo link seguro, nunca pelo chat) permite consultar os dados fiscais das últimas notas emitidas pelo médico e repetir a mesma tributação nas próximas.
+- O Certificado Digital A1 (enviado pelo link seguro, nunca pelo chat) permite consultar os dados fiscais das últimas notas emitidas pelo médico no Ambiente Nacional e transmitir novas notas na prefeitura.
+- Enquanto o Certificado A1 ainda não foi enviado, o Noto já consegue adiantar todo o resto: ver comprovantes recentes nas conversas do WhatsApp conectado que ainda não têm nota enviada, importar dados de pacientes pelos PDFs de notas antigas do WhatsApp, consultar a agenda e combinar todas as preferências de emissão. Só a transmissão final da nota na prefeitura espera o A1.
 
 ## Como usar este conhecimento na conversa
 

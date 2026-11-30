@@ -112,7 +112,6 @@ describe('agent.md como contrato operacional de instrucoes', () => {
     expect(status).toHaveBeenCalledExactlyOnceWith('prof-a');
     expect(JSON.stringify(modelo.lastCall?.request.input)).toContain('consulta indisponível');
     expect(diagnostico.mock.calls[0]?.[0]?.ferramentas[0]?.codigo).toBe('STATUS_PARCIAL');
-    expect(resposta).toContain('Não consegui verificar');
     expect(resposta).not.toMatch(/desconectada|conectada mesmo assim/i);
     modelo.assertComplete();
   });

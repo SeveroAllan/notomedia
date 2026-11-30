@@ -71,6 +71,24 @@ const CACOFONIAS_COMUNS: ReadonlyArray<[RegExp, string]> = [
   [/\bpor\s+cada\b/gi, 'a cada']
 ];
 
+// Aberturas de call center (mantém explicações e correções genuínas do agente intactas).
+const ABERTURAS_ARTIFICIAIS: ReadonlyArray<[RegExp, string]> = [
+  [/^(?:claro|com\s+certeza|perfeito|[óo]timo|excelente|maravilha)!\s+(?=\S)/i, ''],
+  [/^entendido!\s+(?=\S)/i, 'Entendi. '],
+  [/^(?:pe[çc]o\s+desculpas|desculpe)\s+pelo\s+(?:transtorno|inconveniente)[.,!]\s+(?=\S)/i, ''],
+  [/^lamento\s+o\s+(?:transtorno|inconveniente)[.,!]\s+(?=\S)/i, '']
+];
+
+function suavizarPontuacaoSintetica(texto: string): string {
+  // Travessão (— / –) usado por LLMs como pausa artificial → pontuação natural de WhatsApp.
+  let limpo = texto
+    .replace(/\s+[—–]\s+(?=[A-ZÁÉÍÓÚÂÊÔÃÕÇ])/g, '. ')
+    .replace(/\s+[—–]\s+/g, ', ')
+    .replace(/!{2,}/g, '.');
+  limpo = aplicarSubstituicoes(limpo, ABERTURAS_ARTIFICIAIS);
+  return limpo;
+}
+
 const INICIOS_COMUNS_PT = new Set([
   'a', 'as', 'o', 'os', 'um', 'uma', 'se', 'que', 'quer', 'vou', 'estou', 'nao', 'sim',
   'beleza', 'combinado', 'hoje', 'agora', 'tambem', 'mas', 'por', 'para', 'quando',
@@ -176,10 +194,53 @@ function deduplicarFrasesNoTexto(texto: string): string {
   return linhasSaida.join('\n');
 }
 
+const JARGOES_INTERNOS_CLIENTE: ReadonlyArray<[RegExp, string]> = [
+  [/\bcruzar\s+(?:os\s+)?comprovantes\s+com\s+(?:as\s+)?notas\s+d[oa]\s+ADN\b/gi, 'conferir os comprovantes com as notas já emitidas'],
+  [/\bcruzar\s+(?:tudo|os\s+dados|as\s+notas|os\s+comprovantes)\s+com\s+seguran[çc]a\b/gi, 'conferir tudo'],
+  [/\bhip[óo]tese\s+de\s+consulta\b/gi, 'provável consulta'],
+  [/\bhip[óo]tese\s+da\s+consulta\b/gi, 'provável data da consulta'],
+  [/\b(?:para|pra)\s+entrar\s+na\s+fila\b/gi, 'para preparar'],
+  [/\bfila\s+vazia\s*(?:,|e)\s*varredura\s+(?:completa|geral)\b/gi, 'já conferi as notas e as conversas'],
+  [/\bvarredura\s+(?:completa|geral)\b/gi, 'conferência completa'],
+  [/\bvarri\s+o\s+whatsapp\b/gi, 'olhei as conversas no WhatsApp'],
+  [/\bvarremos\s+o\s+whatsapp\b/gi, 'olhamos as conversas no WhatsApp'],
+  [/\bvarri\s+a\s+agenda\b/gi, 'olhei a agenda'],
+  [/\b(?:a\s+)?fila\s+(?:local\s+)?de\s+emiss[ãa]o\s+(?:est[aá]\s+)?vazia\b/gi, 'não tem nenhuma nota pendente'],
+  [/\bfila\s+(?:local\s+)?de\s+emiss[ãa]o\b/gi, 'as notas em andamento'],
+  [/\bfila\s+vazia\b/gi, 'não tem nada pendente'],
+  [/\bnotas\s+d[oa]\s+ADN\b/gi, 'notas já emitidas'],
+  [/\bn[oa]\s+ADN\b/gi, 'nas notas já emitidas'],
+  [/\bd[oa]\s+ADN\b/gi, 'das notas já emitidas'],
+  [/\bo\s+ADN\b/gi, 'as notas já emitidas'],
+  [/\bADN\b/gi, 'notas já emitidas'],
+  [/\ba\s+agenda\s+f[ií]sica\s+n[ãa]o\s+tem\s+atendimentos\s+dispon[ií]veis\s+para\s+confer[êe]ncia(?:\s+aqui)?\b/gi, 'como sua agenda é física, não tenho acesso direto aos atendimentos'],
+];
+
 function aplicarSubstituicoes(texto: string, tabela: ReadonlyArray<[RegExp, string]>): string {
   let atual = texto;
   for (const [padrao, troca] of tabela) atual = atual.replace(padrao, troca);
   return atual;
+}
+
+export function removerFrasesJaDitasNosParciais(texto: string, parciais: readonly string[]): string {
+  if (!texto.trim() || parciais.length === 0) return texto;
+  const frasesParciais: string[] = [];
+  for (const p of parciais) {
+    for (const f of p.split(/(?<=[.!?])\s+/).map(s => s.trim()).filter(Boolean)) {
+      frasesParciais.push(f);
+    }
+  }
+  if (frasesParciais.length === 0) return texto;
+
+  const linhasSaida: string[] = [];
+  for (const linhaBruta of texto.split('\n')) {
+    const linha = linhaBruta.trim();
+    if (!linha) continue;
+    const frases = linha.split(/(?<=[.!?])\s+/).map(f => f.trim()).filter(Boolean);
+    const mantidas = frases.filter(frase => !frasesParciais.some(parcial => frasesRedundantes(parcial, frase)));
+    if (mantidas.length) linhasSaida.push(mantidas.join(' '));
+  }
+  return linhasSaida.join('\n').trim();
 }
 
 export function higienizarComunicacaoProfissional(texto: string): string {
@@ -188,6 +249,8 @@ export function higienizarComunicacaoProfissional(texto: string): string {
 
   const { protegido, restaurar } = protegerUrls(original);
   let limpo = normalizarEspacoAposPontuacao(protegido);
+  limpo = suavizarPontuacaoSintetica(limpo);
+  limpo = aplicarSubstituicoes(limpo, JARGOES_INTERNOS_CLIENTE);
   limpo = aplicarSubstituicoes(limpo, PLEONASMOS_VICIOSOS);
   limpo = aplicarSubstituicoes(limpo, GERUNDISMOS);
   limpo = aplicarSubstituicoes(limpo, MULETAS_PREENCHIMENTO);

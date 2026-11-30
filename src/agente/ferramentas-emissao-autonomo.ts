@@ -9,7 +9,14 @@ import { z } from 'zod';
 import type { ResultadoOperacaoEmissao } from '../emissao/orquestrar-emissao-conta.js';
 import type { ResultadoEmissaoLotePeriodo } from '../emissao/preparar-emissao-lote-periodo.js';
 import type { resumirCasoParaAgente } from '../emissao/chave-idempotencia-emissao.js';
+import type { NotaEmitidaAdnResumo } from '../fiscal/indice-tomadores-adn-repositorio.js';
 import type { CodigoFerramenta, FerramentaNoto } from './diagnostico.js';
+import {
+  extrairDataIsoCurta,
+  lerBooleanoFlexivel,
+  schemaBooleanoTool
+} from './regras/schemas-ferramentas-flexiveis.js';
+import { instrumentar } from './harness-eventos.js';
 
 export interface DependenciasEmissaoAutonoma {
   prepararEmissaoNota?: (entrada: {
@@ -41,7 +48,14 @@ export interface DependenciasEmissaoAutonoma {
     dataConsulta?: string | null;
     casoId?: string | null;
   }) => Promise<ResultadoOperacaoEmissao & { pagadorSalvo: { pagadorNome: string; pacienteNome: string; emitirNoCpfDe: 'paciente' | 'pagador' } }>;
-  consultarEmissoesConta?: () => Promise<Array<ReturnType<typeof resumirCasoParaAgente>>>;
+  consultarEmissoesConta?: (filtro?: { pacienteNome?: string | null }) => Promise<
+    | Array<ReturnType<typeof resumirCasoParaAgente>>
+    | {
+        casos: Array<ReturnType<typeof resumirCasoParaAgente>>;
+        notasEmitidasAdn?: readonly NotaEmitidaAdnResumo[];
+        totalNotasAdn?: number;
+      }
+  >;
 }
 
 function codigoPorResultado(r: ResultadoOperacaoEmissao): CodigoFerramenta {
@@ -62,25 +76,31 @@ export function criarFerramentasEmissaoAutonoma(
   if (deps.prepararEmissaoNota) {
     lista.push(tool({
       name: 'preparar_emissao_nota',
-      description: 'CHAME IMEDIATAMENTE sempre que o médico pedir para emitir a nota de um paciente específico (ex.: "emite a nota da Maria Silva", "faz a nota do último atendimento") — passe aprovadoAgora=true e NUNCA recuse citando a preferência automática emitirApenasComComprovante=true, pois pedido explícito do médico sempre prevalece. Busca a consulta na agenda, verifica CPF e prontidão fiscal/A1 (em homologação por padrão). Nunca diga que a nota já foi emitida na prefeitura se acao!="enfileirada" — informe exatamente o estado retornado. Não use [[RESULTADO_ACAO]].',
+      description: 'Prepara ou coloca na fila (homologação por padrão) uma emissão de UM paciente específico. Se o pesquisador ou a conversa trouxe valor combinado pelo médico/secretária, passe ESSE valor em `valorCentavos` (ele prevalece sobre o comprovante). Se o valor pago veio MENOR que o combinado na conversa sem explicação, NÃO passe aprovadoAgora=true — consulte o contratante antes. Quando o médico pediu diretamente para emitir agora com dados completos, passe aprovadoAgora=true. Nunca diga que já emitiu se acao!="enfileirada". Não use [[RESULTADO_ACAO]].',
       parameters: z.object({
         pacienteNome: z.string().trim().min(2).max(160).describe('Nome do paciente para quem a nota será preparada.'),
-        dataConsulta: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional().describe('Data da consulta YYYY-MM-DD se citada ou deduzida de referenciaTemporal.hoje.'),
+        dataConsulta: z.string().nullable().optional().describe('Data da consulta YYYY-MM-DD se citada ou deduzida de referenciaTemporal.hoje.'),
         valorCentavos: z.number().int().positive().nullable().optional().describe('Valor em centavos (ex.: R$ 350 -> 35000) se o médico informou.'),
         pacienteCpf: z.string().trim().max(20).nullable().optional().describe('CPF do paciente se o médico informou.'),
         pacienteTelefone: z.string().trim().max(25).nullable().optional().describe('Telefone do paciente se o médico informou.'),
-        aprovadoAgora: z.boolean().optional().describe('true se o médico já pediu diretamente para emitir agora.')
+        aprovadoAgora: schemaBooleanoTool().optional().describe('true se o médico já pediu diretamente para emitir agora.')
       }),
       async execute(entrada) {
-        const inicio = Date.now();
-        try {
-          const r = await deps.prepararEmissaoNota!(entrada);
-          registrar('preparar_emissao_nota', codigoPorResultado(r), inicio);
-          return r;
-        } catch {
-          registrar('preparar_emissao_nota', 'FERRAMENTA_INDISPONIVEL', inicio);
-          return { ok: false, acao: 'erro', motivo: 'EMISSAO_INDISPONIVEL' };
-        }
+        return await instrumentar('tools-emissao-fiscal', async () => {
+          const inicio = Date.now();
+          try {
+            const r = await deps.prepararEmissaoNota!({
+              ...entrada,
+              dataConsulta: extrairDataIsoCurta(entrada.dataConsulta),
+              aprovadoAgora: lerBooleanoFlexivel(entrada.aprovadoAgora)
+            });
+            registrar('preparar_emissao_nota', codigoPorResultado(r), inicio);
+            return r;
+          } catch {
+            registrar('preparar_emissao_nota', 'FERRAMENTA_INDISPONIVEL', inicio);
+            return { ok: false, acao: 'erro', motivo: 'EMISSAO_INDISPONIVEL' };
+          }
+        }, { tipo: 'ferramenta', resumirEntrada: () => ({ paciente: entrada.pacienteNome }) })();
       }
     }));
   }
@@ -90,14 +110,18 @@ export function criarFerramentasEmissaoAutonoma(
       name: 'preparar_emissao_periodo_agenda',
       description: 'CHAME IMEDIATAMENTE SEMPRE QUE O MÉDICO PEDIR PARA EMITIR AS NOTAS DE UM DIA OU PERÍODO INTEIRO (ex.: "emite as notas do dia 28 de setembro", "emite todas as notas de ontem"). Passe aprovadoAgora=true e NUNCA recuse nem pergunte de novo sobre preferências citando emitirApenasComComprovante=true — essa preferência vale só para a rotina automática, nunca para pedido explícito do médico. Lê os atendimentos do período já com CPF, telefone e valor direto da agenda, ignora consultas que já têm nota e coloca na fila (homologação) todas que estiverem prontas. Deduz dataInicio e dataFim de referenciaTemporal.hoje. Não use [[RESULTADO_ACAO]].',
       parameters: z.object({
-        dataInicio: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe('Data inicial YYYY-MM-DD deduzida do pedido (ex.: "dia 28 de setembro" -> 2026-09-28).'),
-        dataFim: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe('Data final YYYY-MM-DD (igual a dataInicio quando for um único dia).'),
-        aprovadoAgora: z.boolean().optional().describe('true quando o médico já pediu diretamente para emitir essas notas agora.')
+        dataInicio: z.string().describe('Data inicial YYYY-MM-DD deduzida do pedido (ex.: "dia 28 de setembro" -> 2026-09-28).'),
+        dataFim: z.string().describe('Data final YYYY-MM-DD (igual a dataInicio quando for um único dia).'),
+        aprovadoAgora: schemaBooleanoTool().optional().describe('true quando o médico já pediu diretamente para emitir essas notas agora.')
       }),
       async execute(entrada) {
         const inicio = Date.now();
         try {
-          const r = await deps.prepararEmissaoPeriodoAgenda!(entrada);
+          const r = await deps.prepararEmissaoPeriodoAgenda!({
+            dataInicio: extrairDataIsoCurta(entrada.dataInicio) ?? entrada.dataInicio,
+            dataFim: extrairDataIsoCurta(entrada.dataFim) ?? entrada.dataFim,
+            aprovadoAgora: lerBooleanoFlexivel(entrada.aprovadoAgora)
+          });
           const codigo: CodigoFerramenta = r.emAndamento
             ? 'AGENDA_LEITURA_INICIADA'
             : r.enfileiradas > 0
@@ -171,14 +195,47 @@ export function criarFerramentasEmissaoAutonoma(
   if (deps.consultarEmissoesConta) {
     lista.push(tool({
       name: 'consultar_emissoes_conta',
-      description: 'Lista os rascunhos pendentes, emissões na fila e notas recentes desta conta (sempre com CPF mascarado). Use quando o médico perguntar como está uma nota ou o que falta para emitir. Não use [[RESULTADO_ACAO]].',
-      parameters: z.object({}),
-      async execute() {
+      description: 'Lista APENAS a fila interna de rascunhos/emissões já abertos no Noto (NÃO lê conversas nem comprovantes no WhatsApp e NÃO consulta agenda). Para saber se há pacientes ou comprovantes pendentes de nota, use `pesquisar_contexto_whatsapp` (ou `pesquisar_contexto_agenda`). Só retorna histórico detalhado do ADN quando `pacienteNome` for informado. Não use [[RESULTADO_ACAO]].',
+      parameters: z.object({
+        pacienteNome: z.string().trim().max(160).nullable().optional().describe('Nome do paciente para filtrar notas já emitidas (opcional).')
+      }),
+      async execute(entrada) {
         const inicio = Date.now();
         try {
-          const casos = await deps.consultarEmissoesConta!();
+          const pacienteFiltro = entrada?.pacienteNome?.trim() || null;
+          const bruto = await deps.consultarEmissoesConta!(
+            pacienteFiltro ? { pacienteNome: pacienteFiltro } : undefined
+          );
           registrar('consultar_emissoes_conta', 'EMISSOES_CONSULTADAS', inicio);
-          return { ok: true, total: casos.length, casos };
+          if (Array.isArray(bruto)) {
+            return {
+              ok: true,
+              casosPendentes: bruto,
+              possuiCasosPendentes: bruto.length > 0,
+              ...(bruto.length === 0 ? {
+                escopo: 'apenas_fila_interna_noto',
+                observacao: 'Lista vazia significa apenas que não há rascunhos/emissões abertos no Noto agora; NÃO lê WhatsApp/comprovantes nem agenda.'
+              } : {})
+            };
+          }
+          if (!pacienteFiltro) {
+            return {
+              ok: true,
+              casosPendentes: bruto.casos,
+              possuiCasosPendentes: bruto.casos.length > 0,
+              ...(bruto.casos.length === 0 ? {
+                escopo: 'apenas_fila_interna_noto',
+                observacao: 'Lista vazia significa apenas que não há rascunhos/emissões abertos no Noto agora; NÃO lê WhatsApp/comprovantes nem agenda.'
+              } : {})
+            };
+          }
+          return {
+            ok: true,
+            total: bruto.casos.length,
+            casos: bruto.casos,
+            totalNotasAdn: bruto.totalNotasAdn ?? (bruto.notasEmitidasAdn?.length ?? 0),
+            notasEmitidasAdn: bruto.notasEmitidasAdn ?? []
+          };
         } catch {
           registrar('consultar_emissoes_conta', 'FERRAMENTA_INDISPONIVEL', inicio);
           return { ok: false, motivo: 'EMISSOES_INDISPONIVEIS' };

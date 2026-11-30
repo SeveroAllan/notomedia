@@ -176,7 +176,23 @@ export function montarBlocoEstadoVivo(
     }
   }
 
+  if (estado.whatsappConectado) {
+    linhas.push('WhatsApp do consultório conectado (ativo para ler comprovantes e PDFs de notas)');
+  }
+
+  const pendentes = estado.etapasPendentes?.length
+    ? estado.etapasPendentes
+    : estado.proximaEtapa !== 'pronto' ? [estado.proximaEtapa] : [];
   linhas.push(`Próxima etapa operacional: ${estado.proximaEtapa}`);
+  if (pendentes.length > 1) {
+    linhas.push(`Outras pendências que podem avançar em paralelo: ${pendentes.slice(1).join(', ')}`);
+  }
+  if (estado.acoesDisponiveisAgora?.length) {
+    linhas.push(`Já pode fazer agora (mesmo se faltar A1): ${estado.acoesDisponiveisAgora.join('; ')}`);
+  }
+  if (estado.profissionaisSemCertificado.length > 0) {
+    linhas.push('Nota operacional: sem Certificado A1 conectado ainda (precisa do A1 para emitir) — não impede ver comprovantes, importar PDFs nem combinar preferências.');
+  }
 
   linhas.push(...resumirCasosAtivos(casosEmissao));
 

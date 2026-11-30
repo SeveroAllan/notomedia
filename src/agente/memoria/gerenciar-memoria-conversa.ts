@@ -24,6 +24,7 @@ import {
   selecionarMensagensParaCompactar
 } from './regras-compactacao.js';
 import { diaReferenciaMemoria, sanitizarTextoParaMemoria } from './sanitizar-memoria.js';
+import { instrumentar } from '../harness-eventos.js';
 
 export interface ServicoMemoriaConversa {
   registrarMensagem(contaId: string, autor: AutorMemoria, texto: string, agora?: Date): Promise<boolean>;
@@ -36,8 +37,10 @@ export function criarServicoMemoriaConversa(deps: {
   repositorio: MemoriaConversaRepositorio;
   compactador?: CompactadorTextoMemoria | null;
 }): ServicoMemoriaConversa {
-  async function compactarSeNecessario(contaId: string, agora = new Date()): Promise<boolean> {
-    if (!contaId) return false;
+  // Evita duas compactações paralelas gerando resumos duplicados da mesma conta.
+  const compactacoesEmCurso = new Map<string, Promise<boolean>>();
+
+  async function executarCompactacao(contaId: string, agora: Date): Promise<boolean> {
     const diaAtual = diaReferenciaMemoria(agora);
     const pendentes = await deps.repositorio.listarNaoCompactadas(contaId, 120);
     const lote = selecionarMensagensParaCompactar(pendentes, diaAtual);
@@ -55,6 +58,18 @@ export function criarServicoMemoriaConversa(deps: {
       mensagemIds: lote.mensagens.map(m => m.id)
     });
     return true;
+  }
+
+  async function compactarSeNecessario(contaId: string, agora = new Date()): Promise<boolean> {
+    if (!contaId) return false;
+    const emCurso = compactacoesEmCurso.get(contaId);
+    if (emCurso) return emCurso;
+
+    const tarefa = executarCompactacao(contaId, agora).finally(() => {
+      compactacoesEmCurso.delete(contaId);
+    });
+    compactacoesEmCurso.set(contaId, tarefa);
+    return tarefa;
   }
 
   async function registrarMensagem(
@@ -76,25 +91,26 @@ export function criarServicoMemoriaConversa(deps: {
     return true;
   }
 
-  async function carregarContexto(
-    contaId: string,
-    agora = new Date()
-  ): Promise<ContextoMemoriaAgente> {
-    if (!contaId) return { turnosCurtoPrazo: [], resumosLongoPrazo: [] };
-    await compactarSeNecessario(contaId, agora).catch(() => false);
+  const carregarContexto = instrumentar(
+    'memoria-curto-prazo',
+    async (contaId: string, agora = new Date()): Promise<ContextoMemoriaAgente> => {
+      if (!contaId) return { turnosCurtoPrazo: [], resumosLongoPrazo: [] };
+      await compactarSeNecessario(contaId, agora).catch(() => false);
 
-    const diaAtual = diaReferenciaMemoria(agora);
-    const [recentes, resumos] = await Promise.all([
-      deps.repositorio.listarRecentesDoDiaOuJanela(contaId, diaAtual, LIMITE_MENSAGENS_CURTO_PRAZO),
-      deps.repositorio.listarResumosRecentes(contaId, MAX_RESUMOS_CONTEXTO)
-    ]);
+      const diaAtual = diaReferenciaMemoria(agora);
+      const [recentes, resumos] = await Promise.all([
+        deps.repositorio.listarRecentesDoDiaOuJanela(contaId, diaAtual, LIMITE_MENSAGENS_CURTO_PRAZO),
+        deps.repositorio.listarResumosRecentes(contaId, MAX_RESUMOS_CONTEXTO)
+      ]);
 
-    return {
-      turnosCurtoPrazo: formatarTurnosCurtoPrazo(recentes),
-      resumosLongoPrazo: formatarResumosLongoPrazo(resumos),
-      ultimaInteracaoEm: recentes.at(-1)?.criadoEm ?? null
-    };
-  }
+      return {
+        turnosCurtoPrazo: formatarTurnosCurtoPrazo(recentes),
+        resumosLongoPrazo: formatarResumosLongoPrazo(resumos),
+        ultimaInteracaoEm: recentes.at(-1)?.criadoEm ?? null
+      };
+    },
+    { resumirEntrada: contaId => ({ contaId: contaId.slice(0, 8) }) }
+  );
 
   async function buscar(entrada: EntradaBuscaMemoria): Promise<ResultadoBuscaMemoria> {
     if (!entrada.contaId) return { resumosEncontrados: [], mensagensEncontradas: [] };

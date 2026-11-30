@@ -120,3 +120,91 @@ export async function salvarPreferenciasEmissaoConta(
 
   return mapearLinha(rows[0] as LinhaPreferenciasDb | undefined);
 }
+
+export async function consultarUsaAgendaFisica(
+  pool: Pick<pg.Pool, 'query'>,
+  contaId: string
+): Promise<boolean> {
+  if (!contaId) return false;
+  try {
+    const { rows } = await pool.query(
+      `select usa_agenda_fisica
+         from public.conta_preferencias_emissao
+        where conta_id = $1
+        limit 1`,
+      [contaId]
+    );
+    return Boolean(rows[0]?.usa_agenda_fisica);
+  } catch {
+    return false;
+  }
+}
+
+export interface EstadoAgendaInicialConta {
+  readonly informada: boolean;
+  readonly usaAgendaFisica: boolean;
+  readonly nomeAgenda: string | null;
+}
+
+export async function consultarAgendaInicialConta(
+  pool: Pick<pg.Pool, 'query'>,
+  contaId: string
+): Promise<EstadoAgendaInicialConta> {
+  if (!contaId) return { informada: false, usaAgendaFisica: false, nomeAgenda: null };
+  try {
+    const { rows } = await pool.query(
+      `select usa_agenda_fisica, agenda_inicial_informada, nome_agenda_informada
+         from public.conta_preferencias_emissao
+        where conta_id = $1
+        limit 1`,
+      [contaId]
+    );
+    const linha = rows[0];
+    if (!linha) return { informada: false, usaAgendaFisica: false, nomeAgenda: null };
+    return {
+      informada: Boolean(linha.agenda_inicial_informada || linha.usa_agenda_fisica),
+      usaAgendaFisica: Boolean(linha.usa_agenda_fisica),
+      nomeAgenda: linha.nome_agenda_informada ? String(linha.nome_agenda_informada) : null
+    };
+  } catch {
+    return { informada: false, usaAgendaFisica: false, nomeAgenda: null };
+  }
+}
+
+export async function registrarEscolhaAgendaInicialConta(
+  pool: Pick<pg.Pool, 'query'>,
+  entrada: { contaId: string; usaAgendaFisica: boolean; nomeAgenda?: string | null }
+): Promise<EstadoAgendaInicialConta> {
+  if (!entrada.contaId) throw new Error('Conta não informada para salvar agenda inicial.');
+  const nome = entrada.nomeAgenda?.trim() || (entrada.usaAgendaFisica ? 'WhatsApp / Agenda física' : 'Agenda digital');
+  await pool.query(
+    `insert into public.conta_preferencias_emissao (
+       conta_id, usa_agenda_fisica, agenda_inicial_informada, nome_agenda_informada, revisao_diaria_agenda, atualizado_em
+     ) values ($1, $2, true, $3, case when $2 then false else null end, now())
+     on conflict (conta_id) do update set
+       usa_agenda_fisica = excluded.usa_agenda_fisica,
+       agenda_inicial_informada = true,
+       nome_agenda_informada = coalesce(excluded.nome_agenda_informada, public.conta_preferencias_emissao.nome_agenda_informada),
+       revisao_diaria_agenda = case
+         when excluded.usa_agenda_fisica then false
+         else public.conta_preferencias_emissao.revisao_diaria_agenda
+       end,
+       atualizado_em = now()`,
+    [entrada.contaId, entrada.usaAgendaFisica, nome]
+  );
+  return { informada: true, usaAgendaFisica: entrada.usaAgendaFisica, nomeAgenda: nome };
+}
+
+export async function registrarAgendaFisicaConta(
+  pool: Pick<pg.Pool, 'query'>,
+  contaId: string,
+  usaAgendaFisica = true
+): Promise<boolean> {
+  if (!contaId) throw new Error('Conta não informada para registrar agenda física.');
+  await registrarEscolhaAgendaInicialConta(pool, {
+    contaId,
+    usaAgendaFisica,
+    nomeAgenda: usaAgendaFisica ? 'WhatsApp / Agenda física' : null
+  });
+  return usaAgendaFisica;
+}

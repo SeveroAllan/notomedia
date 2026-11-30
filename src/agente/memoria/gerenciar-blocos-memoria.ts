@@ -11,6 +11,7 @@ import {
   type RotuloBlocoEditavelAgente
 } from './blocos-memoria-config.js';
 import type { BlocosMemoriaRepositorio } from './blocos-memoria-repositorio.js';
+import { instrumentar } from '../harness-eventos.js';
 
 export interface ServicoBlocosMemoria {
   carregarParaPrompt(contaId: string): Promise<MemoriaNucleoPrompt | null>;
@@ -28,34 +29,38 @@ export function criarServicoBlocosMemoria(deps: {
   repositorio: BlocosMemoriaRepositorio;
   obterEstadoVivo?: (contaId: string) => Promise<string>;
 }): ServicoBlocosMemoria {
-  async function carregarParaPrompt(contaId: string): Promise<MemoriaNucleoPrompt | null> {
-    if (!contaId) return null;
-    const [blocos, estadoVivoAtual] = await Promise.all([
-      deps.repositorio.listarBlocos(contaId).catch(() => []),
-      deps.obterEstadoVivo ? deps.obterEstadoVivo(contaId).catch(() => '') : Promise.resolve('')
-    ]);
+  const carregarParaPrompt = instrumentar(
+    'memoria-nucleo-sleeptime',
+    async (contaId: string): Promise<MemoriaNucleoPrompt | null> => {
+      if (!contaId) return null;
+      const [blocos, estadoVivoAtual] = await Promise.all([
+        deps.repositorio.listarBlocos(contaId).catch(() => []),
+        deps.obterEstadoVivo ? deps.obterEstadoVivo(contaId).catch(() => '') : Promise.resolve('')
+      ]);
 
-    const perfilMedico = blocos.find(b => b.rotulo === 'perfil_medico')?.conteudo ?? '';
-    const pendencias = blocos.find(b => b.rotulo === 'pendencias_e_combinados')?.conteudo ?? '';
-    const estadoVivoSalvo = blocos.find(b => b.rotulo === 'estado_vivo_consultorio')?.conteudo ?? '';
-    const estadoVivo = estadoVivoAtual || estadoVivoSalvo;
+      const perfilMedico = blocos.find(b => b.rotulo === 'perfil_medico')?.conteudo ?? '';
+      const pendencias = blocos.find(b => b.rotulo === 'pendencias_e_combinados')?.conteudo ?? '';
+      const estadoVivoSalvo = blocos.find(b => b.rotulo === 'estado_vivo_consultorio')?.conteudo ?? '';
+      const estadoVivo = estadoVivoAtual || estadoVivoSalvo;
 
-    if (estadoVivoAtual && estadoVivoAtual !== estadoVivoSalvo) {
-      void deps.repositorio.salvarBloco({
-        contaId,
-        rotulo: 'estado_vivo_consultorio',
-        conteudo: estadoVivoAtual,
-        atualizadoPor: 'sistema'
-      }).catch(() => null);
-    }
+      if (estadoVivoAtual && estadoVivoAtual !== estadoVivoSalvo) {
+        void deps.repositorio.salvarBloco({
+          contaId,
+          rotulo: 'estado_vivo_consultorio',
+          conteudo: estadoVivoAtual,
+          atualizadoPor: 'sistema'
+        }).catch(() => null);
+      }
 
-    if (!perfilMedico && !estadoVivo && !pendencias) return null;
-    return {
-      perfil_medico: perfilMedico,
-      estado_vivo_consultorio: estadoVivo,
-      pendencias_e_combinados: pendencias
-    };
-  }
+      if (!perfilMedico && !estadoVivo && !pendencias) return null;
+      return {
+        perfil_medico: perfilMedico,
+        estado_vivo_consultorio: estadoVivo,
+        pendencias_e_combinados: pendencias
+      };
+    },
+    { resumirEntrada: contaId => ({ contaId: contaId.slice(0, 8) }) }
+  );
 
   async function atualizarPeloAgente(
     contaId: string,

@@ -21,17 +21,25 @@ import {
   notificarXmlSalvoEProximoPasso,
   type PortaEnvioOrquestracao
 } from './agente/orquestrar-pos-cofre.js';
-import { salvarPreferenciasEmissaoConta } from './conta/preferencias-emissao-repositorio.js';
+import { registrarAgendaFisicaConta, salvarPreferenciasEmissaoConta } from './conta/preferencias-emissao-repositorio.js';
+import { executarImportacaoPdfsConta } from './emissao/executar-importacao-pdfs-conta.js';
+import { executarBuscaDadosPacienteWhatsappConta } from './emissao/executar-busca-dados-paciente-conta.js';
+import { executarVerificacaoComprovantesConta } from './emissao/executar-verificacao-comprovantes-conta.js';
 import { criarCompactadorMemoriaOpenAi } from './agente/memoria/compactador-openai.js';
 import { criarServicoMemoriaConversa } from './agente/memoria/gerenciar-memoria-conversa.js';
 import { PostgresMemoriaRepositorio } from './agente/memoria/postgres-memoria-repositorio.js';
 import { criarFonteBuscaOpenSerp, descobrirUrlAgendaOnline } from './agenda/descobrir-url-agenda-online.js';
 import { criarConsultorAgendaConta } from './agenda/consultar-agenda-conta.js';
 import { calcularJanelaDiasConsulta } from './agenda/filtrar-atendimentos-agenda.js';
-import { criarTranscritorAudioOpenAi } from './midia/transcrever-audio-openai.js';
-import { criarLeitorComprovanteOpenAi } from './midia/ler-comprovante-openai.js';
+import { criarTranscritorAudioOpenAi, resolverConfigTranscritorAudioEnv } from './midia/transcrever-audio-openai.js';
+import { criarLeitorComprovanteOpenAi, resolverConfigLeitorComprovanteEnv } from './midia/ler-comprovante-openai.js';
 import { montarInfraEmissaoConta } from './emissao/montar-emissao-conta-infra.js';
-import { iniciarWorkerCasosEmissao } from './emissao/worker-casos-emissao.js';
+import { listarNotasEmitidasAdnConta } from './fiscal/indice-tomadores-adn-repositorio.js';
+import { buscarDataConsultaNaConversaWhatsapp } from './whatsapp/buscar-data-consulta-conversa-whatsapp.js';
+import {
+  ehIndisponibilidadeGlobalSefin,
+  iniciarWorkerCasosEmissao
+} from './emissao/worker-casos-emissao.js';
 import { PostgresEmissorDpsService } from './io/fiscal/postgres-emissor-dps-service.js';
 import { SefinNacionalClient } from './io/fiscal/sefin-nacional-client.js';
 import {
@@ -45,11 +53,26 @@ import { enviarBoasVindasAposPareamento } from './agente/boas-vindas-pareamento.
 import { gerarVariantesTelefoneBrasileiro } from './whatsapp/variantes-telefone-brasileiro.js';
 import { separarBaloes } from './agente/baloes.js';
 import { criarFiltroSaidaHumano } from './agente/filtro-saida-humano.js';
+import { extrairCasosDeDossie } from './agente/memoria/casos-operacionais-regras.js';
+import { PostgresCasosOperacionaisRepositorio } from './agente/memoria/casos-operacionais-repositorio.js';
+import {
+  ATRASO_FOLLOWUP_ASSUNTO_MIN,
+  normalizarChaveAssunto,
+  selecionarAssuntoParaAgendarFollowUp
+} from './agente/memoria/assuntos-conversa-regras.js';
+import { PostgresAssuntosConversaRepositorio } from './agente/memoria/assuntos-conversa-repositorio.js';
+import { calcularProximoHorarioExecucaoMs } from './agente/regras/normalizar-acao-agendada.js';
 import { montarBlocoEstadoVivo } from './agente/memoria/blocos-memoria-config.js';
 import { PostgresBlocosMemoriaRepositorio } from './agente/memoria/blocos-memoria-repositorio.js';
 import { criarServicoBlocosMemoria } from './agente/memoria/gerenciar-blocos-memoria.js';
 import { criarConsolidadorBlocosOpenAi, criarConsolidadorSleepTime } from './agente/memoria/sleep-time-consolidacao.js';
 import { criarMotorRotinaProativa } from './agente/rotina-proativa-worker.js';
+import { criarOrquestradorInvestigacaoConta } from './agente/orquestrar-investigacao-conta.js';
+import { criarRepositorioPrintsTemporarios } from './agente/repositorio-prints-temporarios.js';
+import { despertarOrquestradorComDossie } from './agente/despertar-orquestrador-pesquisa.js';
+import { montarPesquisaSubagentesParaConta } from './agente/montar-pesquisa-subagentes-conta.js';
+import type { DependenciasOnboardingAutonomo } from './agente/ferramentas-onboarding-autonomo.js';
+import type { ChaveMensagemCaso } from './emissao/caso-emissao-repositorio.js';
 import {persistirDescobertaComprovada,persistirDescobertaAindaPendente} from './agente/descoberta-autenticada.js';
 import { profissionaisIdentificados, descobrirProfissionaisDoFiltroAmplimed } from './agenda/profissionais-agenda.js';
 import { confirmarMedicosDaConta } from './conta/medicos-conta.js';
@@ -87,6 +110,10 @@ import { SupabaseAuthAdminService } from './io/supabase/supabase-auth-admin-serv
 
 import { solicitarOtp } from './otp/solicitar-otp.js';
 import { autenticarComOtp } from './auth/autenticar-com-otp.js';
+import { listarTelefonesContatosAtuais, telefoneEstaNosContatosAtuais } from './conta/contatos-autorizados-postgres.js';
+import { PostgresAcoesAgendadasRepositorio } from './agente/acoes-agendadas-repositorio.js';
+import { criarDependenciasAgendaAutonomaConta } from './agente/criar-dependencias-agenda-autonoma.js';
+import { criarWorkerAcoesAgendadas } from './agente/worker-acoes-agendadas.js';
 import { completarNvidia, completarOpenAi } from './io/nvidia/chat-client.js';
 
 import { processarOnboardingXml } from './onboarding/fluxos/processar-onboarding-xml.js';
@@ -94,9 +121,14 @@ import { ErroAdocaoReferencia } from './onboarding/io/confirmar-politica-emissao
 import { confirmarParametrosFiscais } from './onboarding/fluxos/confirmar-parametros-fiscais.js';
 import { adotarReferenciaConsentida, versaoConsentimentoFiscal } from './onboarding/fluxos/consentimento-fiscal.js';
 import { salvarCertificadoMedico } from './onboarding/fluxos/salvar-certificado-medico.js';
+import { criarServicoCadastroDiretoWhatsapp } from './onboarding/fluxos/cadastro-direto-whatsapp.js';
+import { PostgresCadastroDiretoRepositorio } from './io/postgres/postgres-cadastro-direto-repositorio.js';
 import { conectarInstanciaWhatsappMedico } from './onboarding/io/conectar-instancia-whatsapp-medico.js';
 import { consultarStatusInstanciaWhatsapp } from './onboarding/io/consultar-status-instancia-whatsapp.js';
+import { registrarAgendaInicialPorMedico } from './onboarding/io/conectar-canal-whatsapp-conta.js';
 import { consultarStatusOnboarding } from './onboarding/io/consultar-status-onboarding.js';
+import { criarRoteadorCanalWhatsapp } from './whatsapp/roteador-canal-whatsapp.js';
+import { criarGerenciadorSessoesWhatsappWeb } from './whatsapp-web/gerenciador-sessoes-whatsapp-web.js';
 import { salvarPerfilProfissional, ErroPerfilProfissional } from './io/postgres/salvar-perfil-profissional.js';
 import { salvarPreferenciasMedico } from './conta/salvar-preferencias-medico.js';
 import { ZodError } from 'zod';
@@ -435,11 +467,25 @@ export function criarAppExpress(opcoes: { enviadorOtpEmail?: EnviarOtpEmail } = 
   // A instância de emissão/pacientes não é encaminhada para o agente.
   const boasVindasInstancia = async (nomeInstancia: string) => {
     // O piloto não pode reutilizar o canal de pacientes nem alcançar outros números.
-    if (config.notoPilotoRestrito !== true || !config.notoAgentAtivo || !config.notoAgentEnvioAtivo ||
-        config.envioRealAllowlist?.length !== 1 ||
+    if (!config.notoAgentAtivo || !config.notoAgentEnvioAtivo ||
         config.evolutionAssistantInstanceName === config.evolutionOfficialInstanceName) return;
+    const pilotoRestrito = config.notoPilotoRestrito === true;
+    const allowlistConfig = config.envioRealAllowlist ?? [];
+    if (pilotoRestrito && allowlistConfig.length !== 1) return;
+    const modoAutorizacao = pilotoRestrito
+      ? 'piloto_unico'
+      : config.notoCadastroAberto === true
+        ? 'aberto'
+        : 'allowlist';
+    const allowlist = modoAutorizacao === 'allowlist' && allowlistConfig.length === 0
+      ? await listarTelefonesContatosAtuais(pool)
+      : allowlistConfig;
     await enviarBoasVindasAposPareamento({
-      pool, ativo: true, nomeInstancia, allowlist: config.envioRealAllowlist,
+      pool,
+      ativo: true,
+      nomeInstancia,
+      allowlist,
+      modoAutorizacao,
       enviar: async (telefone, texto) => {
         for (const balao of separarBaloes(texto)) {
           if (!await transporteAgente.enviarTexto({ instanciaNome: config.evolutionAssistantInstanceName, contatoTelefone: telefone, texto: balao }).then(r => r.sucesso)) return false;
@@ -455,6 +501,24 @@ export function criarAppExpress(opcoes: { enviadorOtpEmail?: EnviarOtpEmail } = 
     createHmac('sha256', chaveRevisaoPareamento).update(instancia + ':' + codigo.replace(/-/g, '').toUpperCase()).digest('hex');
 
   let infraEmissaoConta: ReturnType<typeof montarInfraEmissaoConta> | undefined;
+  const diretorioPerfisWhatsappWeb = process.env['WHATSAPP_WEB_PERFIS_DIR']?.trim()
+    || (process.env['COFRE_DIRETORIO']?.trim()
+      ? join(process.env['COFRE_DIRETORIO'].trim(), '..', 'whatsapp-web')
+      : join(process.cwd(), 'data', 'whatsapp-web'));
+  const gerenciadorWhatsappWeb = criarGerenciadorSessoesWhatsappWeb({
+    pool,
+    diretorioPerfis: diretorioPerfisWhatsappWeb,
+    headless: true,
+    aoConectar: nomeInstancia => boasVindasInstancia(nomeInstancia),
+    ...(config.notoPilotoRestrito !== true ? {
+      aoReceberMensagemPaciente: msg => infraEmissaoConta?.tratarMensagemPacienteConsultorio(msg) ?? Promise.resolve()
+    } : {})
+  });
+  app.locals.encerrarWhatsappWeb = () => gerenciadorWhatsappWeb.encerrarTodas();
+  const canalClinica = criarRoteadorCanalWhatsapp({
+    evolution: evolutionClient,
+    whatsappWeb: gerenciadorWhatsappWeb
+  });
   // Canal independente: mensagens do WhatsApp pareado jamais acionam o agente.
   app.use('/webhook/evolution/pareamento', criarRouterWebhookPareamento({
     pool, segredo: config.evolutionWebhookSecret,
@@ -551,9 +615,41 @@ export function criarAppExpress(opcoes: { enviadorOtpEmail?: EnviarOtpEmail } = 
         console.info('NOTO_AGENT_TRABALHO',JSON.stringify({codigo,duracaoMs,tipo}))
     }) : {parar:async()=>{}};
   let proximoLogSemNumeroPn = 0;
+  const configMidiaLlmServer = resolverConfigLeitorComprovanteEnv({
+    OPENAI_API_KEY: config.openaiApiKey,
+    NOTO_LLM_BASE_URL: config.notoLlmBaseUrl,
+    NOTO_LLM_API_KEY: config.notoLlmApiKey,
+    NOTO_PESQUISA_API_KEY: config.notoPesquisaApiKey,
+    NVIDIA_API_KEY: config.nvidiaApiKey,
+    NOTO_LLM_TEXTO_MODEL: config.notoLlmTextoModel,
+    OPENAI_TEXTO_MODEL: config.openaiTextoModel,
+    NOTO_LLM_VISAO_MODEL: config.notoLlmVisaoModel,
+    OPENAI_VISAO_MODEL: config.openaiVisaoModel,
+    OPENAI_PESQUISA_MODEL: config.notoLlmPesquisaModel
+  });
+  const configAudioLlmServer = resolverConfigTranscritorAudioEnv({
+    OPENAI_API_KEY: config.openaiApiKey,
+    NOTO_LLM_BASE_URL: config.notoLlmBaseUrl,
+    NOTO_LLM_API_KEY: config.notoLlmApiKey,
+    NOTO_PESQUISA_API_KEY: config.notoPesquisaApiKey,
+    NOTO_AUDIO_BASE_URL: config.notoAudioBaseUrl,
+    NOTO_AUDIO_API_KEY: config.notoAudioApiKey,
+    NOTO_AUDIO_MODEL: config.notoAudioModel
+  });
+  const chaveLlmServer = configMidiaLlmServer?.apiKey || config.openaiApiKey || '';
+  const baseUrlLlmServer = config.notoLlmBaseUrl;
+  const modeloTextoServer = config.notoLlmTextoModel || config.openaiTextoModel || 'gpt-6-luna';
+  const modeloPesquisaServer = config.notoLlmPesquisaModel || modeloTextoServer;
+
   const memoriaConversaAgente = criarServicoMemoriaConversa({
     repositorio: new PostgresMemoriaRepositorio(pool),
-    compactador: config.openaiApiKey ? criarCompactadorMemoriaOpenAi(config.openaiApiKey, config.openaiTextoModel || 'gpt-4.1-mini') : null
+    compactador: chaveLlmServer
+      ? criarCompactadorMemoriaOpenAi(
+          chaveLlmServer,
+          configMidiaLlmServer?.modeloTexto || 'gpt-4.1-mini',
+          baseUrlLlmServer ? { baseURL: baseUrlLlmServer } : undefined
+        )
+      : null
   });
   const consultarAgendaConta = criarConsultorAgendaConta({
     obterAgendaConectada: async contaId => {
@@ -574,8 +670,20 @@ export function criarAppExpress(opcoes: { enviadorOtpEmail?: EnviarOtpEmail } = 
       };
     }
   });
-  const transcritorAudio = config.openaiApiKey ? criarTranscritorAudioOpenAi(config.openaiApiKey) : null;
-  const leitorComprovante = config.openaiApiKey ? criarLeitorComprovanteOpenAi(config.openaiApiKey, config.openaiTextoModel || 'gpt-4.1-mini') : null;
+  const transcritorAudio = configAudioLlmServer
+    ? criarTranscritorAudioOpenAi(
+        configAudioLlmServer.apiKey,
+        configAudioLlmServer.modelo,
+        configAudioLlmServer.baseURL ? { baseURL: configAudioLlmServer.baseURL } : undefined
+      )
+    : null;
+  const leitorComprovante = configMidiaLlmServer
+    ? criarLeitorComprovanteOpenAi(configMidiaLlmServer.apiKey, configMidiaLlmServer.modeloTexto, {
+        ...(configMidiaLlmServer.baseURL ? { baseURL: configMidiaLlmServer.baseURL } : {}),
+        modeloVisao: configMidiaLlmServer.modeloVisao
+      })
+    : null;
+  let orquestradorInvestigacaoServer: ReturnType<typeof criarOrquestradorInvestigacaoConta> | null = null;
   infraEmissaoConta = montarInfraEmissaoConta({
     pool,
     chaveCriptografia: config.encryptionKey,
@@ -630,11 +738,11 @@ export function criarAppExpress(opcoes: { enviadorOtpEmail?: EnviarOtpEmail } = 
       return r.sucesso;
     },
     enviarTextoConsultorio: async (instancia, telPaciente, texto) => {
-      const r = await evolutionClient.enviarTexto({ instanciaNome: instancia, contatoTelefone: telPaciente, texto });
+      const r = await canalClinica.enviarTexto({ instanciaNome: instancia, contatoTelefone: telPaciente, texto });
       return r.sucesso;
     },
     enviarPdfConsultorio: async (instancia, telPaciente, pdfBase64, nomeArquivo, legenda) => {
-      const r = await evolutionClient.enviarPdf({
+      const r = await canalClinica.enviarPdf({
         instanciaNome: instancia,
         contatoTelefone: telPaciente,
         pdfPathOuUrl: `data:application/pdf;base64,${pdfBase64}`,
@@ -644,10 +752,30 @@ export function criarAppExpress(opcoes: { enviadorOtpEmail?: EnviarOtpEmail } = 
       return r.sucesso;
     },
     reagirMensagemMedico: (chave, emoji) => transporteAgente.reagirMensagem(config.evolutionAssistantInstanceName, chave, emoji),
-    baixarMidia: (inst, msgId) => evolutionClient.obterBase64MensagemMidia(inst, msgId),
-    lerComprovante: leitorComprovante ? midia => leitorComprovante.ler(midia) : undefined
+    buscarDataConsultaConversa: entrada => buscarDataConsultaNaConversaWhatsapp(canalClinica, entrada),
+    buscarDadosPacienteConversa: entrada => executarBuscaDadosPacienteWhatsappConta({
+      pool,
+      evolution: canalClinica,
+      chaveCriptografia: config.encryptionKey,
+      pepper: config.appPepper,
+      supabase: authAdminService.supabaseClient,
+      adnClient: adnNfseClient
+    }, { ...entrada, incluirCpfInterno: true }),
+    baixarMidia: (inst, msgId) => canalClinica.obterBase64MensagemMidia(inst, msgId),
+    lerComprovante: leitorComprovante ? midia => leitorComprovante.ler(midia) : undefined,
+    investigarComprovanteSemAgenda: async e => {
+      await orquestradorInvestigacaoServer?.enfileirarInvestigacao({
+        contaId: e.contaId,
+        gatilho: 'webhook_midia',
+        remoteJidPaciente: e.remoteJid ?? null,
+        nomeBusca: e.nomePagador ?? null
+      });
+    }
   });
   const filtroSaidaAgente = criarFiltroSaidaHumano({ janelaDedupMs: 120_000 });
+  const casosOperacionaisServerRepo = new PostgresCasosOperacionaisRepositorio(pool);
+  const assuntosConversaServerRepo = new PostgresAssuntosConversaRepositorio(pool);
+  const acoesAgendadasServerRepo = new PostgresAcoesAgendadasRepositorio(pool);
   const blocosMemoriaRepo = new PostgresBlocosMemoriaRepositorio(pool);
   const obterEstadoVivoConta = async (contaId: string) => {
     const [estado, casos] = await Promise.all([
@@ -670,11 +798,252 @@ export function criarAppExpress(opcoes: { enviadorOtpEmail?: EnviarOtpEmail } = 
     memoriaConversa: memoriaConversaAgente,
     obterEstadoVivo: obterEstadoVivoConta,
     // No piloto restrito, nunca fazer chamada paga fora do ledger de orçamento.
-    consolidadorIa: config.notoPilotoRestrito !== true && config.openaiApiKey
-      ? criarConsolidadorBlocosOpenAi(config.openaiApiKey, config.openaiTextoModel || 'gpt-4.1-mini')
+    consolidadorIa: config.notoPilotoRestrito !== true && chaveLlmServer
+      ? criarConsolidadorBlocosOpenAi(
+          chaveLlmServer,
+          configMidiaLlmServer?.modeloTexto || 'gpt-4.1-mini',
+          baseUrlLlmServer ? { baseURL: baseUrlLlmServer } : undefined
+        )
       : null
   });
+  const criarOnboardingAutonomoServer = (
+    cId: string,
+    tel: string,
+    chMsg?: ChaveMensagemCaso | null
+  ): DependenciasOnboardingAutonomo => ({
+    consultarEstadoConta: () => consultarEstadoProntidaoConta({
+      pool,
+      contaId: cId,
+      consultarAgendasPadrao: () => cofres.statusAgendas(cofreIdDaConta(cId)),
+      consultarAgendaGenerica: () => consultarAgendaGenericaDaConta(cId)
+    }),
+    descobrirUrlAgendaOnline: nomeAgenda => descobrirUrlAgendaOnline(nomeAgenda, { fonteBusca: fonteBuscaAgenda }),
+    enviarLinkAgendaQualquer: async entrada => {
+      if (entrada.provedor === 'tribemd' || entrada.provedor === 'amplimed') {
+        const r = await cofres.solicitarLinkConta(cId, entrada.provedor, tel, { apenasUrl: true });
+        return { ok: Boolean(r.ok && r.motivo === 'enviado'), motivo: String(r.motivo ?? '') };
+      }
+      if (!cofres.linksOnboarding) return { ok: false, motivo: 'COFRE_INDISPONIVEL' };
+      return cofres.linksOnboarding.criarLinkAgendaAdaptativa({
+        contaId: cId,
+        provedor: entrada.provedor,
+        nomeAgenda: entrada.nomeAgenda,
+        urlPortal: entrada.urlPortal,
+        telefone: tel
+      });
+    },
+    enviarLinkCadastroProfissionais: () =>
+      cofres.linksOnboarding
+        ? cofres.linksOnboarding.criarLinkCadastroProfissionais({ contaId: cId, telefone: tel })
+        : Promise.resolve({ ok: false, motivo: 'COFRE_INDISPONIVEL' }),
+    enviarLinkCertificadoIndividual: medicoId =>
+      cofres.linksOnboarding
+        ? cofres.linksOnboarding.criarLinkCertificadoProfissional({ contaId: cId, medicoId, telefone: tel })
+        : Promise.resolve({ ok: false, motivo: 'COFRE_INDISPONIVEL' }),
+    enviarLinkXmlIndividual: medicoId =>
+      cofres.linksOnboarding
+        ? cofres.linksOnboarding.criarLinkXmlProfissional({ contaId: cId, medicoId, telefone: tel })
+        : Promise.resolve({ ok: false, motivo: 'COFRE_INDISPONIVEL' }),
+    reconsultarDadosFiscaisCertificado: medicoId => reconsultarFiscalPeloCertificadoSalvo(depsCertificadoCofre, { contaId: cId, medicoId }),
+    salvarPreferenciasEmissao: (atualizacao, falaMedico) => salvarPreferenciasEmissaoConta(pool, cId, atualizacao, falaMedico),
+    registrarAgendaFisica: async () => {
+      await registrarAgendaFisicaConta(pool, cId, true);
+      return { ok: true };
+    },
+    importarPacientesPdfsWhatsapp: () => executarImportacaoPdfsConta({
+      pool,
+      evolution: canalClinica,
+      chaveCriptografia: config.encryptionKey,
+      pepper: config.appPepper
+    }, cId),
+    ...(leitorComprovante ? {
+      verificarComprovantesWhatsapp: (entrada?: { dias?: number }) => executarVerificacaoComprovantesConta({
+        pool,
+        evolution: canalClinica,
+        lerComprovante: midia => leitorComprovante.ler(midia),
+        chaveCriptografia: config.encryptionKey,
+        pepper: config.appPepper,
+        supabase: authAdminService.supabaseClient,
+        adnClient: adnNfseClient,
+        obterAtendimentosAgenda: async (idConta, inicioIso, fimIso) => {
+          const r = await consultarAgendaConta({ contaId: idConta, filtro: { dataInicio: inicioIso, dataFim: fimIso } });
+          return r.ok && !r.emAndamento ? r.resumo.atendimentos : [];
+        }
+      }, {
+        contaId: cId,
+        dias: entrada?.dias,
+        aoConcluirAssincrono: async (texto, sucesso) => {
+          for (const balao of separarBaloes(texto)) {
+            await enviarWhatsappAssistente(tel, balao);
+          }
+          await memoriaConversaAgente.registrarMensagem(cId, 'noto', texto).catch(() => false);
+          if (sucesso && chMsg) {
+            await transporteAgente.reagirMensagem(config.evolutionAssistantInstanceName, chMsg, '✅').catch(() => false);
+          }
+        }
+      })
+    } : {}),
+    buscarDadosPacienteWhatsapp: entrada => executarBuscaDadosPacienteWhatsappConta({
+      pool,
+      evolution: canalClinica,
+      chaveCriptografia: config.encryptionKey,
+      pepper: config.appPepper,
+      supabase: authAdminService.supabaseClient,
+      adnClient: adnNfseClient
+    }, { contaId: cId, ...entrada }),
+    buscarMemoriaConversa: entrada => memoriaConversaAgente.buscar({ contaId: cId, ...entrada }),
+    atualizarMemoriaNucleo: entrada => blocosMemoriaAgente.atualizarPeloAgente(cId, entrada),
+    atualizarCasoOperacional: async entrada => {
+      const salvo = await casosOperacionaisServerRepo.transicionarEstado({ contaId: cId, ...entrada });
+      return { ok: Boolean(salvo), estado: salvo?.estado ?? entrada.estado };
+    },
+    atualizarAssuntoConversa: async entrada => {
+      const salvo = await assuntosConversaServerRepo.registrarOuAtualizar({ contaId: cId, ...entrada });
+      return { ok: Boolean(salvo), estado: salvo?.estado ?? entrada.estado };
+    },
+    consultarAgendaAtendimentos: filtro => consultarAgendaConta({
+      contaId: cId,
+      filtro,
+      aoConcluirAssincrono: async (texto, sucesso) => {
+        for (const balao of separarBaloes(texto)) {
+          await enviarWhatsappAssistente(tel, balao);
+        }
+        await memoriaConversaAgente.registrarMensagem(cId, 'noto', texto).catch(() => false);
+        if (sucesso && chMsg) {
+          await transporteAgente.reagirMensagem(config.evolutionAssistantInstanceName, chMsg, '✅').catch(() => false);
+        }
+      }
+    }),
+    ...(config.notoPilotoRestrito !== true && infraEmissaoConta ? {
+      prepararEmissaoNota: entrada => infraEmissaoConta!.orquestrador.prepararEmissaoPeloMedico({
+        contaId: cId,
+        ...entrada,
+        chaveMensagemMedico: chMsg ?? null
+      }),
+      prepararEmissaoPeriodoAgenda: entrada => infraEmissaoConta!.prepararEmissaoPeriodoComEspera({
+        contaId: cId,
+        telefoneMedico: tel,
+        ...entrada,
+        chaveMensagemMedico: chMsg ?? null
+      }),
+      confirmarOuCancelarEmissao: entrada => infraEmissaoConta!.orquestrador.confirmarOuCancelarEmissao({ contaId: cId, ...entrada }),
+      vincularPagadorSecundario: entrada => infraEmissaoConta!.orquestrador.vincularPagadorSecundario({ contaId: cId, ...entrada }),
+      consultarEmissoesConta: async filtro => {
+        const [casos, adn] = await Promise.all([
+          infraEmissaoConta!.orquestrador.consultarEmissoesConta(cId),
+          listarNotasEmitidasAdnConta(pool, {
+            contaId: cId,
+            nomeBusca: filtro?.pacienteNome ?? null,
+            limite: 10
+          }).catch(() => ({ totalNotasIndexadas: 0, notas: [] }))
+        ]);
+        return {
+          casos,
+          notasEmitidasAdn: adn.notas,
+          totalNotasAdn: adn.totalNotasIndexadas
+        };
+      }
+    } : {}),
+    ...(config.notoPilotoRestrito !== true && chaveLlmServer && orquestradorInvestigacaoServer ? {
+      pesquisaSubagentes: montarPesquisaSubagentesParaConta({
+        contaId: cId,
+        telefoneContratante: tel,
+        apiKey: chaveLlmServer,
+        modeloPesquisador: modeloPesquisaServer,
+        orquestradorInvestigacao: orquestradorInvestigacaoServer,
+        consultarEstadoConta: () => consultarEstadoProntidaoConta({
+          pool, contaId: cId,
+          consultarAgendasPadrao: () => cofres.statusAgendas(cofreIdDaConta(cId)),
+          consultarAgendaGenerica: () => consultarAgendaGenericaDaConta(cId)
+        }),
+        consultarAgendaAtendimentos: filtro => consultarAgendaConta({ contaId: cId, filtro }),
+        consultarEmissoesConta: () => infraEmissaoConta!.orquestrador.consultarEmissoesConta(cId),
+        aoRegistrarDossieOperacional: async dossie => {
+          for (const caso of extrairCasosDeDossie(dossie)) {
+            await casosOperacionaisServerRepo.registrarOuAtualizar({
+              contaId: cId,
+              pacienteNome: caso.pacienteNome,
+              estado: caso.estadoSugerido,
+              resumoAtual: caso.resumoAtual,
+              novasEvidencias: caso.evidencias
+            }).catch(() => undefined);
+          }
+        }
+      })
+    } : {}),
+    enviarPrintParaUsuario: async ({ printId, legenda }) => {
+      const reg = repositorioPrintsServer.obter({ contaId: cId, printId });
+      if (!reg) return { ok: false, motivo: 'PRINT_NAO_ENCONTRADO_OU_EXPIRADO' };
+      const r = await filtroSaidaAgente.enfileirarEnvio(tel, () => transporteAgente.enviarImagem({
+        instanciaNome: config.evolutionAssistantInstanceName,
+        contatoTelefone: tel,
+        imagemBase64: reg.base64Jpeg,
+        legenda: legenda || reg.legendaSugerida
+      }));
+      if (r.sucesso) await memoriaConversaAgente.registrarMensagem(cId, 'noto', `[Print enviado: ${legenda || reg.legendaSugerida}]`).catch(() => false);
+      return r.sucesso ? { ok: true } : { ok: false, motivo: r.erro ?? 'FALHA_ENVIO_IMAGEM' };
+    },
+    ...criarDependenciasAgendaAutonomaConta({ pool, contaId: cId, telefoneContratante: tel }),
+    cancelarPesquisaAtiva: motivo => orquestradorInvestigacaoServer?.cancelarPesquisaAtiva(cId, motivo) ?? false
+  });
+
+  const repositorioPrintsServer = criarRepositorioPrintsTemporarios();
+
   if (process.env.NODE_ENV !== 'test' && config.workerEmbutidoAtivo !== false && config.notoPilotoRestrito !== true) {
+    orquestradorInvestigacaoServer = criarOrquestradorInvestigacaoConta({
+      pool,
+      evolution: canalClinica,
+      lerComprovante: leitorComprovante ? midia => leitorComprovante.ler(midia) : null,
+      obterNavegadorWweb: (instancia, extrairTextoPdfFn) => gerenciadorWhatsappWeb.criarPortaAgente!(instancia, {
+        lerComprovante: leitorComprovante ? midia => leitorComprovante.ler(midia) : null,
+        extrairTextoPdf: extrairTextoPdfFn
+      }),
+      salvarPrintTemporario: dados => repositorioPrintsServer.salvar(dados),
+      chaveCriptografia: config.encryptionKey,
+      pepper: config.appPepper,
+      supabase: authAdminService.supabaseClient,
+      adnClient: adnNfseClient,
+      obterAtendimentosAgenda: async (idConta, inicioIso, fimIso) => {
+        const r = await consultarAgendaConta({ contaId: idConta, filtro: { dataInicio: inicioIso, dataFim: fimIso } });
+        return r.ok && !r.emAndamento ? r.resumo.atendimentos : [];
+      },
+      apiKey: chaveLlmServer,
+      modeloPesquisador: modeloPesquisaServer,
+      aoConcluirParaOrquestrador: res => despertarOrquestradorComDossie({
+        pool,
+        painelUrl: config.appPublicOrigin ?? '',
+        apiKey: chaveLlmServer,
+        modeloNome: modeloTextoServer,
+        carregarContextoMemoria: contaId => memoriaConversaAgente.carregarContexto(contaId),
+        carregarMemoriaNucleo: contaId => blocosMemoriaAgente.carregarParaPrompt(contaId),
+        consultarStatusAgendas: contaId => cofres.statusAgendas(cofreIdDaConta(contaId)),
+        criarOnboardingAutonomo: (contaId, tel) => criarOnboardingAutonomoServer(contaId, tel, null),
+        registrarMensagemSaida: async (contaId, texto) => {
+          await memoriaConversaAgente.registrarMensagem(contaId, 'noto', texto);
+        },
+        enviarWhatsappContratante: async (_contaId, tel, texto) => {
+          const baloes = separarBaloes(texto);
+          if (baloes.length === 0) return false;
+          return filtroSaidaAgente.enfileirarEnvio(tel, async () => {
+            void transporteAgente.enviarPresenca(config.evolutionAssistantInstanceName, tel, 'composing').catch(() => false);
+            await new Promise(r => setTimeout(r, 400));
+            try {
+              for (let i = 0; i < baloes.length; i++) {
+                if (i > 0) {
+                  void transporteAgente.enviarPresenca(config.evolutionAssistantInstanceName, tel, 'composing').catch(() => false);
+                  await new Promise(r => setTimeout(r, 350));
+                }
+                if (!(await enviarWhatsappAssistente(tel, baloes[i]!))) return false;
+              }
+              return true;
+            } finally {
+              void transporteAgente.enviarPresenca(config.evolutionAssistantInstanceName, tel, 'paused').catch(() => false);
+            }
+          });
+        }
+      }, res)
+    });
+    orquestradorInvestigacaoServer.iniciarWorker();
     const emissorCasos = new PostgresEmissorDpsService(
       pool, config.encryptionKey, undefined, undefined, authAdminService.supabaseClient, new SefinNacionalClient(), false, true, false, false, 'homologacao'
     );
@@ -685,12 +1054,15 @@ export function criarAppExpress(opcoes: { enviadorOtpEmail?: EnviarOtpEmail } = 
       permitirProducao: false,
       aoAutorizarNota: entrada => infraEmissaoConta!.orquestrador.entregarNotaAutorizada(entrada),
       aoFalharEmissao: async falha => {
+        if (ehIndisponibilidadeGlobalSefin(falha.codigoErro)) {
+          console.warn(`[Emissão] Instabilidade transitória (${falha.codigoErro}) mantida em monitoramento silencioso.`);
+          return;
+        }
         const ctx = await infraEmissaoConta!.obterContextoConta(falha.contaId);
         if (!ctx.telefoneMedico) return;
         const erroConta = [
           'PARAMETROS_FISCAIS_PENDENTES', 'PERFIL_FISCAL_INCOMPLETO',
-          'CERTIFICADO_AUSENTE', 'AMBIENTE_FISCAL_BLOQUEADO',
-          'SEFIN_TIMEOUT', 'SEFIN_INDISPONIVEL', 'SEFIN_HTTP_403_IIS'
+          'CERTIFICADO_AUSENTE', 'AMBIENTE_FISCAL_BLOQUEADO'
         ].includes(falha.codigoErro ?? '');
         const cat = erroConta ? `erro_fiscal_conta:${falha.codigoErro}` : `erro_nota:${falha.casoId}`;
         if (filtroSaidaAgente.deveSuprimirRepeticao(ctx.telefoneMedico, falha.mensagemHumana, cat)) return;
@@ -740,14 +1112,114 @@ export function criarAppExpress(opcoes: { enviadorOtpEmail?: EnviarOtpEmail } = 
         return [];
       },
       prepararEmissaoProativa: entrada => infraEmissaoConta!.orquestrador.prepararEmissaoPeloMedico(entrada),
+      retomarProntidaoFiscal: contaId => infraEmissaoConta!.orquestrador.retomarCasosAguardandoProntidaoFiscal(contaId),
       enviarTextoMedico: async (contaId, tel, texto) => {
         const ok = await enviarWhatsappAssistente(tel, texto);
         if (ok) await memoriaConversaAgente.registrarMensagem(contaId, 'noto', texto).catch(() => false);
         return ok;
+      },
+      possuiAgendaDigitalConectada: async contaId => {
+        const padrao = await cofres.statusAgendas(cofreIdDaConta(contaId));
+        if (padrao.tribemd.conectada || padrao.amplimed.conectada) return true;
+        const gen = await consultarAgendaGenericaDaConta(contaId);
+        return gen.conectada;
+      },
+      dispararVarreduraSemAgenda: async (contaId, tel, opcoes) => {
+        await orquestradorInvestigacaoServer?.enfileirarInvestigacao({
+          contaId,
+          gatilho: 'rotina_agendada',
+          telefoneContratante: tel,
+          dias: opcoes?.dias ?? 3
+        });
       }
     });
     motorProativoServer.iniciar();
+    const acoesAgendadasWorker = criarWorkerAcoesAgendadas({
+      pool,
+      painelUrl: config.appPublicOrigin ?? '',
+      apiKey: chaveLlmServer,
+      modeloNome: modeloTextoServer,
+      consultarStatusAgendas: contaId => cofres.statusAgendas(cofreIdDaConta(contaId)),
+      carregarContextoMemoria: contaId => memoriaConversaAgente.carregarContexto(contaId),
+      carregarMemoriaNucleo: contaId => blocosMemoriaAgente.carregarParaPrompt(contaId),
+      criarOnboardingAutonomo: (contaId, tel) => criarOnboardingAutonomoServer(contaId, tel, null),
+      registrarMensagemSaida: async (contaId, texto) => {
+        await memoriaConversaAgente.registrarMensagem(contaId, 'noto', texto);
+      },
+      enviarWhatsappContratante: async (_contaId, tel, texto) => {
+        const baloes = separarBaloes(texto);
+        if (baloes.length === 0) return false;
+        return filtroSaidaAgente.enfileirarEnvio(tel, async () => {
+          void transporteAgente.enviarPresenca(config.evolutionAssistantInstanceName, tel, 'composing').catch(() => false);
+          await new Promise(r => setTimeout(r, 400));
+          try {
+            for (let i = 0; i < baloes.length; i++) {
+              if (i > 0) {
+                void transporteAgente.enviarPresenca(config.evolutionAssistantInstanceName, tel, 'composing').catch(() => false);
+                await new Promise(r => setTimeout(r, 350));
+              }
+              if (!(await enviarWhatsappAssistente(tel, baloes[i]!))) return false;
+            }
+            return true;
+          } finally {
+            void transporteAgente.enviarPresenca(config.evolutionAssistantInstanceName, tel, 'paused').catch(() => false);
+          }
+        });
+      }
+    });
+    acoesAgendadasWorker.iniciarWorker();
   }
+  const pareamentoOriginValido = Boolean(
+    config.pareamentoWebhookOrigin && /^https:\/\/[^/]+$/i.test(config.pareamentoWebhookOrigin)
+  );
+  const cadastroDiretoHabilitado =
+    config.notoCadastroAberto === true &&
+    config.notoPilotoRestrito !== true &&
+    config.notoAgentLoginContaExistenteApenas !== true &&
+    pareamentoOriginValido;
+  const cadastroDiretoWhatsapp = cadastroDiretoHabilitado
+    ? criarServicoCadastroDiretoWhatsapp({
+        repositorio: new PostgresCadastroDiretoRepositorio(pool),
+        authAdminService,
+        painelUrl: config.appPublicOrigin,
+        exigirAgendaAntesConexao: true,
+        geradorCodigo: {
+          gerarCodigo: async ({ medicoId, telefone }) => {
+            const resultado = await conectarInstanciaWhatsappMedico(pool, {
+              medicoId,
+              telefoneConsultorio: telefone,
+              modoConexao: 'codigo',
+              evolutionUrl: config.evolutionApiUrl,
+              evolutionApiKey: config.evolutionGlobalApiKey,
+              appWebhookUrl: config.pareamentoWebhookOrigin!,
+              webhookSecret: config.evolutionWebhookSecret,
+              aoConectar: async id => boasVindasInstancia(`medico_${id.replace(/-/g, '').slice(0, 12)}`)
+            });
+            return {
+              ok: resultado.ok,
+              jaConectado: resultado.status === 'open',
+              pairingCode: resultado.pairingCode,
+              nomeInstancia: resultado.nomeInstancia
+            };
+          }
+        },
+        geradorCodigoWhatsappWeb: {
+          gerarCodigo: async ({ medicoId, telefone }) => {
+            const resultado = await gerenciadorWhatsappWeb.iniciarPareamento({
+              medicoId,
+              modoConexao: 'codigo',
+              telefoneConsultorio: telefone
+            });
+            return {
+              ok: resultado.ok,
+              jaConectado: resultado.status === 'open' || Boolean(resultado.conectado),
+              pairingCode: resultado.pairingCode,
+              nomeInstancia: resultado.nomeInstancia
+            };
+          }
+        }
+      })
+    : undefined;
   app.use('/webhook/evolution', criarRouterWebhookAgente({
     pool,
     ativo: Boolean(config.notoAgentAtivo),
@@ -755,9 +1227,18 @@ export function criarAppExpress(opcoes: { enviadorOtpEmail?: EnviarOtpEmail } = 
     segredo: config.notoAgentWebhookSecret ?? '',
     instancia: config.evolutionAssistantInstanceName,
     allowlist: config.envioRealAllowlist ?? [],
+    ...(config.notoPilotoRestrito === true
+      ? {}
+      : config.notoCadastroAberto === true
+        ? { modoAutorizacao: 'aberto' as const }
+        : {
+            modoAutorizacao: 'allowlist' as const,
+            autorizarTelefoneExtra: tel => telefoneEstaNosContatosAtuais(pool, tel, config.envioRealAllowlist ?? [])
+          }),
+    ...(cadastroDiretoWhatsapp ? { cadastroDiretoWhatsapp } : {}),
     painelUrl: config.appPublicOrigin,
-    apiKey: config.openaiApiKey,
-    modeloNome: config.openaiTextoModel,
+    apiKey: chaveLlmServer || undefined,
+    modeloNome: modeloTextoServer,
     ...(orcamentoPiloto?{controleCusto:orcamentoPiloto}:{}),
     exigirControleCusto:Boolean(config.notoPilotoRestrito),
     tracesAtivos: config.notoAgentTracesAtivos,
@@ -892,7 +1373,42 @@ export function criarAppExpress(opcoes: { enviadorOtpEmail?: EnviarOtpEmail } = 
     persistirConversa: Boolean(config.notoPilotoRestrito),
     memoriaConversa: memoriaConversaAgente,
     carregarMemoriaNucleo: contaId => blocosMemoriaAgente.carregarParaPrompt(contaId),
-    dispararSleepTime: contaId => sleepTimeAgente.notificarTurno(contaId),
+    carregarCasosOperacionais: contaId => casosOperacionaisServerRepo.listarParaPrompt(contaId, 6),
+    carregarAssuntosConversa: contaId => assuntosConversaServerRepo.listarPorConta(contaId, 20),
+    encerrarAssuntoExplicitamente: async (contaId, motivo) => {
+      await assuntosConversaServerRepo.encerrarAtivosSemNovidade({
+        contaId,
+        estado: 'encerrado_pelo_usuario',
+        motivo
+      });
+    },
+    agendarFollowUpAssuntoAberto: async (contaId, telefone) => {
+      const assuntos = await assuntosConversaServerRepo.listarPorConta(contaId, 20).catch(() => []);
+      const candidato = selecionarAssuntoParaAgendarFollowUp(assuntos);
+      if (!candidato) return;
+      const chave = normalizarChaveAssunto(candidato.titulo);
+      await acoesAgendadasServerRepo.agendar({
+        contaId,
+        telefoneContratante: telefone,
+        origem: 'assuntos_conversa',
+        tipo: 'agendar_retorno_unico',
+        motivo: 'followup_assunto_aberto',
+        objetivo: `Confirmar em 1 frase se o usuário deseja continuar ou encerrar o assunto: ${candidato.titulo}`,
+        alvo: chave,
+        chaveDedup: `followup_assunto_aberto:${chave}`,
+        oportunidades: [],
+        executarEmIso: new Date(calcularProximoHorarioExecucaoMs({
+          atrasoMinutos: ATRASO_FOLLOWUP_ASSUNTO_MIN,
+          requerContato: true
+        })).toISOString(),
+        repetirACadaMin: null,
+        maxExecucoes: 1,
+        requerContato: true,
+        condicaoParada: 'assunto_encerrado_ou_respondido'
+      });
+    },
+    carregarAgendamentosAtivos: contaId => acoesAgendadasServerRepo.listarPendentesConta(contaId, 8),
+    dispararSleepTime: (contaId, sinais) => sleepTimeAgente.notificarTurno(contaId, sinais),
     marcarLida: async chave => (await transporteAgente.marcarLida({
       instanciaNome: config.evolutionAssistantInstanceName,
       contatoTelefone: chave.remoteJid.split('@')[0] ?? '',
@@ -900,9 +1416,20 @@ export function criarAppExpress(opcoes: { enviadorOtpEmail?: EnviarOtpEmail } = 
     })).sucesso,
     reagir: (chave, emoji) => transporteAgente.reagirMensagem(config.evolutionAssistantInstanceName, chave, emoji),
     reacoesSeletivas: true,
-    presenca: (telefone, estado) => transporteAgente.enviarPresenca(config.evolutionAssistantInstanceName, telefone, estado),
+    presenca: (telefone, estado, opcoes) => transporteAgente.enviarPresenca(config.evolutionAssistantInstanceName, telefone, estado, opcoes),
+    assinarPresenca: telefone => transporteAgente.assinarPresenca(config.evolutionAssistantInstanceName, telefone),
     serializarEnvio: (tel, fn) => filtroSaidaAgente.enfileirarEnvio(tel, fn),
-    ...(config.notoPilotoRestrito !== true ? { janelaCoalescenciaMs: 1400, mostrarOnline: true, pausaEntreBaloesMs: 350 } : {}),
+    ...(config.notoPilotoRestrito !== true ? {
+      janelaCoalescenciaMs: 4500,
+      janelaInicialCoalescenciaMs: 4500,
+      janelaPreambuloCoalescenciaMs: 8000,
+      janelaRajadaCoalescenciaMs: 6500,
+      ttlDigitandoCoalescenciaMs: 15000,
+      maxEsperaCoalescenciaMs: 60000,
+      gracaAposPausarCoalescenciaMs: 3500,
+      mostrarOnline: false,
+      pausaEntreBaloesMs: 350
+    } : {}),
     baixarMidia: (inst, msgId) => transporteAgente.obterBase64MensagemMidia(inst, msgId),
     ...(transcritorAudio ? { transcreverAudio: midia => transcritorAudio.transcrever(midia) } : {}),
     ...(leitorComprovante && config.notoPilotoRestrito !== true ? {
@@ -930,74 +1457,11 @@ export function criarAppExpress(opcoes: { enviadorOtpEmail?: EnviarOtpEmail } = 
       }
       return resultado.sucesso;
     },
-    onboardingAutonomo: (contaId, telefone, chaveMensagem) => ({
-      consultarEstadoConta: () => consultarEstadoProntidaoConta({
-        pool,
-        contaId,
-        consultarAgendasPadrao: () => cofres.statusAgendas(cofreIdDaConta(contaId)),
-        consultarAgendaGenerica: () => consultarAgendaGenericaDaConta(contaId)
-      }),
-      descobrirUrlAgendaOnline: nomeAgenda => descobrirUrlAgendaOnline(nomeAgenda, { fonteBusca: fonteBuscaAgenda }),
-      enviarLinkAgendaQualquer: async entrada => {
-        if (entrada.provedor === 'tribemd' || entrada.provedor === 'amplimed') {
-          const r = await cofres.solicitarLinkConta(contaId, entrada.provedor, telefone, { apenasUrl: true });
-          return { ok: Boolean(r.ok && r.motivo === 'enviado'), motivo: String(r.motivo ?? '') };
-        }
-        if (!cofres.linksOnboarding) return { ok: false, motivo: 'COFRE_INDISPONIVEL' };
-        return cofres.linksOnboarding.criarLinkAgendaAdaptativa({
-          contaId,
-          provedor: entrada.provedor,
-          nomeAgenda: entrada.nomeAgenda,
-          urlPortal: entrada.urlPortal,
-          telefone
-        });
-      },
-      enviarLinkCadastroProfissionais: () =>
-        cofres.linksOnboarding
-          ? cofres.linksOnboarding.criarLinkCadastroProfissionais({ contaId, telefone })
-          : Promise.resolve({ ok: false, motivo: 'COFRE_INDISPONIVEL' }),
-      enviarLinkCertificadoIndividual: medicoId =>
-        cofres.linksOnboarding
-          ? cofres.linksOnboarding.criarLinkCertificadoProfissional({ contaId, medicoId, telefone })
-          : Promise.resolve({ ok: false, motivo: 'COFRE_INDISPONIVEL' }),
-      enviarLinkXmlIndividual: medicoId =>
-        cofres.linksOnboarding
-          ? cofres.linksOnboarding.criarLinkXmlProfissional({ contaId, medicoId, telefone })
-          : Promise.resolve({ ok: false, motivo: 'COFRE_INDISPONIVEL' }),
-      reconsultarDadosFiscaisCertificado: medicoId => reconsultarFiscalPeloCertificadoSalvo(depsCertificadoCofre, { contaId, medicoId }),
-      salvarPreferenciasEmissao: (atualizacao, falaMedico) => salvarPreferenciasEmissaoConta(pool, contaId, atualizacao, falaMedico),
-      buscarMemoriaConversa: entrada => memoriaConversaAgente.buscar({ contaId, ...entrada }),
-      atualizarMemoriaNucleo: entrada => blocosMemoriaAgente.atualizarPeloAgente(contaId, entrada),
-      consultarAgendaAtendimentos: filtro => consultarAgendaConta({
-        contaId,
-        filtro,
-        aoConcluirAssincrono: async (texto, sucesso) => {
-          for (const balao of separarBaloes(texto)) {
-            await enviarWhatsappAssistente(telefone, balao);
-          }
-          await memoriaConversaAgente.registrarMensagem(contaId, 'noto', texto).catch(() => false);
-          if (sucesso && chaveMensagem) {
-            await transporteAgente.reagirMensagem(config.evolutionAssistantInstanceName, chaveMensagem, '✅').catch(() => false);
-          }
-        }
-      }),
-      ...(config.notoPilotoRestrito !== true && infraEmissaoConta ? {
-        prepararEmissaoNota: entrada => infraEmissaoConta!.orquestrador.prepararEmissaoPeloMedico({
-          contaId,
-          ...entrada,
-          chaveMensagemMedico: chaveMensagem ?? null
-        }),
-        prepararEmissaoPeriodoAgenda: entrada => infraEmissaoConta!.prepararEmissaoPeriodoComEspera({
-          contaId,
-          telefoneMedico: telefone,
-          ...entrada,
-          chaveMensagemMedico: chaveMensagem ?? null
-        }),
-        confirmarOuCancelarEmissao: entrada => infraEmissaoConta!.orquestrador.confirmarOuCancelarEmissao({ contaId, ...entrada }),
-        vincularPagadorSecundario: entrada => infraEmissaoConta!.orquestrador.vincularPagadorSecundario({ contaId, ...entrada }),
-        consultarEmissoesConta: () => infraEmissaoConta!.orquestrador.consultarEmissoesConta(contaId)
-      } : {})
-    })
+    ...(config.notoPilotoRestrito !== true ? {
+      carregarAgendamentosAtivos: contaId => new PostgresAcoesAgendadasRepositorio(pool).listarPendentesConta(contaId, 8)
+    } : {}),
+    onboardingAutonomo: (contaId, telefone, chaveMensagem) =>
+      criarOnboardingAutonomoServer(contaId, telefone, chaveMensagem ?? null)
   }));
 
   const cadastroCertificado = new CadastroCertificado(new PostgresCadastro(pool), criarConsultaEmpresa(config.hubDesenvolvedorToken), consultaRegistro,
@@ -1067,6 +1531,7 @@ export function criarAppExpress(opcoes: { enviadorOtpEmail?: EnviarOtpEmail } = 
     autenticar: async token => { const { data, error } = await authAdminService.supabaseClient.auth.getUser(token); return error ? null : data.user?.id ?? null; },
     consultar: medicoId => consultarStatusInstanciaWhatsapp(pool, {
       medicoId, evolutionUrl: config.evolutionApiUrl, evolutionApiKey: config.evolutionGlobalApiKey,
+      whatsappWeb: gerenciadorWhatsappWeb,
       aoConectar: aoConectarWhatsapp
     })
   }));
@@ -1145,6 +1610,15 @@ export function criarAppExpress(opcoes: { enviadorOtpEmail?: EnviarOtpEmail } = 
           gerarVariantesTelefoneBrasileiro(permitidos[0]!).includes(v))) {
           return res.status(403).json({ ok: false, motivo: 'telefone_nao_autorizado' });
         }
+      } else if (config.notoCadastroAberto !== true) {
+        const permitido = await telefoneEstaNosContatosAtuais(pool, String(telefone), config.envioRealAllowlist ?? []);
+        if (!permitido) {
+          return res.status(403).json({
+            ok: false,
+            motivo: 'telefone_nao_autorizado',
+            detalhe: 'Novos cadastros estão fechados no momento; acesso mantido somente para os contatos atuais.'
+          });
+        }
       }
 
       const resultado = await solicitarOtp(telefone, {
@@ -1170,6 +1644,16 @@ export function criarAppExpress(opcoes: { enviadorOtpEmail?: EnviarOtpEmail } = 
       const { telefone, codigo } = req.body || {};
       if (!telefone || !codigo) {
         return res.status(400).json({ ok: false, detalhe: 'Telefone e código são obrigatórios' });
+      }
+      if (config.notoPilotoRestrito !== true && config.notoCadastroAberto !== true) {
+        const permitido = await telefoneEstaNosContatosAtuais(pool, String(telefone), config.envioRealAllowlist ?? []);
+        if (!permitido) {
+          return res.status(403).json({
+            ok: false,
+            motivo: 'telefone_nao_autorizado',
+            detalhe: 'Novos cadastros estão fechados no momento; acesso mantido somente para os contatos atuais.'
+          });
+        }
       }
 
       // Só o telefone explicitamente autorizado usa o login piloto
@@ -1224,8 +1708,8 @@ export function criarAppExpress(opcoes: { enviadorOtpEmail?: EnviarOtpEmail } = 
     '/api/onboarding/confirmar-fiscal', '/api/onboarding/certificado',
     '/api/onboarding/nome', '/api/conta/perfil', '/api/conta/preferencias',
     '/api/onboarding/buscar-referencia', '/api/onboarding/xml',
-    '/api/onboarding/status', '/api/onboarding/whatsapp/iniciar',
-    '/api/onboarding/whatsapp/status'
+    '/api/onboarding/status', '/api/onboarding/agenda-inicial',
+    '/api/onboarding/whatsapp/iniciar', '/api/onboarding/whatsapp/status'
   ];
   app.use(rotasProtegidas, criarGuardaMedicoDaConta({
     pool,
@@ -1249,6 +1733,7 @@ export function criarAppExpress(opcoes: { enviadorOtpEmail?: EnviarOtpEmail } = 
           medicoId,
           evolutionUrl: config.evolutionApiUrl,
           evolutionApiKey: config.evolutionGlobalApiKey,
+          whatsappWeb: gerenciadorWhatsappWeb,
           aoConectar: aoConectarWhatsapp
         });
         if (conexao.ok && conexao.conectado) {
@@ -1518,7 +2003,19 @@ export function criarAppExpress(opcoes: { enviadorOtpEmail?: EnviarOtpEmail } = 
     }
   });
 
-  // Passo 4: Conectar WhatsApp do Consultório (Evolution API)
+  app.post('/api/onboarding/agenda-inicial', async (req: Request, res: Response) => {
+    try {
+      const { medicoId } = medicoAutorizado(res);
+      const usaAgendaFisica = Boolean(req.body?.usaAgendaFisica);
+      const nomeAgenda = typeof req.body?.nomeAgenda === 'string' ? req.body.nomeAgenda.trim() : null;
+      const resultado = await registrarAgendaInicialPorMedico(pool, { medicoId, usaAgendaFisica, nomeAgenda });
+      return res.status(resultado.ok ? 200 : 400).json(resultado);
+    } catch (err: any) {
+      return res.status(500).json({ ok: false, detalhe: err?.message || 'Erro ao salvar agenda inicial' });
+    }
+  });
+
+  // Passo 4: Conectar WhatsApp do Consultório (Evolution API ou WhatsApp Web sem agenda digital)
   app.post('/api/onboarding/whatsapp/iniciar', async (req: Request, res: Response) => {
     try {
       const { medicoId: medicoIdRaw, telefoneConsultorio, modoConexao } = req.body || {};
@@ -1529,25 +2026,24 @@ export function criarAppExpress(opcoes: { enviadorOtpEmail?: EnviarOtpEmail } = 
         return res.status(400).json({ ok: false, detalhe: 'medicoId é obrigatório' });
       }
       const { medicoId } = medicoAutorizado(res);
-      // Conectar WhatsApp antes do onboarding fiscal; dados profissionais serão solicitados na conversa.
-      const appUrl = config.pareamentoWebhookOrigin;
-      if (!appUrl || !/^https:\/\/[^/]+$/i.test(appUrl)) {
-        return res.status(503).json({ ok: false, detalhe: 'APP_PUBLIC_ORIGIN HTTPS é obrigatório para pareamento.' });
-      }
-
-      const nomeInstancia = `medico_${medicoId.replace(/-/g, '').slice(0, 12)}`;
-      const revisaoAntesDaConsulta = revisoesPareamento.get(nomeInstancia);
       const resultado = await conectarInstanciaWhatsappMedico(pool, {
         medicoId,
         telefoneConsultorio,
         modoConexao,
         evolutionUrl: config.evolutionApiUrl,
         evolutionApiKey: config.evolutionGlobalApiKey,
-        appWebhookUrl: appUrl,
+        appWebhookUrl: config.pareamentoWebhookOrigin ?? '',
         webhookSecret: config.evolutionWebhookSecret,
+        exigirWebhookHttps: true,
+        whatsappWeb: gerenciadorWhatsappWeb,
         aoConectar: aoConectarWhatsapp
       });
 
+      const nomeInstancia = resultado.nomeInstancia || `medico_${medicoId.replace(/-/g, '').slice(0, 12)}`;
+      const revisaoAntesDaConsulta = revisoesPareamento.get(nomeInstancia);
+      if (resultado.canalWhatsapp !== 'whatsapp_web' && resultado.detalhe?.includes('APP_PUBLIC_ORIGIN HTTPS')) {
+        return res.status(503).json({ ok: false, detalhe: resultado.detalhe });
+      }
       if (resultado.diagnostico) {
         console.warn('[WhatsApp] Conexão pendente:', {
           medicoId, modoConexao: modoConexao || 'codigo', diagnostico: resultado.diagnostico
@@ -1555,14 +2051,14 @@ export function criarAppExpress(opcoes: { enviadorOtpEmail?: EnviarOtpEmail } = 
       }
       res.setHeader('Cache-Control', 'no-store');
       return res.json({ ...resultado, medicoId, revisaoAntesDaConsulta, revisaoCodigo: resultado.pairingCode
-        ? revisaoPareamento(resultado.nomeInstancia, resultado.pairingCode) : undefined });
+        ? revisaoPareamento(nomeInstancia, resultado.pairingCode) : undefined });
     } catch (err: any) {
       console.error('Erro ao iniciar conexão WhatsApp:', err);
       return res.status(500).json({ ok: false, detalhe: err?.message || 'Erro ao conectar WhatsApp' });
     }
   });
 
-  // Consulta status de conexão do WhatsApp na Evolution API em tempo real
+  // Consulta status de conexão do WhatsApp (Evolution API ou WhatsApp Web) em tempo real
   app.get('/api/onboarding/whatsapp/status', async (req: Request, res: Response) => {
     try {
       const medicoIdRaw = (req.query['medicoId'] as string)?.trim();
@@ -1570,26 +2066,34 @@ export function criarAppExpress(opcoes: { enviadorOtpEmail?: EnviarOtpEmail } = 
         return res.status(400).json({ ok: false, detalhe: 'medicoId é obrigatório' });
       }
       const { medicoId } = medicoAutorizado(res);
-      const nomeInstancia = `medico_${medicoId.replace(/-/g, '').slice(0, 12)}`;
-      const revisaoAntesDaConsulta = revisoesPareamento.get(nomeInstancia);
       const resultado = await consultarStatusInstanciaWhatsapp(pool, {
         consultarCodigo: req.query['consultarCodigo'] === '1',
         medicoId,
         evolutionUrl: config.evolutionApiUrl,
         evolutionApiKey: config.evolutionGlobalApiKey,
+        whatsappWeb: gerenciadorWhatsappWeb,
         aoConectar: aoConectarWhatsapp
       });
 
+      const instanciaChave = resultado.canalWhatsapp === 'whatsapp_web'
+        ? `wweb_${medicoId.replace(/-/g, '').slice(0, 12)}`
+        : `medico_${medicoId.replace(/-/g, '').slice(0, 12)}`;
+      const revisaoAntesDaConsulta = revisoesPareamento.get(instanciaChave);
       res.setHeader('Cache-Control', 'no-store');
       const revisaoCodigo = resultado.pairingCode
-        ? revisaoPareamento(nomeInstancia, resultado.pairingCode)
-        : resultado.state === 'connecting' ? revisoesPareamento.get(nomeInstancia) : undefined;
+        ? revisaoPareamento(instanciaChave, resultado.pairingCode)
+        : resultado.state === 'connecting' ? revisoesPareamento.get(instanciaChave) : undefined;
       return res.json({ ...resultado, medicoId, revisaoCodigo,
         revisaoAntesDaConsulta: resultado.pairingCode ? revisaoAntesDaConsulta : undefined });
     } catch (err: any) {
       return res.status(500).json({ ok: false, detalhe: err?.message || 'Erro ao consultar status do WhatsApp' });
     }
   });
+
+  if (process.env['NODE_ENV'] !== 'test' && config.notoPilotoRestrito !== true) {
+    gerenciadorWhatsappWeb.iniciarMonitoramento();
+    void gerenciadorWhatsappWeb.restaurarSessoesConectadas().catch(() => undefined);
+  }
 
   app.use(tratarErrosHttp);
 
@@ -1631,7 +2135,8 @@ if (process.env['NODE_ENV'] !== 'test') {
           servidor.close(() => resolver());
           servidor.closeIdleConnections();
         }),
-        app.locals.encerrarCofres()
+        app.locals.encerrarCofres(),
+        app.locals.encerrarWhatsappWeb?.()
       ]);
     },
     pararWorker: async () => { await Promise.allSettled([worker.parar(), workerAgente.parar()]); },

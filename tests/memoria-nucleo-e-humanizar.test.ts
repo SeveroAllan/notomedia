@@ -82,10 +82,11 @@ describe('humanizarSaidaWhatsApp (filtro PT-BR anti-robô)', () => {
       'As notas das 4 consultas de 28/09 deram erro na homologação. Vou investigar o problema e aviso você assim que souber o motivo.As notas do dia 28/09 que deram erro na homologação ainda estão em análise técnica.Se quiser, posso tentar reenviar assim que resolver.Quer que eu faça isso?';
     const limpo = humanizarSaidaWhatsApp(casoReal2215);
     expect(limpo).toBe(
-      'As notas das 4 consultas de 28/09 deram erro na homologação. Vou investigar o problema e aviso você assim que souber o motivo. Se quiser, posso tentar reenviar assim que resolver.'
+      'As notas das 4 consultas de 28/09 deram erro na homologação. Vou investigar o problema e aviso você assim que souber o motivo. Posso tentar reenviar assim que resolver.'
     );
     expect(limpo).not.toContain('análise técnica');
     expect(limpo).not.toContain('Quer que eu faça isso?');
+    expect(limpo).not.toMatch(/\bse quiser\b/i);
 
     const multilinhas = 'Se quiser, posso tentar reenviar agora.\nQuer que eu faça isso?';
     expect(higienizarComunicacaoProfissional(multilinhas)).toBe('Se quiser, posso tentar reenviar agora.');
@@ -115,6 +116,40 @@ describe('humanizarSaidaWhatsApp (filtro PT-BR anti-robô)', () => {
 
     const soMuleta = 'Posso ajudar com mais alguma coisa?';
     expect(humanizarSaidaWhatsApp(soMuleta)).toBe(soMuleta);
+  });
+
+  it('remove aberturas bajuladoras de IA, travessão de LLM e excesso de exclamação preservando fatos e URLs', () => {
+    expect(
+      humanizarSaidaWhatsApp('Claro! Gerei um link novo da TribeMD — abre por lá: https://noto.app/c/abc')
+    ).toBe('Gerei um link novo da TribeMD, abre por lá: https://noto.app/c/abc');
+
+    expect(
+      humanizarSaidaWhatsApp('Perfeito! Conferi a agenda — Nenhuma nota foi emitida ainda!!')
+    ).toBe('Conferi a agenda. Nenhuma nota foi emitida ainda.');
+
+    expect(
+      humanizarSaidaWhatsApp('Entendido! Vou conferir a consulta de 28/09 agora.')
+    ).toBe('Entendi. Vou conferir a consulta de 28/09 agora.');
+
+    expect(
+      humanizarSaidaWhatsApp('Peço desculpas pelo transtorno. Travou na SEFIN (HTTP 403).')
+    ).toBe('Travou na SEFIN (HTTP 403).');
+  });
+
+  it('remove marcadores sintéticos de lista, menu "O que você quer fazer:" e jargões internos ("hipótese de consulta", "entrar na fila")', () => {
+    const entrada = [
+      'Duas notas prontas para entrar na fila.',
+      '- Patricia (hipótese de consulta em 25/11): falta confirmar a data.',
+      'O que você quer fazer:',
+      '1. Mandar o link do certificado?',
+      '2. Passar o CPF da Tanise?'
+    ].join('\n');
+    const limpo = humanizarSaidaWhatsApp(entrada);
+    expect(limpo).not.toContain('O que você quer fazer:');
+    expect(limpo).not.toMatch(/^\s*(?:-|1\.|2\.)\s/m);
+    expect(limpo).not.toContain('hipótese de consulta');
+    expect(limpo).not.toContain('entrar na fila');
+    expect(limpo).toContain('provável consulta em 25/11');
   });
 });
 
@@ -318,6 +353,78 @@ describe('Sleep-Time Consolidator (Letta background memory refactor)', () => {
     sleepTime.notificarTurno('conta-1');
     await new Promise(r => setTimeout(r, 20));
     expect(consolidarMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('consolida sinais de erro/correção (sinaisErroRecentes) imediatamente no Sleep-Time e limpa histórico antigo contaminado', async () => {
+    const repo = criarRepoBlocosMemoriaEmMemoria();
+    const consolidarMock = vi.fn().mockResolvedValue({
+      perfilMedico: 'Não citar contagem total de notas emitidas sem o médico pedir.',
+      pendenciasECombinados: ''
+    });
+
+    const sleepTime = criarConsolidadorSleepTime({
+      blocosRepo: repo,
+      memoriaConversa: {
+        carregarContexto: vi.fn().mockResolvedValue({
+          turnosCurtoPrazo: [
+            'Médico: Não precisa ficar me dizendo quantas notas já emiti',
+            'Noto: Combinado!'
+          ],
+          resumosLongoPrazo: []
+        })
+      },
+      obterEstadoVivo: vi.fn().mockResolvedValue('Agenda conectada: Agenda Física'),
+      consolidadorIa: { consolidar: consolidarMock },
+      cooldownMs: 60_000,
+      minNovasMensagens: 5,
+      agora: () => 200_000
+    });
+
+    sleepTime.notificarTurno('conta-learn', [{
+      tipo: 'correcao_usuario',
+      detalhe: 'Usuário corrigiu comportamento: "Não precisa ficar me dizendo quantas notas já emiti"',
+      em: '2026-11-27T22:45:00.000Z'
+    }]);
+    await new Promise(r => setTimeout(r, 25));
+
+    expect(consolidarMock).toHaveBeenCalledTimes(1);
+    expect(consolidarMock.mock.calls[0]?.[0]?.sinaisErroRecentes).toHaveLength(1);
+    const blocos = await repo.listarBlocos('conta-learn');
+    expect(blocos.find(b => b.rotulo === 'perfil_medico')?.conteudo).toContain('Não citar contagem total de notas emitidas');
+
+    // Novo turno comum sem sinais de erro não deve reenviar o sinal já consolidado.
+    sleepTime.notificarTurno('conta-learn');
+    await Promise.resolve();
+    expect(consolidarMock).toHaveBeenCalledTimes(1);
+
+    // Histórico contaminado antigo não chega ao LLM como few-shot de telemetria bruta, e filtro emite sinal.
+    const modelo = new ScriptedModel([
+      [assistantMessage('Tudo certo, sem pendências, 1.519 já emitidas.')]
+    ]);
+    const sinaisEmitidos: string[] = [];
+    const resp = await responderAgente(
+      {
+        texto: 'Oii\nTudo bem?',
+        profissionais: [{ id: 'm1', nome: 'Alice Xavier' }],
+        contexto: [
+          'Médico: Tem pendência?',
+          'Noto: As notas estão em dia, 1.519 já emitidas, as 10 mais recentes são de 13/10/2026 (competência setembro/outubro).'
+        ]
+      },
+      {
+        modeloTeste: modelo,
+        consultarStatus: vi.fn().mockResolvedValue({
+          tribemd: { salvo: false, conectada: false },
+          amplimed: { salvo: false, conectada: false }
+        }),
+        aoSinalErroHarness: s => sinaisEmitidos.push(s.tipo)
+      }
+    );
+
+    expect(JSON.stringify(modelo.calls[0]?.request.input ?? '')).not.toContain('1.519');
+    expect(resp).not.toContain('1.519');
+    expect(sinaisEmitidos).toContain('telemetria_filtrada');
+    modelo.assertComplete();
   });
 
   it('falha silenciosamente sem lançar exceção quando a IA falha', async () => {

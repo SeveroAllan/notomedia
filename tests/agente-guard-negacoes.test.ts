@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ScriptedModel, assistantMessage, functionCall } from '@openai/agents/testing';
 import { responderAgente, respostaCompativelComFerramentas } from '../src/agente/agente.js';
+import { diagnosticarCompatibilidadeFala } from '../src/agente/regras/validar-fala-com-evidencias.js';
 import type { EventoFerramenta } from '../src/agente/diagnostico.js';
 
 const conectado: EventoFerramenta[] = [
@@ -139,5 +140,35 @@ describe('guard exige evidência das novas ações de onboarding sem bloquear ne
     expect(respostaCompativelComFerramentas('Não encontrei Bruno na agenda.',[])).toBe(true);
     expect(respostaCompativelComFerramentas('Não enviei link, mas registrei o CRM.',[])).toBe(false);
     expect(respostaCompativelComFerramentas('Não registrei o CRM; enviei o link.',[])).toBe(false);
+  });
+
+  it('libera relato passivo de nota emitida/cancelada somente com consulta de emissões real, mantendo bloqueio sem consulta e em 1ª pessoa', () => {
+    const whatsapp: EventoFerramenta[] = [
+      { nome: 'pesquisar_contexto_whatsapp', codigo: 'PESQUISA_WHATSAPP_CONCLUIDA', duracaoMs: 120 }
+    ];
+    const emissoes: EventoFerramenta[] = [
+      { nome: 'consultar_emissoes_conta', codigo: 'EMISSOES_CONSULTADAS', duracaoMs: 40 }
+    ];
+    const conferencia: EventoFerramenta[] = [
+      { nome: 'conferir_atendimentos_e_notas', codigo: 'CONFERENCIA_REALIZADA', duracaoMs: 90 }
+    ];
+    const panorama: EventoFerramenta[] = [
+      { nome: 'consultar_panorama_operacional', codigo: 'PANORAMA_FISCAL_CONSULTADO', duracaoMs: 60 }
+    ];
+
+    expect(respostaCompativelComFerramentas('A nota já foi emitida em 13/10.', [])).toBe(false);
+    expect(respostaCompativelComFerramentas('A nota já foi emitida em 13/10.', whatsapp)).toBe(false);
+    expect(diagnosticarCompatibilidadeFala('A nota já foi emitida em 13/10.', whatsapp)).toEqual(
+      expect.objectContaining({ ok: false, regra: 'passivo_fiscal_sem_evidencia' })
+    );
+
+    expect(respostaCompativelComFerramentas('A nota já foi emitida em 13/10.', [...whatsapp, ...emissoes])).toBe(true);
+    expect(respostaCompativelComFerramentas('As notas foram emitidas para Bruna Colussi.', conferencia)).toBe(true);
+    expect(respostaCompativelComFerramentas('A nota foi cancelada.', panorama)).toBe(true);
+    expect(respostaCompativelComFerramentas('A nota foi cancelada.', evento('EMISSAO_CANCELADA'))).toBe(true);
+    expect(respostaCompativelComFerramentas('A nota foi cancelada.', [])).toBe(false);
+
+    // Consultar emissões NÃO autoriza afirmar em 1ª pessoa que o agente acabou de emitir uma nota
+    expect(respostaCompativelComFerramentas('Emiti a nota da consulta de 13/10.', emissoes)).toBe(false);
   });
 });

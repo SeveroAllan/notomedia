@@ -3,6 +3,7 @@ import type { CausaLeitura } from '../agenda/diagnostico-descoberta.js';
 import { normalizarNomeMedico } from '../conta/medicos-conta.js';
 import { validarTarefas, type TarefaPendente } from './tarefas.js';
 import { leituraPesquisaEstado, type PesquisaRegistroConversa } from './pesquisa-profissional-conversa.js';
+import { instrumentar } from './harness-eventos.js';
 
 export type AgendaEscolhida = 'tribemd' | 'amplimed';
 export type PerguntaPendente = 'agenda' | 'profissional' | 'confirmar_profissional' | 'periodo' | null;
@@ -30,7 +31,9 @@ const causasLeituraValidas:readonly CausaLeitura[]=[
 ];
 type Banco = Pick<pg.Pool, 'query'>;
 
-export async function lerEstadoConversa(pool: Banco, contaId: string): Promise<EstadoConversa> {
+const lerEstadoConversaImpl = instrumentar(
+  'estado-conversa-db',
+  async function lerEstadoBase(pool: Banco, contaId: string): Promise<EstadoConversa> {
   const resultado = await pool.query('select estado from noto_agent_conversas where conta_id=$1', [contaId]);
   const e = resultado.rows[0]?.estado;
   if (!e || typeof e !== 'object' || Array.isArray(e)) return {};
@@ -67,7 +70,13 @@ export async function lerEstadoConversa(pool: Banco, contaId: string): Promise<E
     ...(e.descoberta && ['tribemd','amplimed'].includes(e.descoberta.agenda) && Array.isArray(e.descoberta.nomes) ? {
       descoberta: { agenda: e.descoberta.agenda as AgendaEscolhida, nomes: e.descoberta.nomes.filter((n: unknown) => typeof n === 'string' && n.length <= 150).slice(0,20) as string[] }
     } : {})
-  };
+    };
+  },
+  { resumirEntrada: (_p, contaId) => ({ contaId: contaId.slice(0, 8) }) }
+);
+
+export async function lerEstadoConversa(pool: Banco, contaId: string): Promise<EstadoConversa> {
+  return lerEstadoConversaImpl(pool, contaId);
 }
 
 /** A data é escopo informado pelo usuário, nunca evidência de ausência de notas. */

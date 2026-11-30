@@ -19,7 +19,8 @@ import {
 
 const expiradoHtml = envolverPaginaCofre(
   'Link expirado',
-  '<h1>Link expirado</h1><p>Este link deixou de valer.<br>Peça um novo link ao Noto pelo WhatsApp.</p>'
+  '<div class="vault-heading"><h1>Link expirado</h1><p class="vault-subtitle">Este link deixou de valer.<br>Peça um novo link ao Noto pelo WhatsApp.</p></div>',
+  { site: { tipo: 'noto' }, estado: 'pendente' }
 );
 
 const certificadoSchema = z.object({
@@ -71,7 +72,8 @@ export function criarRouterLinksOnboarding(
         res.status(200).type('html').send(renderizarPaginaConcluida({
           titulo: 'Profissionais salvos',
           mensagem: `Cadastro salvo (${nomes}). Já enviei no seu WhatsApp o link individual do Certificado A1 para cada profissional.`,
-          telefoneAssistente: telefone
+          telefoneAssistente: telefone,
+          site: { tipo: 'profissionais' }
         }));
       } catch {
         limparBody(req);
@@ -112,7 +114,8 @@ export function criarRouterLinksOnboarding(
           mensagem: resultado.fiscalImportado
             ? 'Certificado validado e dados tributários extraídos automaticamente. Confira os detalhes no WhatsApp.'
             : 'Certificado validado com sucesso! Continue pelo WhatsApp para finalizar os dados tributários.',
-          telefoneAssistente: telefone
+          telefoneAssistente: telefone,
+          site: { tipo: 'certificado' }
         }));
       } catch (err) {
         if (err instanceof z.ZodError) {
@@ -153,7 +156,8 @@ export function criarRouterLinksOnboarding(
         res.status(200).type('html').send(renderizarPaginaConcluida({
           titulo: 'XML importado',
           mensagem: 'Dados tributários extraídos do XML com sucesso. Continue pelo WhatsApp com o Noto.',
-          telefoneAssistente: telefone
+          telefoneAssistente: telefone,
+          site: { tipo: 'xml' }
         }));
       } catch (err) {
         limparBody(req);

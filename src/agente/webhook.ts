@@ -24,11 +24,17 @@ import {
 } from './estado-conversa.js';
 import type { Model } from '@openai/agents';
 import { referenciaDiagnostica, type DiagnosticoAgente, type DiagnosticoMensagem } from './diagnostico.js';
+import type { PortaObservabilidade } from './regras/observabilidade-harness.js';
 import { nomeProfissionalValido } from '../conta/validar-dados-emissao.js';
 import { cofreIdDaConta } from '../cofre/identidade-conta.js';
 import { contemCredencialAgenda } from '../cofre/links.js';
 import type { ServicoMemoriaConversa } from './memoria/gerenciar-memoria-conversa.js';
 import type { MemoriaNucleoPrompt } from './memoria/blocos-memoria-config.js';
+import {
+  detectarEncerramentoExplicitoUsuario,
+  type AssuntoConversaRegistro
+} from './memoria/assuntos-conversa-regras.js';
+import type { CasoOperacionalRegistro } from './memoria/casos-operacionais-regras.js';
 import type { ResultadoPanoramaFiscal, PanoramaFiscal } from './panorama-operacional.js';
 import type { ResultadoConferencia } from './conferencia-atendimentos.js';
 import type { PedidoTrabalhoNoto, ResultadoEnfileirar, SituacaoTrabalhoNoto } from './trabalhos-duraveis.js';
@@ -36,7 +42,28 @@ import { registrarVinculoConversa } from './vinculo-conversa.js';
 import {recuperarDescobertaComprovada} from './descoberta-autenticada.js';
 import { resolverMidiaMensagemAgente, type ResolverMidiaDeps } from '../midia/resolver-midia-mensagem.js';
 import { criarCoalescedorMensagens } from './coalescer-mensagens.js';
+import {
+  ehEventoPresencaWebhook,
+  extrairPresencaWebhook,
+  normalizarJidBase
+} from './regras/extrair-presenca-webhook.js';
 import { criarFilaTurnosConversa } from './fila-turnos-conversa.js';
+import {
+  telefonePermitidoNaAllowlist,
+  type ModoAutorizacaoTelefone
+} from './regras/autorizar-telefone-webhook.js';
+import { executarCadastroDiretoNoWebhook } from './tratar-cadastro-direto-webhook.js';
+import { analisarEmocaoMensagem } from './regras/analisar-emocao-mensagem.js';
+import {
+  detectarCorrecaoExplicitaUsuario,
+  type SinalErroHarness
+} from './regras/licoes-aprendidas-harness.js';
+import type { AcaoAgendadaRegistro } from './acoes-agendadas-repositorio.js';
+import type {
+  EntradaCadastroDiretoWhatsapp,
+  ResultadoCadastroDiretoWhatsapp
+} from '../onboarding/fluxos/cadastro-direto-whatsapp.js';
+import { executarNoContextoHarness, instrumentar } from './harness-eventos.js';
 
 export interface ChaveMensagemRecebida { id: string; remoteJid: string; fromMe: boolean }
 const eventoSchema = z.object({
@@ -68,6 +95,14 @@ export function criarRouterWebhookAgente(deps: {
   segredo: string;
   instancia: string;
   allowlist: string[];
+  /** Modo de autorização de telefone: piloto_unico (padrão), allowlist ou aberto. */
+  modoAutorizacao?: ModoAutorizacaoTelefone;
+  /** Verificação complementar (ex.: contatos ativos em banco quando o cadastro está fechado). */
+  autorizarTelefoneExtra?: (telefone: string) => Promise<boolean>;
+  /** Fluxo opcional: cria conta Auth e envia código de pareamento direto no WhatsApp. */
+  cadastroDiretoWhatsapp?: (
+    entrada: EntradaCadastroDiretoWhatsapp
+  ) => Promise<ResultadoCadastroDiretoWhatsapp>;
   apiKey?: string;
   modeloNome?: string;
   tracesAtivos?: boolean;
@@ -77,6 +112,7 @@ export function criarRouterWebhookAgente(deps: {
   exigirControleCusto?:boolean;
   diagnosticoAtivo?: boolean;
   registrarDiagnostico?: (registro: DiagnosticoMensagem, contaId: string) => void | Promise<void>;
+  aoEventoObservabilidade?: PortaObservabilidade;
   propostaEmissaoWhatsApp?: (
     entrada:{contaId:string;texto:string;mensagemRef:string;conversaRef:string;citadaRef?:string},
     publicar:(texto:string)=>Promise<string|null>
@@ -110,6 +146,18 @@ export function criarRouterWebhookAgente(deps: {
   serializarEnvio?: <T>(telefone: string, fn: () => Promise<T>) => Promise<T>;
   /** Opcional: agrupa mensagens curtas consecutivas do mesmo médico (ms). Padrão 0 (imediato). */
   janelaCoalescenciaMs?: number;
+  /** Opcional: espera inicial curta da coalescência antes de ativar a janela estendida de rajada (ms). */
+  janelaInicialCoalescenciaMs?: number;
+  /** Opcional: janela inicial quando a mensagem for um preâmbulo incompleto ("Desculpa incomodar."). */
+  janelaPreambuloCoalescenciaMs?: number;
+  /** Opcional: janela estendida ativada assim que outra mensagem chega dentro do limite inicial (ms). */
+  janelaRajadaCoalescenciaMs?: number;
+  /** Opcional: tempo máximo de extensão enquanto o usuário estiver digitando (`PRESENCE_UPDATE`). */
+  ttlDigitandoCoalescenciaMs?: number;
+  /** Opcional: teto total de espera da coalescência antes de despachar o lote (ms). */
+  maxEsperaCoalescenciaMs?: number;
+  /** Opcional: graça curta após receber `paused` antes de despachar o lote (ms). */
+  gracaAposPausarCoalescenciaMs?: number;
   /** Opcional: emite presença 'available' ao receber mensagem (visualização imediata, sem atraso). */
   mostrarOnline?: boolean;
   /** Opcional: pausa natural de digitação entre balões consecutivos (ms base). Padrão 0. */
@@ -119,12 +167,18 @@ export function criarRouterWebhookAgente(deps: {
   marcarLida?: (chave: ChaveMensagemRecebida) => Promise<boolean>;
   reagir?: (chave: ChaveMensagemRecebida, emoji: ReacaoWhatsApp) => Promise<boolean>;
   reacoesSeletivas?: boolean;
-  presenca?: (telefone: string, estado: 'available' | 'composing' | 'paused' | 'unavailable') => Promise<boolean>;
+  presenca?: (telefone: string, estado: 'available' | 'composing' | 'paused' | 'unavailable', opcoes?: { delayMs?: number }) => Promise<boolean>;
+  assinarPresenca?: (telefone: string) => Promise<boolean>;
   onboardingAutonomo?: (contaId: string, telefone: string, chaveMensagem?: ChaveMensagemRecebida) => DependenciasOnboardingAutonomo;
   obterHistoricoExtra?: (contaId: string, telefone: string) => string[];
   memoriaConversa?: ServicoMemoriaConversa;
   carregarMemoriaNucleo?: (contaId: string) => Promise<MemoriaNucleoPrompt | null>;
-  dispararSleepTime?: (contaId: string) => void;
+  carregarCasosOperacionais?: (contaId: string) => Promise<CasoOperacionalRegistro[]>;
+  carregarAssuntosConversa?: (contaId: string) => Promise<AssuntoConversaRegistro[]>;
+  encerrarAssuntoExplicitamente?: (contaId: string, motivo: string) => Promise<void>;
+  agendarFollowUpAssuntoAberto?: (contaId: string, telefone: string) => Promise<void>;
+  carregarAgendamentosAtivos?: (contaId: string) => Promise<AcaoAgendadaRegistro[]>;
+  dispararSleepTime?: (contaId: string, sinais?: readonly SinalErroHarness[]) => void;
   baixarMidia?: ResolverMidiaDeps['baixarMidia'];
   transcreverAudio?: ResolverMidiaDeps['transcreverAudio'];
   lerComprovante?: ResolverMidiaDeps['lerComprovante'];
@@ -134,16 +188,78 @@ export function criarRouterWebhookAgente(deps: {
   // Compatibilidade de testes e processo de leitura sem permissão de escrita.
   // O servidor principal usa a reserva durável abaixo para sobreviver a réplicas.
   const mensagensVistas = new Set<string>();
+  const mensagensCadastroVistas = new Set<string>();
   const contextoPorConta = new Map<string, string[]>();
   // Somente no piloto read-only; no modo durável o banco é a autoridade.
   const tarefasEmMemoria = new Map<string, TarefaPendente[]>();
-  const coalescedorTexto = criarCoalescedorMensagens({ janelaMs: deps.janelaCoalescenciaMs ?? 0 });
+  const janelaCoalescenciaInicial = deps.janelaInicialCoalescenciaMs ?? deps.janelaCoalescenciaMs ?? 0;
+  const coalescedorTexto = criarCoalescedorMensagens<ChaveMensagemRecebida>({
+    janelaInicialMs: janelaCoalescenciaInicial,
+    janelaPreambuloMs: deps.janelaPreambuloCoalescenciaMs,
+    janelaRajadaMs: deps.janelaRajadaCoalescenciaMs ?? janelaCoalescenciaInicial,
+    ttlDigitandoMs: deps.ttlDigitandoCoalescenciaMs,
+    maxEsperaMs: deps.maxEsperaCoalescenciaMs,
+    gracaAposPausarMs: deps.gracaAposPausarCoalescenciaMs
+  });
+  const lidParaTelefone = new Map<string, string>();
+  const chavesPorTelefone = new Map<string, Set<string>>();
+  const presencaDigitandoAtivaPorTelefone = new Map<string, number>();
+  const assinaturaPresencaPorTelefone = new Map<string, number>();
+  const ttlDigitandoMs = deps.ttlDigitandoCoalescenciaMs ?? 15_000;
   const filaTurnos = criarFilaTurnosConversa();
+
+  const registrarChaveTelefone = (telefone: string, chaveContexto: string) => {
+    let conjunto = chavesPorTelefone.get(telefone);
+    if (!conjunto) {
+      if (chavesPorTelefone.size > 300) {
+        const maisAntigo = chavesPorTelefone.keys().next().value;
+        if (maisAntigo) chavesPorTelefone.delete(maisAntigo);
+      }
+      conjunto = new Set();
+      chavesPorTelefone.set(telefone, conjunto);
+    }
+    conjunto.add(chaveContexto);
+  };
 
   // byEvents=true adiciona /messages-update. Mesmo handler autenticado
   // da rota-base, sem mudar a configuracao ativa da Evolution.
-  router.post(['/', '/messages-update'], async (req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
+  router.post(['/', '/messages-update', '/presence-update'], async (req, res) => {
+    const executarRecepcaoWebhook = instrumentar(
+      'recepcao-webhook',
+      async () => {
+        res.setHeader('Cache-Control', 'no-store');
+    if (ehEventoPresencaWebhook(req.body)) {
+      if (!segredoIgual(req.header('x-webhook-secret'), deps.segredo)) {
+        res.sendStatus(401); return;
+      }
+      const presencaExtraida = extrairPresencaWebhook(req.body);
+      if (!presencaExtraida || !deps.ativo || !deps.envioAtivo || presencaExtraida.instancia !== deps.instancia) {
+        res.sendStatus(204); return;
+      }
+      const telefonePresenca = presencaExtraida.telefoneDireto ?? lidParaTelefone.get(presencaExtraida.jidBruto) ?? null;
+      if (telefonePresenca) {
+        if (presencaExtraida.digitando) {
+          presencaDigitandoAtivaPorTelefone.set(telefonePresenca, Date.now() + ttlDigitandoMs);
+        } else {
+          presencaDigitandoAtivaPorTelefone.delete(telefonePresenca);
+        }
+        const destinos = new Set<string>([
+          ...(chavesPorTelefone.get(telefonePresenca) ?? []),
+          JSON.stringify(['sem_cadastro', telefonePresenca])
+        ]);
+        for (const chaveDestino of destinos) {
+          coalescedorTexto.registrarPresencaDigitando(chaveDestino, presencaExtraida.digitando);
+        }
+        deps.aoEventoObservabilidade?.({
+          tag: 'WEBHOOK',
+          status: 'recebido',
+          titulo: presencaExtraida.digitando ? 'Usuário digitando/gravando no WhatsApp' : 'Usuário pausou digitação',
+          detalhe: `${presencaExtraida.statusBruto} (${presencaExtraida.jidBruto})`,
+          telefone: telefonePresenca
+        });
+      }
+      res.sendStatus(200); return;
+    }
     // Eventos de recibo autenticados sao passivos: nao disparam IA, nao
     // enviam mensagem e nao consomem URL, inclusive com IA pausada.
     const possivelRecibo=typeof req.body?.event==='string' &&
@@ -167,21 +283,44 @@ export function criarRouterWebhookAgente(deps: {
       }
       return;
     }
-    if (!deps.ativo || !deps.envioAtivo) { res.sendStatus(204); return; }
+    if (!deps.ativo || !deps.envioAtivo) {
+      deps.aoEventoObservabilidade?.({ tag: 'VALIDACAO', status: 'rejeitado', titulo: 'Webhook recusado: agente/envio inativo' });
+      res.sendStatus(204); return;
+    }
     if (!segredoIgual(req.header('x-webhook-secret'), deps.segredo)) {
+      deps.aoEventoObservabilidade?.({ tag: 'VALIDACAO', status: 'rejeitado', titulo: 'Webhook recusado: x-webhook-secret inválido' });
       res.sendStatus(401); return;
     }
     const parsed = eventoSchema.safeParse(req.body);
-    if (!parsed.success) { res.sendStatus(204); return; }
+    if (!parsed.success) {
+      deps.aoEventoObservabilidade?.({ tag: 'VALIDACAO', status: 'rejeitado', titulo: 'Webhook ignorado: schema inválido' });
+      res.sendStatus(204); return;
+    }
     const evento = parsed.data;
     if (evento.instance !== deps.instancia || evento.event?.toLowerCase().replace(/_/g, '.') !== 'messages.upsert' || evento.data.key.fromMe) {
       res.sendStatus(204); return;
     }
+    const traceId = `msg-${evento.data.key.id.slice(-10)}`;
+    const obs = (ev: Parameters<PortaObservabilidade>[0]) =>
+      deps.aoEventoObservabilidade?.({ traceId, ...ev });
     const jidBruto = String(evento.data.key.remoteJid || '');
     const jidAlt = String((evento.data.key as Record<string, unknown>)['remoteJidAlt'] || (evento.data.key as Record<string, unknown>)['senderPn'] || '');
-    const jid = /^(\d{10,13})@s\.whatsapp\.net$/.exec(jidBruto)
-      ?? (jidBruto.endsWith('@lid') ? /^(\d{10,13})@s\.whatsapp\.net$/.exec(jidAlt) : null);
+    const jidLidExtra = String((evento.data.key as Record<string, unknown>)['senderLid'] || '');
+    const jidBase = normalizarJidBase(jidBruto);
+    const jidAltBase = normalizarJidBase(jidAlt);
+    const jid = /^(\d{10,13})@s\.whatsapp\.net$/.exec(jidBase)
+      ?? (jidBase.endsWith('@lid') ? /^(\d{10,13})@s\.whatsapp\.net$/.exec(jidAltBase) : null);
     const telefone = jid?.[1];
+    if (telefone) {
+      const lidsParaGuardar = [jidBase, jidAltBase, normalizarJidBase(jidLidExtra)].filter(j => j.endsWith('@lid'));
+      for (const lidJ of lidsParaGuardar) {
+        if (lidParaTelefone.size > 500) {
+          const maisAntigoLid = lidParaTelefone.keys().next().value;
+          if (maisAntigoLid) lidParaTelefone.delete(maisAntigoLid);
+        }
+        lidParaTelefone.set(lidJ, telefone);
+      }
+    }
     const msgBruta = (evento.data.message ?? {}) as Record<string, Record<string, unknown> | string | undefined>;
     const tipoMidia: TipoMidiaMensagem = msgBruta['audioMessage'] ? 'audio'
       : msgBruta['imageMessage'] ? 'imagem'
@@ -209,10 +348,35 @@ export function criarRouterWebhookAgente(deps: {
         || ((tipoMidia === 'imagem' || tipoMidia === 'documento') && deps.lerComprovante)
       )
     );
-    if (!telefone || (!texto.trim() && !aceitaMidiaSemTexto) || texto.length > 1500) { res.sendStatus(204); return; }
+    obs({
+      tag: 'WEBHOOK',
+      status: 'recebido',
+      titulo: `Mensagem recebida (${tipoMidia})`,
+      detalhe: (texto.trim() || nomeArquivoMidia || '[sem texto]').slice(0, 180),
+      ...(telefone ? { telefone } : {}),
+      dados: { instancia: evento.instance, tipoMidia, mensagemId: evento.data.key.id }
+    });
+    if (!telefone || (!texto.trim() && !aceitaMidiaSemTexto) || texto.length > 1500) {
+      obs({
+        tag: 'VALIDACAO',
+        status: 'rejeitado',
+        titulo: !telefone ? 'Ignorada: telefone inválido' : texto.length > 1500 ? 'Ignorada: texto > 1500 chars' : 'Ignorada: mensagem vazia ou mídia sem leitor',
+        ...(telefone ? { telefone } : {})
+      });
+      res.sendStatus(204); return;
+    }
     const variantes = gerarVariantesTelefoneBrasileiro(telefone);
-    if (deps.allowlist.length !== 1 ||
-        !gerarVariantesTelefoneBrasileiro(deps.allowlist[0]!).some(v => variantes.includes(v))) {
+    const permitidoAllowlist = telefonePermitidoNaAllowlist({
+      variantes,
+      allowlist: deps.allowlist,
+      modo: deps.modoAutorizacao,
+      telefoneBruto: telefone
+    });
+    const permitidoExtra = !permitidoAllowlist && deps.autorizarTelefoneExtra
+      ? await deps.autorizarTelefoneExtra(telefone).catch(() => false)
+      : false;
+    if (!permitidoAllowlist && !permitidoExtra) {
+      obs({ tag: 'VALIDACAO', status: 'rejeitado', titulo: 'Bloqueada na allowlist', telefone });
       res.sendStatus(204); return;
     }
 
@@ -231,16 +395,30 @@ export function criarRouterWebhookAgente(deps: {
     let reservada = false;
     let contaId: string | null = null;
     let digitando = false;
-    let intervalo: ReturnType<typeof setInterval> | undefined;
-    let presencaPendente: Promise<void> = Promise.resolve();
-    // Serializa renovação e parada: um composing atrasado não pode chegar
-    // depois do paused. Na falha do provedor, o atendimento segue.
-    const renovarPresenca = (): Promise<void> => {
-      presencaPendente = presencaPendente.then(async () => {
-        if (!digitando || !deps.presenca) return;
-        try { await deps.presenca(telefone, 'composing'); } catch { /* Efeito opcional. */ }
-      });
-      return presencaPendente;
+    let geracaoPresenca = 0;
+    let timerPresenca: ReturnType<typeof setTimeout> | undefined;
+    // Renova composing em blocos longos sem bloquear o turno; paused sai só no finally após todos os balões.
+    const manterDigitando = (): void => {
+      if (!digitando || !deps.presenca) return;
+      if (timerPresenca) {
+        clearTimeout(timerPresenca);
+        timerPresenca = undefined;
+      }
+      const geracaoAtual = ++geracaoPresenca;
+      const inicio = Date.now();
+      try {
+        void Promise.resolve(deps.presenca(telefone, 'composing'))
+          .catch(() => false)
+          .finally(() => {
+            if (!digitando || geracaoAtual !== geracaoPresenca) return;
+            const espera = Math.max(50, 11_500 - (Date.now() - inicio));
+            timerPresenca = setTimeout(() => {
+              timerPresenca = undefined;
+              if (digitando && geracaoAtual === geracaoPresenca) manterDigitando();
+            }, espera);
+            timerPresenca.unref?.();
+          });
+      } catch { /* Efeito opcional. */ }
     };
     let enviado = false;
     try {
@@ -248,7 +426,10 @@ export function criarRouterWebhookAgente(deps: {
         "select distinct conta_id from usuarios where ativo=true and auth_user_id is not null and conta_id is not null and regexp_replace(telefone, '[^0-9]', '', 'g') = any($1::text[]) limit 2",
         [variantes]
       );
-      if (conta.rows.length > 1) { res.sendStatus(204); return; }
+      if (conta.rows.length > 1) {
+        obs({ tag: 'VALIDACAO', status: 'rejeitado', titulo: 'Recusada: múltiplas contas para o telefone', telefone });
+        res.sendStatus(204); return;
+      }
       contaId = conta.rows[0]?.conta_id ?? null;
       if (deps.receberCodigoAmplimed?.(contaId, telefone, texto)) {
         const bruto = (req as typeof req & { rawBody?: Buffer }).rawBody;
@@ -256,6 +437,47 @@ export function criarRouterWebhookAgente(deps: {
         req.body = {};
         res.sendStatus(204);
         return;
+      }
+      if (deps.cadastroDiretoWhatsapp) {
+        if (deps.persistirConversa && contaId) {
+          if (!await reservarMensagemConversa(deps.pool, contaId, evento.instance, evento.data.key.id)) {
+            res.sendStatus(200); return;
+          }
+          reservada = true;
+        }
+        const resultadoDireto = await filaTurnos.executar(
+          `cadastro:${variantes[0] ?? telefone}`,
+          () => executarCadastroDiretoNoWebhook(
+            {
+              pool: deps.pool,
+              persistirConversa: deps.persistirConversa,
+              cadastroDiretoWhatsapp: deps.cadastroDiretoWhatsapp!,
+              enviar: deps.enviar,
+              serializarEnvio: deps.serializarEnvio,
+              pausaEntreBaloesMs: deps.pausaEntreBaloesMs,
+              mostrarOnline: deps.mostrarOnline,
+              marcarLida: deps.marcarLida,
+              presenca: deps.presenca,
+              memoriaConversa: deps.memoriaConversa
+            },
+            {
+              instancia: evento.instance,
+              chaveMensagem: evento.data.key,
+              telefone,
+              texto,
+              contaIdInicial: contaId,
+              jaReservada: reservada,
+              mensagensVistas: mensagensCadastroVistas
+            }
+          )
+        );
+        if (resultadoDireto.tratado) {
+          res.sendStatus(resultadoDireto.statusHttp);
+          return;
+        }
+        if (resultadoDireto.contaId && !contaId) {
+          contaId = resultadoDireto.contaId;
+        }
       }
       // Somente SELECT sem resultado é evidência de conta ausente.
       // Uma falha de consulta cai no catch e jamais é tratada como ausência.
@@ -268,10 +490,13 @@ export function criarRouterWebhookAgente(deps: {
       })).filter(p => nomeProfissionalValido(p.nome));
       let estado: EstadoConversa = deps.persistirConversa && contaId ? await lerEstadoConversa(deps.pool, contaId) : {};
       if (deps.persistirConversa && contaId) {
-        if (!await reservarMensagemConversa(deps.pool, contaId, evento.instance, evento.data.key.id)) {
-          res.sendStatus(200); return;
+        if (!reservada) {
+          if (!await reservarMensagemConversa(deps.pool, contaId, evento.instance, evento.data.key.id)) {
+            obs({ tag: 'VALIDACAO', status: 'rejeitado', titulo: 'Duplicada ignorada (idempotência)', telefone });
+            res.sendStatus(200); return;
+          }
+          reservada = true;
         }
-        reservada = true;
         if (deps.propostaEmissaoWhatsApp && deps.enviarPropostaEmissao) {
           const ref = (tipo:'mensagem'|'conversa', id?:string) => createHmac('sha256',deps.segredo)
             .update(JSON.stringify(['proposta_fiscal',tipo,evento.instance,telefone,id])).digest('hex');
@@ -325,6 +550,32 @@ export function criarRouterWebhookAgente(deps: {
         }
       }
       const chaveContexto = JSON.stringify([contaId ?? 'sem_cadastro', telefone]);
+      registrarChaveTelefone(telefone, chaveContexto);
+      if (deps.assinarPresenca) {
+        const expiraAssinatura = assinaturaPresencaPorTelefone.get(telefone) ?? 0;
+        if (expiraAssinatura <= Date.now()) {
+          assinaturaPresencaPorTelefone.set(telefone, Date.now() + 240_000);
+          void deps.assinarPresenca(telefone).catch(() => false);
+        }
+      }
+      if ((presencaDigitandoAtivaPorTelefone.get(telefone) ?? 0) > Date.now()) {
+        coalescedorTexto.registrarPresencaDigitando(chaveContexto, true);
+      } else {
+        presencaDigitandoAtivaPorTelefone.delete(telefone);
+      }
+      // Coalesce rajadas curtas antes de classificar tarefas e acionar triagem/blue tick.
+      let chavesRecebidas: ChaveMensagemRecebida[] = [evento.data.key];
+      if (tipoMidia === 'texto' && janelaCoalescenciaInicial > 0) {
+        const agrupado = await coalescedorTexto.aguardar(chaveContexto, texto, evento.data.key);
+        if (!agrupado.executar) {
+          obs({ tag: 'VALIDACAO', status: 'aprovado', titulo: 'Mensagem agrupada na coalescência com a próxima', telefone });
+          if (reservada && contaId) await finalizarMensagemConversa(deps.pool, contaId, evento.instance, evento.data.key.id, true);
+          res.sendStatus(200);
+          return;
+        }
+        texto = agrupado.textoUnificado;
+        if (agrupado.metadados.length > 0) chavesRecebidas = agrupado.metadados;
+      }
       // Guarda somente referência e tipo fechado, nunca o conteúdo da solicitação.
       const remetenteRef = referenciaDiagnostica(deps.segredo, 'mensagem', ['remetente', telefone]);
       const anteriores = deps.persistirConversa && contaId ?
@@ -353,34 +604,28 @@ export function criarRouterWebhookAgente(deps: {
       } else if (!deps.persistirConversa) {
         tarefasEmMemoria.set(chaveContexto, tarefasPendentes);
       }
-      if (deps.mostrarOnline && deps.presenca) {
-        void deps.presenca(telefone, 'available').catch(() => false);
-      }
-      try { await deps.marcarLida?.(evento.data.key); } catch { /* Sem impacto sobre resposta. */ }
-      if (tipoMidia === 'texto' && (deps.janelaCoalescenciaMs ?? 0) > 0) {
-        const agrupado = await coalescedorTexto.aguardar(chaveContexto, texto);
-        if (!agrupado.executar) {
-          if (reservada && contaId) await finalizarMensagemConversa(deps.pool, contaId, evento.instance, evento.data.key.id, true);
-          res.sendStatus(200);
-          return;
-        }
-        texto = agrupado.textoUnificado;
-      }
+      obs({
+        tag: 'VALIDACAO',
+        status: 'aprovado',
+        titulo: 'Mensagem validada e encaminhada ao agente',
+        detalhe: `conta=${contaId ? contaId.slice(0, 8) : 'sem_cadastro'} | texto="${texto.slice(0, 120)}"`,
+        telefone
+      });
 
       const statusFinal = await filaTurnos.executar(chaveContexto, async aguardouAnterior => {
         try {
           if (aguardouAnterior && deps.persistirConversa && contaId) {
             estado = await lerEstadoConversa(deps.pool, contaId);
           }
-          const emoji = reacaoContextual(texto, { tipoMidia, seletiva: Boolean(deps.reacoesSeletivas) });
-          if (emoji) {
-            try { await deps.reagir?.(evento.data.key, emoji); } catch { /* Sem impacto. */ }
-          }
-          if (deps.presenca) {
-            digitando = true;
-            await renovarPresenca();
-            intervalo = setInterval(() => { void renovarPresenca(); }, 1500);
-          }
+          const chaveAlvoReacao = chavesRecebidas[chavesRecebidas.length - 1] ?? evento.data.key;
+          let lidaMarcada = false;
+          const marcarTodasLidas = async (): Promise<void> => {
+            if (lidaMarcada || !deps.marcarLida) return;
+            lidaMarcada = true;
+            for (const chave of chavesRecebidas) {
+              try { await deps.marcarLida(chave); } catch { /* Sem impacto sobre resposta. */ }
+            }
+          };
 
           const midiaResolvida = await resolverMidiaMensagemAgente({
             instancia: evento.instance,
@@ -392,6 +637,7 @@ export function criarRouterWebhookAgente(deps: {
             nomeArquivo: nomeArquivoMidia
           }, deps);
           if (midiaResolvida.respostaDiretaErro) {
+            await marcarTodasLidas();
             enviado = await deps.enviar(telefone, midiaResolvida.respostaDiretaErro);
             if (reservada && contaId) await finalizarMensagemConversa(deps.pool, contaId, evento.instance, evento.data.key.id, enviado);
             return enviado ? 200 : 503;
@@ -418,13 +664,25 @@ export function criarRouterWebhookAgente(deps: {
       // O agente consulta recibo pela ferramenta se houver necessidade.
       const trabalhos=contaId&&deps.listarTrabalhos
         ? await deps.listarTrabalhos(contaId,telefone,evento.instance):[];
-      const [memoriaCarregada, memoriaNucleo] = await Promise.all([
+      if (contaId && deps.encerrarAssuntoExplicitamente && detectarEncerramentoExplicitoUsuario(texto)) {
+        await deps.encerrarAssuntoExplicitamente(contaId, texto).catch(() => undefined);
+      }
+      const [memoriaCarregada, memoriaNucleo, agendamentosAtivos, casosOperacionais, assuntosConversa] = await Promise.all([
         contaId && deps.memoriaConversa
           ? deps.memoriaConversa.carregarContexto(contaId).catch(() => null)
           : Promise.resolve(null),
         contaId && deps.carregarMemoriaNucleo
           ? deps.carregarMemoriaNucleo(contaId).catch(() => null)
-          : Promise.resolve(null)
+          : Promise.resolve(null),
+        contaId && deps.carregarAgendamentosAtivos
+          ? deps.carregarAgendamentosAtivos(contaId).catch(() => [] as AcaoAgendadaRegistro[])
+          : Promise.resolve([] as AcaoAgendadaRegistro[]),
+        contaId && deps.carregarCasosOperacionais
+          ? deps.carregarCasosOperacionais(contaId).catch(() => [] as CasoOperacionalRegistro[])
+          : Promise.resolve([] as CasoOperacionalRegistro[]),
+        contaId && deps.carregarAssuntosConversa
+          ? deps.carregarAssuntosConversa(contaId).catch(() => [] as AssuntoConversaRegistro[])
+          : Promise.resolve([] as AssuntoConversaRegistro[])
       ]);
       const contextoTurnos = memoriaCarregada
         ? memoriaCarregada.turnosCurtoPrazo
@@ -432,6 +690,16 @@ export function criarRouterWebhookAgente(deps: {
             ...(contaId && deps.obterHistoricoExtra ? deps.obterHistoricoExtra(contaId, telefone) : []),
             ...(contextoPorConta.get(chaveContexto) ?? [])
           ].slice(-8);
+      const leituraEmocional = analisarEmocaoMensagem(texto, contextoTurnos);
+      const emoji = reacaoContextual(texto, {
+        tipoMidia,
+        seletiva: Boolean(deps.reacoesSeletivas),
+        emocao: leituraEmocional.emocaoPrincipal
+      });
+
+      const sinaisErroTurno: SinalErroHarness[] = [];
+      const correcaoUsuario = detectarCorrecaoExplicitaUsuario(texto);
+      if (correcaoUsuario) sinaisErroTurno.push(correcaoUsuario);
       const autonomia = contaId && deps.onboardingAutonomo
         ? deps.onboardingAutonomo(contaId, telefone, evento.data.key)
         : undefined;
@@ -442,10 +710,11 @@ export function criarRouterWebhookAgente(deps: {
           t.instancia===evento.instance&&t.remetenteRef===remetenteRef),
         painelUrl: deps.painelUrl,
         contexto: contextoTurnos,
+        leituraEmocional,
         ...(memoriaNucleo ? { memoriaNucleo } : {}),
-        ...(memoriaCarregada?.resumosLongoPrazo.length
-          ? { memoriaLongoPrazo: memoriaCarregada.resumosLongoPrazo }
-          : {}),
+        ...(casosOperacionais.length ? { casosOperacionais } : {}),
+        ...(assuntosConversa.length ? { assuntosConversa } : {}),
+        ...(agendamentosAtivos.length ? { agendamentosAtivos } : {}),
         ...(midiaResolvida.comprovanteRecebidoNoTurno
           ? { comprovanteRecebidoNoTurno: midiaResolvida.comprovanteRecebidoNoTurno }
           : {}),
@@ -457,6 +726,8 @@ export function criarRouterWebhookAgente(deps: {
         modeloTeste: deps.modeloTeste,controleCusto:deps.controleCusto,
         exigirControleCusto:deps.exigirControleCusto,
         consultarStatus: deps.consultarStatus, aoDiagnostico,
+        aoSinalErroHarness: sinal => { sinaisErroTurno.push(sinal); },
+        aoEventoObservabilidade: ev => obs({ ...ev, telefone }),
         ...(contaId ? { referenciaContaAgenda: async () => {
           // Novo acesso sempre pertence à conta. Para quem já tinha agenda
           // conectada sob médico, reutilizar a conexão antiga sem migrá-la.
@@ -555,17 +826,23 @@ export function criarRouterWebhookAgente(deps: {
         ...urlsCertificado,
         ...separarBaloes(resposta).filter(balao => !urlsCertificado.has(balao))
       ];
-      if (intervalo) {
-        clearInterval(intervalo);
-        intervalo = undefined;
-      }
       enviado = baloes.length > 0;
+      if (baloes.length > 0) {
+        await marcarTodasLidas();
+        if (emoji && deps.reagir) {
+          try { await deps.reagir(chaveAlvoReacao, emoji); } catch { /* Sem impacto. */ }
+        }
+        if (deps.presenca && !digitando) {
+          digitando = true;
+          manterDigitando();
+        }
+      }
       const enviarTodosBaloes = async () => {
         const pausaBase = deps.pausaEntreBaloesMs ?? 0;
         for (let i = 0; i < baloes.length; i++) {
           const balao = baloes[i]!;
           if (i > 0 && pausaBase > 0) {
-            void renovarPresenca();
+            manterDigitando();
             const espera = Math.min(700, Math.max(250, Math.round(pausaBase * 0.5 + balao.length * 4)));
             await new Promise(r => setTimeout(r, espera));
           }
@@ -576,11 +853,21 @@ export function criarRouterWebhookAgente(deps: {
           if (reservada && contaId) await registrarBalaoConversa(deps.pool, contaId, evento.instance, evento.data.key.id);
         }
       };
-      if (deps.serializarEnvio) {
-        await deps.serializarEnvio(telefone, enviarTodosBaloes);
-      } else {
-        await enviarTodosBaloes();
+      if (baloes.length > 0) {
+        if (deps.serializarEnvio) {
+          await deps.serializarEnvio(telefone, enviarTodosBaloes);
+        } else {
+          await enviarTodosBaloes();
+        }
       }
+      obs({
+        tag: 'ENVIO',
+        status: enviado ? 'concluido' : 'erro',
+        titulo: enviado ? `Resposta enviada (${baloes.length} balão(ões))` : 'Falha ao enviar resposta no WhatsApp',
+        detalhe: baloes.join(' | ').slice(0, 260),
+        telefone,
+        dados: { baloes: baloes.length }
+      });
 
       if (enviado) {
         const baseEstado = descobertaVerificada ? { ...estado, descoberta: descobertaVerificada } : estado;
@@ -624,7 +911,9 @@ export function criarRouterWebhookAgente(deps: {
             'PREFERENCIAS_SALVAS', 'MEMORIA_CONSULTADA', 'AGENDA_ATENDIMENTOS_CONSULTADOS',
             'EMISSAO_ENFILEIRADA', 'EMISSAO_PREPARADA', 'EMISSAO_CANCELADA', 'EMISSOES_CONSULTADAS', 'PAGADOR_SECUNDARIO_SALVO',
             'LINK_ACEITO_PARA_ENVIO', 'PROFISSIONAIS_ENCONTRADOS', 'DADOS_PROFISSIONAIS_SALVOS',
-            'PANORAMA_FISCAL_CONSULTADO', 'CONFERENCIA_REALIZADA', 'PERIODO_REGISTRADO'
+            'PANORAMA_FISCAL_CONSULTADO', 'CONFERENCIA_REALIZADA', 'PERIODO_REGISTRADO',
+            'AGENDA_FISICA_REGISTRADA', 'PACIENTES_PDF_IMPORTADOS', 'COMPROVANTES_WHATSAPP_VERIFICADOS',
+            'DADOS_PACIENTE_WHATSAPP_CONSULTADOS', 'PESQUISA_WHATSAPP_CONCLUIDA', 'PESQUISA_AGENDA_CONCLUIDA'
           ].includes(f.codigo)) || Boolean(midiaResolvida.comprovanteRecebidoNoTurno?.['ehComprovante']);
           if (concluiuAcao) {
             try { await deps.reagir?.(evento.data.key, '✅'); } catch { /* Sem impacto. */ }
@@ -656,11 +945,14 @@ export function criarRouterWebhookAgente(deps: {
         // Persiste memória conversacional sanitizada (curto prazo do dia + compactação progressiva).
         if (contaId && deps.memoriaConversa) {
           await deps.memoriaConversa.registrarMensagem(contaId, 'medico', texto).catch(() => false);
-          await deps.memoriaConversa.registrarMensagem(contaId, 'noto', resposta).catch(() => false);
+          if (resposta.trim()) {
+            await deps.memoriaConversa.registrarMensagem(contaId, 'noto', resposta).catch(() => false);
+          }
           void deps.memoriaConversa.compactarSeNecessario(contaId).catch(() => false);
         }
         if (contaId) {
-          deps.dispararSleepTime?.(contaId);
+          deps.dispararSleepTime?.(contaId, sinaisErroTurno.length ? sinaisErroTurno : undefined);
+          void deps.agendarFollowUpAssuntoAberto?.(contaId, telefone).catch(() => undefined);
         }
         // Mantém memória curta em RAM como fallback quando o repositório durável não estiver injetado.
         const novasTrocas = [
@@ -691,25 +983,37 @@ export function criarRouterWebhookAgente(deps: {
           if (reservada && contaId) await finalizarMensagemConversa(deps.pool, contaId, evento.instance, evento.data.key.id, enviado);
           return enviado ? 200 : 503;
         } finally {
-          if (intervalo) {
-            clearInterval(intervalo);
-            intervalo = undefined;
+          if (timerPresenca) {
+            clearTimeout(timerPresenca);
+            timerPresenca = undefined;
           }
           if (digitando) {
             digitando = false;
-            await presencaPendente.catch(() => {});
+            geracaoPresenca++;
             await deps.presenca?.(telefone, 'paused').catch(() => false);
           }
         }
       });
       res.sendStatus(statusFinal);
-    } catch {
+    } catch (erroWebhook) {
       // Incerto: nenhum replay automático de balões possivelmente enviados.
+      deps.aoEventoObservabilidade?.({
+        traceId: `err-${evento.data.key.id.slice(-10)}`,
+        tag: 'WEBHOOK',
+        status: 'erro',
+        titulo: 'Exceção no processamento do webhook (HTTP 503)',
+        detalhe: erroWebhook instanceof Error ? erroWebhook.message : String(erroWebhook),
+        telefone
+      });
       if (reservada && contaId) {
         await finalizarMensagemConversa(deps.pool, contaId, evento.instance, evento.data.key.id, false).catch(() => {});
       }
       res.sendStatus(503);
     }
+      },
+      { resumirEntrada: () => ({ rota: req.path, evento: String(req.body?.event ?? 'mensagem') }) }
+    );
+    await executarNoContextoHarness({ pecaInicial: 'recepcao-webhook' }, () => executarRecepcaoWebhook());
   });
   return router;
 }
