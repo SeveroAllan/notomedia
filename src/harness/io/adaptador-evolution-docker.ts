@@ -19,10 +19,6 @@ export interface InstanciaAbertaEvolution {
 }
 
 export interface PortaCanalEvolution {
-  /** "Digitando" por `duracaoMs`. Melhor esforço. */
-  sinalizarDigitando?(params: { telefone: string; duracaoMs: number }): Promise<void>;
-  /** Marca como lido as mensagens recebidas do contratante. Melhor esforço. */
-  marcarComoLido?(params: { telefone: string; messageIds: string[] }): Promise<void>;
   enviarTexto(params: {
     telefone: string;
     texto: string;
@@ -179,28 +175,8 @@ export function criarAdaptadorEvolutionDocker(cfg: ConfigEvolutionDocker = {}): 
   const apiKey = (cfg.apiKey || CHAVE_DOCKER_EVOLUTION_PADRAO).trim();
   const instancia = (cfg.instancia || INSTANCIA_DOCKER_EVOLUTION_PADRAO).trim();
   const chavesEnviadas = new Set<string>();
-  const postarEvolution = async (caminho: string, corpo: unknown): Promise<void> => {
-    await fetch(`${urlBase}${caminho}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', apikey: apiKey },
-      body: JSON.stringify(corpo),
-      signal: AbortSignal.timeout(4_000)
-    }).catch(() => undefined);
-  };
 
   return {
-    async sinalizarDigitando({ telefone, duracaoMs }) {
-      await postarEvolution(`/chat/sendPresence/${encodeURIComponent(instancia)}`, { number: telefone, presence: 'composing', delay: duracaoMs });
-    },
-
-    async marcarComoLido({ telefone, messageIds }) {
-      if (messageIds.length === 0) return;
-      const remoteJid = `${telefone}@s.whatsapp.net`;
-      await postarEvolution(`/chat/markMessageAsRead/${encodeURIComponent(instancia)}`, {
-        readMessages: messageIds.map(id => ({ remoteJid, fromMe: false, id }))
-      });
-    },
-
     async enviarTexto({ telefone, texto, idempotencyKey }) {
       if (chavesEnviadas.has(idempotencyKey)) {
         return { ok: true, duplicado: true };

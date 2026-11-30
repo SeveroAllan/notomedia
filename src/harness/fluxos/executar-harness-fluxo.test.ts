@@ -311,15 +311,12 @@ describe('executar-harness-fluxo', () => {
     assert.equal(checkpointer.obterMemoriaRecente('th-ok').length, 2);
   });
 
-  it('fica em silêncio até o plano; só então marca lido, digita, conta o plano e entrega o resultado', async () => {
+  it('envia retorno imediato paralelo ao sintetizador enquanto delega ao subagente', async () => {
     const mensagensEnviadas: string[] = [];
-    const ordem: string[] = [];
     const checkpointer = new CheckpointerHarness();
     const modeloParalelo: PortaModeloJson = {
       async gerarJson(req) {
         if (req.systemPrompt === 'planner md') {
-          await new Promise(r => setTimeout(r, 40));
-          ordem.push('planner-pronto');
           return {
             tokensEntrada: 80,
             tokensSaida: 60,
@@ -393,7 +390,7 @@ describe('executar-harness-fluxo', () => {
             tokensSaida: 25,
             dados: req.schema.parse({
               mensagem_whatsapp:
-                payload.fase === 'plano_definido'
+                payload.fase === 'imediato_paralelo'
                   ? 'Oi, boa tarde! Já estou vendo a conversa da Ana aqui.'
                   : 'Achei: Ana pediu nota de R$ 350.',
               aguardando_confirmacao_hitl: false,
@@ -445,15 +442,8 @@ describe('executar-harness-fluxo', () => {
         fontes: criarFontesDominioEmMemoria(),
         prompts: PROMPTS_TESTE,
         canalEvolution: {
-          async marcarComoLido() {
-            ordem.push('lido');
-          },
-          async sinalizarDigitando() {
-            ordem.push('digitando');
-          },
           async enviarTexto({ texto }) {
             mensagensEnviadas.push(texto);
-            ordem.push(`envio:${mensagensEnviadas.length}`);
             return { ok: true };
           },
           async enviarMidiaBase64() {
@@ -467,7 +457,6 @@ describe('executar-harness-fluxo', () => {
     assert.equal(mensagensEnviadas.length, 2);
     assert.ok(mensagensEnviadas[0]?.includes('Já estou vendo'));
     assert.ok(mensagensEnviadas[1]?.includes('R$ 350'));
-    assert.deepEqual(ordem.slice(0, 4), ['planner-pronto', 'lido', 'digitando', 'envio:1']);
     assert.equal(checkpointer.obterOuCriar('th-par').nos.find(n => n.id === 'end')?.status, 'done');
   });
 

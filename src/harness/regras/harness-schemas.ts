@@ -186,12 +186,6 @@ export const RespostaFinalSchema = z.object({
   idempotency_key: z.string().min(1)
 });
 
-/** Decisão do sintetizador na chegada: responder já (óbvio) ou esperar o plano. */
-export const TriagemSintetizadorSchema = z.object({
-  decisao: z.enum(['responder_ja', 'aguardar_planner']),
-  mensagem_whatsapp: z.string().nullish()
-});
-
 export type TurnoEntrada = z.infer<typeof TurnoEntradaSchema>;
 export type GuardrailResultado = z.infer<typeof GuardrailResultadoSchema>;
 export type RubricItem = z.infer<typeof RubricItemSchema>;

@@ -13,8 +13,6 @@
 
 import { montarContextoContaParaSintetizador, montarContextoUsuarioParaPlanner } from '../regras/contexto-usuario.js';
 import { feedbackParaPrompt, planejarComValidacao } from '../regras/validador-plano.js';
-import { criarEnvioHumano } from '../io/envio-humano.js';
-import { agendarAvisoDemora, type AvisoDemora } from './aviso-demora.js';
 import { montarPromptPlannerJson } from '../regras/prompt-planner.js';
 import {
   MODELO_NVIDIA_ULTRA,
@@ -25,7 +23,6 @@ import {
   GuardrailResultadoSchema,
   PlannerDecisaoSchema,
   RespostaFinalSchema,
-  TriagemSintetizadorSchema,
   SubagentResultadoSchema,
   ValidadorResultadoSchema,
   type AchadoNotaFiscal,
@@ -62,11 +59,7 @@ import {
   type PortaFontesDominioHarness
 } from '../io/repositorio-historico-wpp.js';
 
-/** Passado esse tempo sem resultado, o sintetizador avisa uma vez que ainda está trabalhando. */
-const AVISO_DEMORA_MS_PADRAO = 90_000;
-
 export interface DependenciasExecutarHarness {
-  readonly avisoDemoraMs?: number;
   readonly modelo: PortaModeloJson;
   readonly checkpointer: CheckpointerHarness;
   readonly fontes: PortaFontesDominioHarness;
@@ -165,55 +158,6 @@ export async function executarHarnessFluxo(
   const montarPromptPlanner = (baloesFaltantes: string[]) =>
     montarPromptPlannerJson({ turno, estadoConta, contextoUsuario, memoriaRecente, estadoTrabalho, baloesFaltantes });
 
-  const envioHumano = criarEnvioHumano({
-    canal: deps.canalEvolution,
-    telefone: turno.remetente_whatsapp,
-    messageIdsRecebidos: turno.mensagens_acumuladas.map(m => m.message_id)
-  });
-  const baseIdempotency = `${threadId}:${turno.mensagens_acumuladas.at(-1)?.message_id ?? Date.now()}`;
-
-  const triarNaChegada = async (): Promise<ResultadoExecutarHarness | null> => {
-    const tTriagem = Date.now();
-    try {
-      const r = await modelo.gerarJson({
-        modelo: modeloSintetizador,
-        systemPrompt: prompts.sintetizadorMd,
-        userPrompt: JSON.stringify({
-          fase: 'triagem',
-          pedido_original: turno.texto_consolidado,
-          memoria_recente: memoriaRecente,
-          contexto_conta: contextoConta,
-          aguardando_confirmacao_hitl: false,
-          idempotency_key: `${baseIdempotency}:triagem`
-        }),
-        schema: TriagemSintetizadorSchema
-      });
-      const texto = r.dados.mensagem_whatsapp?.trim();
-      if (r.dados.decisao !== 'responder_ja' || !texto) return null;
-      await envioHumano.enviar({ texto, idempotencyKey: `${baseIdempotency}:triagem` });
-      checkpointer.registrarMensagemMemoria(threadId, 'noto', texto);
-      checkpointer.atualizarVisual(threadId, {
-        statusPorNo: { planner: 'skipped', harness: 'skipped', subagent: 'skipped', validador: 'skipped', sintetizador: 'done', end: 'done' }
-      });
-      const resposta = { mensagem_whatsapp: texto, aguardando_confirmacao_hitl: false, idempotency_key: `${baseIdempotency}:triagem` };
-      checkpointer.registrarEtapa(threadId, {
-        turno: 1,
-        node_id: 'sintetizador',
-        titulo: 'Sintetizador — Resposta imediata (óbvio)',
-        timestamp: new Date().toISOString(),
-        duracao_ms: Date.now() - tTriagem,
-        dados_estruturados: resposta as unknown as Record<string, unknown>
-      });
-      return { ok: true, aguardandoHitl: false, resposta };
-    } catch {
-      return null; // Sem triagem, o planner decide como sempre.
-    }
-  };
-
-  // Triagem: o sintetizador responde já só o que é óbvio; o resto fica em silêncio até o plano.
-  const respostaImediata = await triarNaChegada();
-  if (respostaImediata) return respostaImediata;
-
   const tPlanner = Date.now();
   const externos = [
     ...estadoTrabalho.em_andamento.map(t => ({ ...t, pronto: false })),
@@ -291,52 +235,40 @@ export async function executarHarnessFluxo(
     );
   }
 
-  const avisosEnviados: string[] = [];
-  const planoParaSintetizador = {
-    estrategia: planner.estrategia,
-    subtarefas: planner.subtarefas.map(s => ({ titulo: s.titulo, objetivo: s.objetivo, permissoes: s.permissoes, depende_de: s.depende_de ?? [] })),
-    exige_confirmacao_humana: planner.exige_confirmacao_humana
-  };
-  /** Sintetizador fala entre planner e resultado: sempre a partir do plano real. */
-  const falarDuranteExecucao = async (fase: 'plano_definido' | 'andamento_demorado', sufixo: string, tInicio: number) => {
-    const key = `${baseIdempotency}:${sufixo}`;
-    const resp = await modelo.gerarJson({
+  const baseIdempotency = `${threadId}:${turno.mensagens_acumuladas.at(-1)?.message_id ?? Date.now()}`;
+  if (!respostaDireta && atribuicoesImediatas.length > 0) {
+    const tAck = Date.now();
+    const ackKey = `${baseIdempotency}:ack`;
+    const respAck = await modelo.gerarJson({
       modelo: modeloSintetizador,
       systemPrompt: prompts.sintetizadorMd,
       userPrompt: JSON.stringify({
-        fase,
+        fase: 'imediato_paralelo',
         pedido_original: turno.texto_consolidado,
         memoria_recente: memoriaRecente,
-        avisos_ja_enviados: avisosEnviados,
         contexto_conta: contextoConta,
         atribuicoes_imediatas: atribuicoesImediatas,
-        plano: planoParaSintetizador,
-        segundos_desde_o_pedido: Math.round((Date.now() - tInicio) / 1000),
+        subtarefas_em_andamento: planner.subtarefas.map(s => s.titulo),
         aguardando_confirmacao_hitl: false,
-        idempotency_key: key
+        idempotency_key: ackKey
       }),
       schema: RespostaFinalSchema
     });
-    const texto = resp.dados.mensagem_whatsapp;
-    await envioHumano.enviar({ texto, idempotencyKey: key });
-    avisosEnviados.push(texto);
-    checkpointer.registrarMensagemMemoria(threadId, 'noto', texto);
+    if (deps.canalEvolution) {
+      await deps.canalEvolution.enviarTexto({
+        telefone: turno.remetente_whatsapp,
+        texto: respAck.dados.mensagem_whatsapp,
+        idempotencyKey: ackKey
+      });
+    }
+    checkpointer.registrarMensagemMemoria(threadId, 'noto', respAck.dados.mensagem_whatsapp);
     checkpointer.registrarEtapa(threadId, {
       turno: 1,
       node_id: 'sintetizador',
-      titulo: fase === 'plano_definido' ? 'Sintetizador — Conta o plano' : 'Sintetizador — Andamento (demora)',
+      titulo: 'Sintetizador — Retorno Imediato (Paralelo)',
       timestamp: new Date().toISOString(),
-      duracao_ms: Date.now() - tInicio,
-      dados_estruturados: resp.dados as unknown as Record<string, unknown>
-    });
-  };
-  const tInicioExecucao = Date.now();
-  let avisoDemora: AvisoDemora | null = null;
-  if (!respostaDireta) {
-    await falarDuranteExecucao('plano_definido', 'plano', tInicioExecucao);
-    avisoDemora = agendarAvisoDemora({
-      aposMs: deps.avisoDemoraMs ?? AVISO_DEMORA_MS_PADRAO,
-      avisar: () => falarDuranteExecucao('andamento_demorado', 'demora', tInicioExecucao)
+      duracao_ms: Date.now() - tAck,
+      dados_estruturados: respAck.dados as unknown as Record<string, unknown>
     });
   }
 
@@ -566,7 +498,6 @@ export async function executarHarnessFluxo(
     .filter(r => !r.aprovado)
     .flatMap(r => r.ultimoValidador?.lacunas ?? []);
 
-  await avisoDemora?.cancelar();
   const exigeHitl = !respostaDireta && planner.exige_confirmacao_humana;
   if (exigeHitl) {
     checkpointer.registrarInterrupt(threadId, {
@@ -593,7 +524,6 @@ export async function executarHarnessFluxo(
       fase: respostaDireta ? 'responder_direto' : 'resultado_final',
       pedido_original: turno.texto_consolidado,
       memoria_recente: memoriaRecente,
-      avisos_ja_enviados: avisosEnviados,
       contexto_conta: contextoConta,
       classificacao_assunto: planner.classificacao_assunto,
       modo_execucao: planner.modo_execucao,
@@ -610,7 +540,13 @@ export async function executarHarnessFluxo(
   });
   const respostaFinal = respSint.dados;
 
-  await envioHumano.enviar({ texto: respostaFinal.mensagem_whatsapp, idempotencyKey });
+  if (deps.canalEvolution) {
+    await deps.canalEvolution.enviarTexto({
+      telefone: turno.remetente_whatsapp,
+      texto: respostaFinal.mensagem_whatsapp,
+      idempotencyKey
+    });
+  }
 
   checkpointer.marcarTrabalho(threadId, planner.subtarefas.map(sub => sub.id), 'finalizada');
   checkpointer.registrarMensagemMemoria(threadId, 'noto', respostaFinal.mensagem_whatsapp);

@@ -224,7 +224,7 @@ export function criarManipuladorRotasHarnessStudio(deps: DependenciasRotasHarnes
         remetente_whatsapp: String(body['telefone'] || '5551993904763'),
         mensagens_acumuladas: [
           {
-            message_id: String(body['message_id'] || `manual-${Date.now()}`),
+            message_id: `manual-${Date.now()}`,
             timestamp: new Date().toISOString(),
             texto,
             tipo: 'texto'
