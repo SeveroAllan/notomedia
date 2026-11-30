@@ -4,7 +4,8 @@
  * Isola rede, retries com backoff/jitter e parsing JSON validado por Zod.
  */
 
-import { z, type ZodType } from 'zod';
+import type { ZodType } from 'zod';
+import { zodToJsonSchema } from 'zod-to-json-schema';
 import {
   MAX_TOKENS_THINKING_PROFUNDO,
   MODELO_NVIDIA_ULTRA,
@@ -60,7 +61,7 @@ export function criarClienteNvidiaUltra(cfg: ConfigClienteNvidia): PortaModeloJs
       const maxTokens = /ultra|mistral-large|deepseek|nemotron/i.test(req.modelo)
         ? MAX_TOKENS_THINKING_PROFUNDO
         : 4096;
-      const schemaJson = JSON.stringify(z.toJSONSchema(req.schema));
+      const schemaJson = JSON.stringify(zodToJsonSchema(req.schema));
       const systemComSchema = `${req.systemPrompt}\n\n## Contrato JSON Obrigatório\nResponda exclusivamente com JSON válido obedecendo exatamente os nomes de campos deste JSON Schema:\n${schemaJson}`;
 
       let ultimoErro: Error | null = null;
