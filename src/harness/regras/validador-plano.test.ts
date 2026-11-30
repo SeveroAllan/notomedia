@@ -118,3 +118,11 @@ describe('limite real da runtime', () => {
     assert.match(r.plano.orientacao_resposta_direta!, /não executam/);
   });
 });
+
+it('consulta semântica não ganha escrita mesmo com leitura dependente; IDs de confirmação são do turno', () => {
+ const c={...ctx(['faz uma checagem']),mensagensIds:['m1']};
+ const p=plano([sub('a',['ler']),sub('b',['executar'],{depende_de:['a']})],[atr('1','faz uma checagem','a')],{interpretacao:{somente_consulta:true}});
+ assert.ok(corrigirPlano(p,c).subtarefas.every(s=>!s.permissoes.includes('executar')));
+ const q=plano([], [atr('1','faz uma checagem')],{interpretacao:{confirmacao_conta:'confirmada',mensagens_confirmacao_ids:['outro']}});
+ assert.ok(validarPlano(q,c).some(e=>e.includes('não pertence')));
+});

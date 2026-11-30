@@ -421,7 +421,7 @@ export async function executarHarnessFluxo(
         userPrompt: ctxOrdenado.turnoDinamico,
         schema: SubagentResultadoSchema
       });
-      const resSubagent: SubagentResultado = respSub.dados;
+      const resSubagent: SubagentResultado = SubagentResultadoSchema.parse(respSub.dados);
       resumo = resSubagent.resumo_execucao;
       checkpointer.registrarEtapa(threadId, {
         turno: tentativa,
@@ -452,7 +452,7 @@ export async function executarHarnessFluxo(
         schema: ValidadorResultadoSchema
       });
       ultimoValidador = validarAncorasNaFonte({
-        resultado: respVal.dados, rubrica: subtarefa.rubrica,
+        resultado: ValidadorResultadoSchema.parse(respVal.dados), rubrica: subtarefa.rubrica,
         evidencias: resSubagent.evidencias, cacheWpp
       });
 
@@ -620,7 +620,7 @@ export async function executarHarnessFluxo(
     }),
     schema: RespostaFinalSchema
   });
-  const respostaFinal = respSint.dados;
+  const respostaFinal = RespostaFinalSchema.parse(respSint.dados);
 
   if (deps.canalEvolution) {
     if (conexaoWhatsapp?.status === 'codigo' && conexaoWhatsapp.codigo) {

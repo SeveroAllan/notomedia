@@ -35,7 +35,6 @@ export interface ContextoValidacao {
 
 const ESCRITA = ['escrever', 'executar', 'excluir'];
 const ehEscrita = (s: Pick<Subtarefa, 'permissoes'>) => s.permissoes.some(p => ESCRITA.includes(p));
-const soLeitura = (s: Pick<Subtarefa, 'permissoes'>) => !ehEscrita(s);
 
 export function norm(t: string): string {
   return t
@@ -86,7 +85,6 @@ export function corrigirPlano(p: PlannerDecisao, ctx: ContextoValidacao): Planne
   const semantica = InterpretacaoTurnoSchema.parse(p.interpretacao ?? {});
   const ids = new Set(p.subtarefas.map(s => s.id));
   const externosIds = new Set(ctx.externos.map(e => e.subtarefa_id));
-  const porId = new Map(p.subtarefas.map(s => [s.id, s] as const));
 
   let subtarefas = p.subtarefas.map(s => {
     // dedupe, sem auto-dependência
@@ -94,9 +92,9 @@ export function corrigirPlano(p: PlannerDecisao, ctx: ContextoValidacao): Planne
     return { ...s, depende_de: deps };
   });
 
-  // "Conferir/ver/verificar" é só leitura: escrita sem leitura num pedido assim vira leitura (menos poder, nunca mais).
+  // Intenção semântica de consulta limita permissões, sem reinterpretar texto.
   if (semantica.somente_consulta) {
-    subtarefas = subtarefas.map(s => (escritaSemDadoConfirmado(s, subtarefas, ctx) ? { ...s, permissoes: ['ler'] } : s));
+    subtarefas = subtarefas.map(s => (ehEscrita(s) ? { ...s, permissoes: ['ler'] } : s));
   }
 
   const atribuicoes = (p.atribuicoes ?? []).map(a => {
