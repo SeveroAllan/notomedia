@@ -60,6 +60,34 @@ function compartilhaAssunto(a: string, b: string): boolean {
   return false;
 }
 
+/** Escrita só com dado confirmado: precisa de leitura na raiz da cadeia (no plano ou já pronta no estado_trabalho). */
+function escritaSemDadoConfirmado(s: Subtarefa, subtarefas: readonly Subtarefa[], ctx: ContextoValidacao): boolean {
+  if (!ehEscrita(s)) return false;
+  const externos = new Map(ctx.externos.map(e => [e.subtarefa_id, e] as const));
+  const deps = s.depende_de ?? [];
+  const raizesLeitura = (id: string, visto = new Set<string>()): boolean => {
+    if (visto.has(id)) return false;
+    visto.add(id);
+    const alvo = subtarefas.find(x => x.id === id);
+    if (!alvo) return false;
+    return alvo.permissoes.includes('ler') || (alvo.depende_de ?? []).some(d => raizesLeitura(d, visto));
+  };
+  const leituraNoPlano = deps.some(d => raizesLeitura(d));
+  const dadoConfirmadoExterno =
+    deps.some(d => externos.get(d)?.permissoes.includes('ler') || externos.get(d)?.pronto === true) ||
+    (deps.length === 0 && ctx.externos.some(e => e.pronto === true));
+  const excluirRascunho = s.permissoes.length === 1 && s.permissoes[0] === 'excluir' && RE_SEGURAR.test(ctx.baloes.join(' '));
+  return !leituraNoPlano && !dadoConfirmadoExterno && !excluirRascunho;
+}
+
+const RE_VERBO_CONFERIR = /\b(confer\w*|ver|veja|verific\w*|checa\w*|olha\w*|consult\w*)\b/;
+const RE_VERBO_ACAO = /\b(emit\w*|reemit\w*|gera\w*|fa[cz]\w*|mand\w*|envi\w*|cancel\w*|exclu\w*|apag\w*|corrig\w*|lanc\w*)\b/;
+/** Pedido só de conferir: nenhum verbo de ação (emitir, enviar, cancelar...) em nenhum balão. */
+const pedidoSoConferir = (ctx: ContextoValidacao): boolean => {
+  const t = norm(ctx.baloes.join(' '));
+  return RE_VERBO_CONFERIR.test(t) && !RE_VERBO_ACAO.test(t);
+};
+
 /** Correções mecânicas, sempre seguras. Não muda o sentido do plano. */
 export function corrigirPlano(p: PlannerDecisao, ctx: ContextoValidacao): PlannerDecisao {
   const ids = new Set(p.subtarefas.map(s => s.id));
@@ -82,6 +110,11 @@ export function corrigirPlano(p: PlannerDecisao, ctx: ContextoValidacao): Planne
     }
     return { ...s, depende_de: deps };
   });
+
+  // "Conferir/ver/verificar" é só leitura: escrita sem leitura num pedido assim vira leitura (menos poder, nunca mais).
+  if (pedidoSoConferir(ctx)) {
+    subtarefas = subtarefas.map(s => (escritaSemDadoConfirmado(s, subtarefas, ctx) ? { ...s, permissoes: ['ler'] } : s));
+  }
 
   const atribuicoes = (p.atribuicoes ?? []).map(a => {
     if (a.subtarefa_id && ids.has(a.subtarefa_id) && a.destino !== 'subagente') return { ...a, destino: 'subagente' as const };
@@ -172,22 +205,7 @@ export function validarPlano(p: PlannerDecisao, ctx: ContextoValidacao): string[
   // 4. escrita/execução/exclusão só com dado confirmado: depende de uma leitura
   const mudancaDeIdeia = RE_SEGURAR.test(ctx.baloes.join(' '));
   for (const s of p.subtarefas) {
-    if (!ehEscrita(s)) continue;
-    const deps = s.depende_de ?? [];
-    // Transitivo: emitir -> enviar, com a leitura na raiz da cadeia, é dado confirmado.
-    const raizesLeitura = (id: string, visto = new Set<string>()): boolean => {
-      if (visto.has(id)) return false;
-      visto.add(id);
-      const alvo = p.subtarefas.find(x => x.id === id);
-      if (!alvo) return false;
-      return alvo.permissoes.includes('ler') || (alvo.depende_de ?? []).some(d => raizesLeitura(d, visto));
-    };
-    const leituraNoPlano = deps.some(d => raizesLeitura(d));
-    const dadoConfirmadoExterno =
-      deps.some(d => externos.get(d)?.permissoes.includes('ler') || externos.get(d)?.pronto === true) ||
-      (deps.length === 0 && ctx.externos.some(e => e.pronto === true));
-    const excluirRascunho = s.permissoes.length === 1 && s.permissoes[0] === 'excluir' && mudancaDeIdeia;
-    if (!leituraNoPlano && !dadoConfirmadoExterno && !excluirRascunho) {
+    if (escritaSemDadoConfirmado(s, p.subtarefas, ctx)) {
       erros.push(`${s.id} escreve/executa/exclui sem depender de uma subtarefa de leitura (ou de leitura já concluída no estado_trabalho). Agir sem dado confirmado não é permitido.`);
     }
   }

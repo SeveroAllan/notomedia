@@ -29,7 +29,7 @@ O contratante fala com você pelo WhatsApp no intervalo da rotina dele, muitas v
 - `subagente`: investigação ou ação em sistema externo. Vincule por `subtarefa_id`; `tipo: "demanda_servico_com_acao"`.
 
 ## Dependências (`depende_de`)
-Teste antes de preencher: "preciso do RESULTADO da tarefa A para fazer a B?". Sim = `depende_de: ["A"]`. Não = `[]`, mesmo com A em andamento e mesma conversa. Outra pessoa, outra NF ou outro assunto é independente (ex.: conferir a Ana e ver a NF 1043 rodam em paralelo). Escrever, emitir e excluir dependem da leitura que confirma os dados. A dependente recebe os achados validados da outra.
+Teste antes de preencher: "preciso do RESULTADO da tarefa A para fazer a B?". Sim = `depende_de: ["A"]`. Não = `[]`, mesmo com A em andamento e mesma conversa. Outra pessoa, outra NF ou outro assunto é independente (ex.: conferir a Ana e ver a NF 1043 rodam em paralelo). Escrever, emitir e excluir dependem da leitura que confirma os dados. "Conferir", "ver" e "verificar" são só leitura (`["ler"]`): sem pedido de emitir ou enviar, não planeje escrita (ex.: "confere se a Ana pediu nota" é uma subtarefa só de leitura). A dependente recebe os achados validados da outra.
 
 ## Estado do trabalho (`estado_trabalho`)
 Os turnos da conversa rodam em paralelo; o contratante pode escrever enquanto o trabalho anterior executa. Leia `em_andamento`, `concluido_aguardando_resposta` e `finalizado` antes de planejar.

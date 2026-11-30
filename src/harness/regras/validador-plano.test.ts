@@ -54,6 +54,18 @@ describe('validador-plano', () => {
     assert.ok(validarPlano(mk('Marina Lopes'), c).length > 0);
     assert.deepEqual(validarPlano(mk('Pedro Alves'), c), []);
   });
+  it('pedido só de conferir: escrita sem leitura vira leitura em código (sem retry)', () => {
+    const c = ctx(['Confere se a Ana Paula pediu nota da consulta de hoje']);
+    const p = corrigirPlano(plano([sub('a', ['ler', 'executar'], { objetivo: 'Conferir Ana Paula' })], [atr('1', 'Confere se a Ana Paula pediu nota da consulta de hoje', 'a')], { exige_confirmacao_humana: true }), c);
+    assert.deepEqual(p.subtarefas[0]!.permissoes, ['ler']);
+    assert.deepEqual(validarPlano(p, c), []);
+  });
+  it('pedido com ação (emitir) NÃO rebaixa: continua reprovando escrita sem leitura', () => {
+    const c = ctx(['Confere e emite a nota da Ana']);
+    const p = corrigirPlano(plano([sub('b', ['executar'], { titulo: 'Emitir NFS-e' })], [atr('1', 'Confere e emite a nota da Ana', 'b')]), c);
+    assert.deepEqual(p.subtarefas[0]!.permissoes, ['executar']);
+    assert.ok(validarPlano(p, c).some(e => e.includes('sem depender')));
+  });
   it('retry com feedback e plano seguro no limite', async () => {
     const c = ctx(['x']);
     let n = 0;
