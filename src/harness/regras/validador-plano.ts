@@ -222,7 +222,8 @@ export function validarPlano(p: PlannerDecisao, ctx: ContextoValidacao): string[
   if (ctx.contexto?.preferencias?.solicitar_cpf_direto_paciente === true) {
     const emissoes = p.subtarefas.filter(ehEmissao);
     const cpfNoPedido = /\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b/.test(ctx.baloes.join(' '));
-    if (emissoes.length > 0 && !cpfNoPedido) {
+    const pedidoDeEmissao = emissoes.length > 0 || /\bemit|\bnota\b|\bnf\b/.test(norm(ctx.baloes.join(' ')));
+    if (pedidoDeEmissao && p.modo_execucao !== 'responder_direto' && !cpfNoPedido) {
       const t = norm(p.subtarefas.map(s => `${s.objetivo} ${s.resultado_esperado}`).join(' ') + ' ' + (p.atribuicoes ?? []).map(a => a.orientacao_natural).join(' '));
       if (!(/cpf/.test(t) && /paciente|tomador/.test(t))) {
         erros.push('a preferência do médico é pedir o CPF faltante direto ao paciente (solicitar_cpf_direto_paciente=true). O plano de emissão deve dizer, no objetivo da subtarefa de leitura ou emissão, que se o CPF do paciente não constar, ele é pedido diretamente ao paciente (nunca presumido).');
