@@ -103,3 +103,18 @@ describe('validador-plano (preferência CPF e médico em toda subtarefa)', () =>
     assert.ok(validarPlano(p, c).some(e => e.includes('não nomeia')));
   });
 });
+
+describe('limite real da runtime', () => {
+  it('QR sem porta executável vira resposta honesta sem retry ou escrita', async () => {
+    const c = { ...ctx(['Podemos conectar']), toolsExecutaveis: ['abrir_conversa_wpp'] };
+    let chamadas = 0;
+    const r = await planejarComValidacao({ ctx: c, gerar: async () => {
+      chamadas++;
+      return plano([sub('qr', ['escrever'], { tools_solicitadas: ['enviar_qr_ou_codigo_wpp'] })], [atr('1', 'Podemos conectar', 'qr')]);
+    }});
+    assert.equal(chamadas, 1);
+    assert.equal(r.plano.modo_execucao, 'responder_direto');
+    assert.deepEqual(r.plano.subtarefas, []);
+    assert.match(r.plano.orientacao_resposta_direta!, /não estão implementados/);
+  });
+});

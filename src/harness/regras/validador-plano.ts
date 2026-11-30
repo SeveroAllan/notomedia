@@ -1,3 +1,5 @@
+import { CATALOGO_TOOLS_HARNESS } from './harness-config.js';
+import { LIMITE_RUNTIME } from './capacidades-runtime.js';
 /**
  * Validador DETERMINÍSTICO do plano do Planner (código, não prompt).
  *
@@ -23,6 +25,7 @@ export interface TrabalhoExterno {
 }
 
 export interface ContextoValidacao {
+  readonly toolsExecutaveis?: readonly string[];
   readonly baloes: readonly string[];
   /** Trabalho já existente na conversa (em andamento, concluído ou finalizado). */
   readonly externos: readonly TrabalhoExterno[];
@@ -90,6 +93,19 @@ const pedidoSoConferir = (ctx: ContextoValidacao): boolean => {
 
 /** Correções mecânicas, sempre seguras. Não muda o sentido do plano. */
 export function corrigirPlano(p: PlannerDecisao, ctx: ContextoValidacao): PlannerDecisao {
+  // Ferramenta declarada sem porta executável nunca vira trabalho ou retry do modelo.
+  if (ctx.toolsExecutaveis && p.subtarefas.some(s => s.tools_solicitadas.some(t => {
+    const def = CATALOGO_TOOLS_HARNESS.find(d => d.nome === t);
+    return (!def || s.permissoes.includes(def.permissaoExigida)) && !ctx.toolsExecutaveis!.includes(t);
+  }))) {
+    return {
+      ...p, modo_execucao: 'responder_direto', exige_confirmacao_humana: false,
+      orientacao_resposta_direta: LIMITE_RUNTIME, subtarefas: [],
+      atribuicoes: [{ id: 'atr-limite-runtime', mensagens_referentes: [...ctx.baloes],
+        tipo: 'pre_requisito_conta', destino: 'sintetizador_imediato',
+        orientacao_natural: LIMITE_RUNTIME, subtarefa_id: null }]
+    };
+  }
   const ids = new Set(p.subtarefas.map(s => s.id));
   const externosIds = new Set(ctx.externos.map(e => e.subtarefa_id));
   const porId = new Map(p.subtarefas.map(s => [s.id, s] as const));

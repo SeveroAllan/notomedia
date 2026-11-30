@@ -3,6 +3,7 @@
  * bateria de testes, para que ambos exerçam exatamente o mesmo contexto.
  */
 
+import { LIMITE_RUNTIME, TOOLS_EXECUTAVEIS_HARNESS } from './capacidades-runtime.js';
 import type { TurnoEntrada } from './harness-schemas.js';
 
 export interface EntradaPromptPlanner {
@@ -18,6 +19,7 @@ export interface EntradaPromptPlanner {
 export function montarPromptPlannerJson(e: EntradaPromptPlanner): string {
   const faltantes = e.baloesFaltantes ?? [];
   return JSON.stringify({
+    capacidades_runtime: { tools_executaveis: TOOLS_EXECUTAVEIS_HARNESS, limite: LIMITE_RUNTIME },
     agora_iso: e.agoraIso ?? new Date().toISOString(),
     tenant_id: e.turno.tenant_id,
     mensagens_acumuladas: e.turno.mensagens_acumuladas,

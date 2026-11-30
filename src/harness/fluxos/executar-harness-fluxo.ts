@@ -1,3 +1,5 @@
+import { TOOLS_EXECUTAVEIS_HARNESS } from '../regras/capacidades-runtime.js';
+import { validarAncorasNaFonte } from '../regras/validar-ancoras-na-fonte.js';
 /**
  * Orquestrador principal do Harness: conecta Buffer → Guardrails → Planner
  * (com Rubric) → Montagem determinística → Loop Subagente ↔ Validador (modelo
@@ -207,7 +209,7 @@ export async function executarHarnessFluxo(
     ...estadoTrabalho.concluido_aguardando_resposta.map(t => ({ ...t, pronto: true })),
     ...estadoTrabalho.finalizado.map(t => ({ ...t, pronto: true }))
   ].map(t => ({ subtarefa_id: t.subtarefa_id, permissoes: t.permissoes, titulo: t.titulo, objetivo: t.objetivo, pronto: t.pronto }));
-  const ctxValidacao = { baloes: turno.mensagens_acumuladas.map(m => m.texto), externos, contexto: contextoUsuario };
+  const ctxValidacao = { toolsExecutaveis: TOOLS_EXECUTAVEIS_HARNESS, baloes: turno.mensagens_acumuladas.map(m => m.texto), externos, contexto: contextoUsuario };
   // Validador determinístico: correção mecânica, rejeição com feedback e retry; plano seguro no limite.
   const planejado = await planejarComValidacao({
     ctx: ctxValidacao,
@@ -304,7 +306,7 @@ export async function executarHarnessFluxo(
       userPrompt: JSON.stringify({
         fase: 'imediato_paralelo',
         pedido_original: turno.texto_consolidado,
-        memoria_recente: memoriaRecente,
+        memoria_recente: checkpointer.obterOuCriar(threadId).memoria_recente,
         contexto_conta: contextoConta,
         skill_onboarding: skillOnboardingSeNecessaria({ classificacao: planner.classificacao_assunto, conta: contextoConta, skillMd: prompts.skillOnboardingMd }),
         atribuicoes_imediatas: atribuicoesImediatas,
@@ -437,7 +439,10 @@ export async function executarHarnessFluxo(
         }),
         schema: ValidadorResultadoSchema
       });
-      ultimoValidador = respVal.dados;
+      ultimoValidador = validarAncorasNaFonte({
+        resultado: respVal.dados, rubrica: subtarefa.rubrica,
+        evidencias: resSubagent.evidencias, cacheWpp
+      });
 
       const consolidado = consolidarCommitParcial({
         estado: estadoLoop,
@@ -587,7 +592,7 @@ export async function executarHarnessFluxo(
       saudacao_ja_respondida: saudacaoRepetida,
       conta_contratante: resultadoConta,
       skill_onboarding: skillOnboardingSeNecessaria({ classificacao: planner.classificacao_assunto, conta: contextoConta, skillMd: prompts.skillOnboardingMd }),
-      memoria_recente: memoriaRecente,
+      memoria_recente: checkpointer.obterOuCriar(threadId).memoria_recente,
       contexto_conta: contextoConta,
       classificacao_assunto: planner.classificacao_assunto,
       modo_execucao: planner.modo_execucao,
