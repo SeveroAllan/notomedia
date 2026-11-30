@@ -32,7 +32,7 @@ const ehExecutar = (s: PlannerDecisao['subtarefas'][number]) => s.permissoes.inc
 const norm = (t: string) => t.replace(/\s+/g, ' ').trim().toLowerCase();
 
 function trabalho(id: string, titulo: string, objetivo: string, permissoes: string[], status: TrabalhoThread['status'], resumo: string | null = null): TrabalhoThread {
-  return { subtarefa_id: id, titulo, objetivo, permissoes, status, resumo_resultado: resumo };
+  return { subtarefa_id: id, titulo, objetivo, permissoes, status, resumo_resultado: resumo, iniciado_em: new Date(0).toISOString() };
 }
 
 function montarContexto(patch?: Partial<ContextoUsuario>): ContextoUsuario {
@@ -56,6 +56,33 @@ function agruparTrabalho(itens: readonly TrabalhoThread[]) {
 const ANA_EM_EXEC = trabalho('sub-ana', 'Conferir pedido da Ana Paula', 'Ler a conversa da Ana Paula e confirmar o que ela pediu', ['ler'], 'em_execucao');
 
 export const CENARIOS: readonly Cenario[] = [
+  {
+    id: 'c18-saudacao-sozinha',
+    titulo: 'Saudação sozinha: responder_direto, sem subtarefa',
+    turnos: [{
+      baloes: ['Oi'],
+      verificar: p => {
+        const f: string[] = [];
+        if (p.subtarefas.length !== 0) f.push(`saudação virou ${p.subtarefas.length} subtarefa(s)`);
+        if (!(p.atribuicoes ?? []).every(a => a.destino === 'sintetizador_imediato')) f.push('saudação não ficou só com o sintetizador');
+        return f;
+      }
+    }]
+  },
+  {
+    id: 'c19-saudacao-com-trabalho-aberto',
+    titulo: 'Saudação depois de tarefa sem resposta: não cria trabalho novo nem repete a tarefa',
+    turnos: [{
+      baloes: ['Oi, boa tarde'],
+      trabalho: [ANA_EM_EXEC],
+      verificar: p => {
+        const f: string[] = [];
+        if (p.subtarefas.length !== 0) f.push(`saudação criou ${p.subtarefas.length} subtarefa(s) com trabalho já em andamento`);
+        if (!(p.atribuicoes ?? []).every(a => a.destino === 'sintetizador_imediato')) f.push('saudação não ficou só com o sintetizador');
+        return f;
+      }
+    }]
+  },
   {
     id: 'c1-sequencia-mesmo-turno',
     titulo: 'Sequência no mesmo turno: conferir e depois emitir',

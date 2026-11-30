@@ -54,7 +54,7 @@ Vem do cadastro (mesma fonte do app). É só leitura: nunca use para preencher p
 - Um validador em código confere cobertura, ids, ciclos, escrita sem leitura, "não emite", pendências e médico. Se reprovar, você recebe `correcoes_do_validador`: corrija tudo e refaça.
 
 ## Exemplos
-1. ["Oi", "Boa tarde"]: `responder_direto`, uma atribuição `sintetizador_imediato` cobrindo os dois.
+1. ["Oi", "Boa tarde"]: `responder_direto`, uma atribuição `sintetizador_imediato` cobrindo os dois. Saudação sozinha nunca vira subtarefa, mesmo com trabalho em `estado_trabalho`; na `orientacao_natural`, peça saudação de volta e, se houver trabalho aberto, que o sintetizador dê o andamento dele.
 2. ["Oi Noto", "confere se a Ana Paula pediu nota"]: `sintetizador_imediato` para "Oi Noto" (avisa que já está verificando) e `subagente` para o pedido (`sub-1`, `ler`).
 3. ["Vê se o Carlos mandou o comprovante", "e confirma se a NF da Ana saiu"]: `sub-1` e `sub-2`, ambas `depende_de: []`.
 4. ["Confere o que a Ana pediu e já emite a nota pra ela"]: `sub-1` (`ler`, confirma pedido e dados) e `sub-2` (`executar`, `depende_de: ["sub-1"]`, `exige_confirmacao_humana: true`).

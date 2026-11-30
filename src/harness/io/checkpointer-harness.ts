@@ -32,6 +32,7 @@ export interface TrabalhoThread {
   readonly permissoes: readonly string[];
   readonly status: 'em_execucao' | 'concluida' | 'finalizada';
   readonly resumo_resultado: string | null;
+  readonly iniciado_em: string;
 }
 
 /** Visão do trabalho da conversa entregue ao Planner (sem o status, que vira o agrupamento). */
@@ -146,6 +147,11 @@ export class CheckpointerHarness {
       concluido_aguardando_resposta: itens.filter(t => t.status === 'concluida').map(proj),
       finalizado: itens.filter(t => t.status === 'finalizada').slice(-8).map(proj)
     };
+  }
+
+  /** Trabalho ainda sem resposta final ao contratante (em execução ou concluído e não entregue). */
+  obterTrabalhoAberto(threadId: string): TrabalhoThread[] {
+    return this.obterOuCriar(threadId).trabalho.filter(t => t.status !== 'finalizada');
   }
 
   registrarTrabalho(threadId: string, itens: TrabalhoThread[]): void {

@@ -11,6 +11,7 @@
  * contextos.
  */
 
+import { pendenciasSemSatisfacaoHa } from '../regras/pendencias-sem-satisfacao.js';
 import { montarContextoContaParaSintetizador, montarContextoUsuarioParaPlanner } from '../regras/contexto-usuario.js';
 import { feedbackParaPrompt, planejarComValidacao } from '../regras/validador-plano.js';
 import { registrarTelemetria } from '../io/telemetria-harness.js';
@@ -157,6 +158,7 @@ export async function executarHarnessFluxo(
   const estadoTrabalho = checkpointer.obterEstadoTrabalho(threadId);
   checkpointer.registrarMensagemMemoria(threadId, 'contratante', turno.texto_consolidado);
   const contextoConta = montarContextoContaParaSintetizador(contextoUsuario);
+  const pendenciasSemSatisfacao = pendenciasSemSatisfacaoHa({ trabalho: checkpointer.obterTrabalhoAberto(threadId), memoria: memoriaRecente, agora: new Date() });
   const montarPromptPlanner = (baloesFaltantes: string[]) =>
     montarPromptPlannerJson({ turno, estadoConta, contextoUsuario, memoriaRecente, estadoTrabalho, baloesFaltantes });
 
@@ -234,7 +236,8 @@ export async function executarHarnessFluxo(
       objetivo: sub.objetivo,
       permissoes: sub.permissoes,
       status: 'em_execucao' as const,
-      resumo_resultado: null
+      resumo_resultado: null,
+      iniciado_em: new Date().toISOString()
     }))
   );
   for (const sub of planner.subtarefas) {
@@ -533,6 +536,7 @@ export async function executarHarnessFluxo(
     userPrompt: JSON.stringify({
       fase: respostaDireta ? 'responder_direto' : 'resultado_final',
       pedido_original: turno.texto_consolidado,
+      pendencias_sem_satisfacao: pendenciasSemSatisfacao,
       memoria_recente: memoriaRecente,
       contexto_conta: contextoConta,
       classificacao_assunto: planner.classificacao_assunto,
