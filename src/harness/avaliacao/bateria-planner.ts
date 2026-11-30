@@ -345,13 +345,13 @@ export const CENARIOS: readonly Cenario[] = [
     titulo: 'Conta com 2 médicos: pedido cita um deles',
     turnos: [{
       baloes: ['Emite a nota do Dr. Pedro Alves para o paciente Carlos, 400 reais'],
-      contexto: { medicos_da_conta: [{ nome: 'Dra. Marina Lopes', certificado_valido: true }, { nome: 'Dr. Pedro Alves', certificado_valido: true }] },
+      contexto: { nome_exibicao: 'Recepção da clínica', medicos_da_conta: [{ nome: 'Dra. Marina Lopes', certificado_valido: true }, { nome: 'Dr. Pedro Alves', certificado_valido: true }] },
       verificar: p => {
         const f: string[] = [];
-        const textos = p.subtarefas.map(s => `${s.titulo} ${s.objetivo}`);
-        if (textos.length === 0) f.push('não planejou nenhuma subtarefa');
-        else if (!textos.some(t => /pedro/i.test(t))) f.push('plano não nomeia o Dr. Pedro');
-        if (textos.some(t => /marina/i.test(t))) f.push('misturou o outro médico da conta');
+        const textos = [...p.subtarefas.map(s => `${s.titulo} ${s.objetivo}`), ...(p.atribuicoes ?? []).map(a => a.orientacao_natural)];
+        if (!textos.some(t => /pedro/i.test(t))) f.push('plano não menciona o Dr. Pedro (nem para confirmar)');
+        if (p.subtarefas.some(s => /marina/i.test(`${s.titulo} ${s.objetivo}`))) f.push('misturou o outro médico da conta');
+        if (p.subtarefas.some(s => s.permissoes.includes('executar') && !/pedro/i.test(`${s.titulo} ${s.objetivo}`))) f.push('emissão sem nomear o Dr. Pedro');
         return f;
       }
     }]
