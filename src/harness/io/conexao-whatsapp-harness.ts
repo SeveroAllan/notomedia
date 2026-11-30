@@ -13,6 +13,7 @@ export function telefoneTeste(telefone: string): string {
 }
 export function criarConexaoWhatsappHarness(cfg: ConfigEvolutionDocker & {
   telefonePareamento?: string;
+  telefonesAutorizados?: readonly string[];
   capturarQr?: (base64: string) => Promise<string>;
   fetchFn?: typeof fetch;
 } = {}): PortaConexaoHarness {
@@ -26,7 +27,9 @@ export function criarConexaoWhatsappHarness(cfg: ConfigEvolutionDocker & {
     return { ok: r.ok, status: r.status, dados };
   };
   const destino = (t: string) => {
-    telefoneTeste(t); // Autorização do remetente continua independente do destino.
+    const permitidos = cfg.telefonesAutorizados ?? ['5551993904763'];
+    const variantes = (v: string) => { const n = v.replace(/\D/g, ''); return [n, ...(n.length === 13 && n[4] === '9' ? [n.slice(0,4) + n.slice(5)] : [])]; };
+    if (!permitidos.some(p => variantes(p).includes(t.replace(/\D/g, '')))) throw new Error('Pareamento restrito ao telefone de homologação.');
     const numero = cfg.telefonePareamento || '5551993904763';
     if (!/^55\d{10,11}$/.test(numero)) throw new Error('Telefone de pareamento inválido na configuração.');
     return numero;

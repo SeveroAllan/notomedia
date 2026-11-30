@@ -32,3 +32,10 @@ it('destino configurado não muda remetente autorizado nem sessão receptora', a
  await assert.rejects(()=>p.iniciar('5551981936133','codigo'),/restrito/);
  assert.ok(urls.every(u=>!u.includes('olheiro_noto')));
 });
+it('troca completa autoriza novo remetente e bloqueia antigo sem solicitar código', async () => {
+ const urls:string[]=[];const p=criarConexaoWhatsappHarness({telefonePareamento:'5551981936133',telefonesAutorizados:['5551981936133'],fetchFn:(async (url:string)=>{urls.push(url);return new Response(JSON.stringify({instance:{state:'close'}}));}) as typeof fetch});
+ assert.equal(await p.consultar('5551981936133'),false);
+ assert.equal(await p.consultar('555181936133'),false);
+ await assert.rejects(()=>p.iniciar('5551993904763','codigo'),/restrito/);
+ assert.ok(urls.every(u=>u.endsWith('/instance/connectionState/harness_teste_5551981936133')));
+});
