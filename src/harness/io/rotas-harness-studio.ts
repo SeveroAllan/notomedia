@@ -129,7 +129,7 @@ export function criarManipuladorRotasHarnessStudio(deps: DependenciasRotasHarnes
           checkpointer: deps.checkpointer
         },
         ids,
-        4,
+        2,
         Math.min(10, Math.max(1, Number(body['repeticoes']) || 1))
       )
         .then(resultados => {

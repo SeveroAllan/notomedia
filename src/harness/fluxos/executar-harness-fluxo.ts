@@ -162,6 +162,16 @@ export async function executarHarnessFluxo(
   const contextoUsuario = montarContextoUsuarioParaPlanner(checkpointer.obterOuCriar(threadId).contexto_usuario);
   const estadoTrabalho = checkpointer.obterEstadoTrabalho(threadId);
   checkpointer.registrarMensagemMemoria(threadId, 'contratante', turno.texto_consolidado);
+  // Snapshot FIXO da conta para o text_noto (mascarado, sem segredos): ele conduz o onboarding com isso.
+  const contextoConta = {
+    nome_exibicao: contextoUsuario.nome_exibicao,
+    onboarding_5_passos: contextoUsuario.onboarding,
+    liberado_para_emitir: contextoUsuario.liberado_para_emitir,
+    pendencias_para_emitir: contextoUsuario.pendencias_para_emitir,
+    dados_fiscais_faltantes: contextoUsuario.dados_fiscais_faltantes,
+    dados_principais: contextoUsuario.perfil_fiscal,
+    preferencias: contextoUsuario.preferencias
+  };
   const montarPromptPlanner = (baloesFaltantes: string[]) =>
     montarPromptPlannerJson({ turno, estadoConta, contextoUsuario, memoriaRecente, estadoTrabalho, baloesFaltantes });
 
@@ -253,6 +263,7 @@ export async function executarHarnessFluxo(
         fase: 'imediato_paralelo',
         pedido_original: turno.texto_consolidado,
         memoria_recente: memoriaRecente,
+        contexto_conta: contextoConta,
         atribuicoes_imediatas: atribuicoesImediatas,
         subtarefas_em_andamento: planner.subtarefas.map(s => s.titulo),
         aguardando_confirmacao_hitl: false,
@@ -530,6 +541,7 @@ export async function executarHarnessFluxo(
       fase: respostaDireta ? 'responder_direto' : 'resultado_final',
       pedido_original: turno.texto_consolidado,
       memoria_recente: memoriaRecente,
+      contexto_conta: contextoConta,
       classificacao_assunto: planner.classificacao_assunto,
       modo_execucao: planner.modo_execucao,
       atribuicoes_imediatas: atribuicoesImediatas,

@@ -70,6 +70,7 @@ export function criarClienteNvidiaUltra(cfg: ConfigClienteNvidia): PortaModeloJs
       const systemComSchema = `${req.systemPrompt}\n\n## Contrato JSON Obrigatório\nResponda exclusivamente com JSON válido obedecendo exatamente os nomes de campos deste JSON Schema:\n${schemaJson}`;
 
       let ultimoErro: Error | null = null;
+      let tentativas429 = 0;
       for (let tentativa = 1; tentativa <= 3; tentativa++) {
         try {
           const resp = await fetch(endpoint, {
@@ -94,7 +95,16 @@ export function criarClienteNvidiaUltra(cfg: ConfigClienteNvidia): PortaModeloJs
             signal: AbortSignal.timeout(req.timeoutMs ?? (raciocinioMaximo ? 420_000 : 60_000))
           });
 
-          if ((resp.status === 429 || resp.status >= 500) && tentativa < 3) {
+          if (resp.status === 429 && tentativas429 < 8) {
+            // Limite de taxa: espera mais (respeita Retry-After) e NÃO consome as tentativas normais.
+            tentativas429++;
+            const ra = Number(resp.headers.get('retry-after'));
+            const espera = Number.isFinite(ra) && ra > 0 ? ra * 1000 : Math.min(30_000, 2_000 * 2 ** (tentativas429 - 1));
+            await new Promise(r => setTimeout(r, espera + Math.floor(Math.random() * 1000)));
+            tentativa--;
+            continue;
+          }
+          if (resp.status >= 500 && tentativa < 3) {
             await new Promise(r => setTimeout(r, calcularBackoffComJitterMs(tentativa)));
             continue;
           }
