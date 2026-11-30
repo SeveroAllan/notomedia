@@ -1,0 +1,21 @@
+{
+  "command": "node",
+  "args": [
+    "launch.mjs"
+  ],
+  "env": {},
+  "restart_policy": "always",
+  "display_name": "Noto Harness Studio",
+  "description": "Painel de observabilidade e Studio visual do Harness Noto",
+  "has_web_ui": true,
+  "ui_config": {
+    "display_name": "Noto Harness Studio",
+    "views": [
+      {
+        "title": "Noto Harness Studio",
+        "path": "/",
+        "entrypoint": "SIDECAR_UI_ENTRYPOINT_AUX_PANE"
+      }
+    ]
+  }
+}

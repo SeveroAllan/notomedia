@@ -1,0 +1,138 @@
+/**
+ * Servidor HTTP standalone do Noto Harness Studio (porta padrão 38950).
+ * Carrega variáveis de `noto/.env` (e opcionalmente chaves NVIDIA de
+ * `notomedia-ref/.env` se não estiverem em `noto/.env`), conecta na Evolution
+ * API do Docker (`127.0.0.1:8080`) e abre o Studio no navegador.
+ */
+
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { carregarEnvLocal } from '../../nativo/io/carregar-env-local.js';
+import {
+  MODELO_NVIDIA_ULTRA,
+  MODELO_SINTETIZADOR_PADRAO,
+  MODELO_VALIDADOR_PADRAO,
+  TELEFONES_AUTORIZADOS_PADRAO
+} from '../regras/harness-config.js';
+import { CheckpointerHarness } from './checkpointer-harness.js';
+import { criarClienteNvidiaUltra } from './cliente-nvidia-ultra.js';
+import { criarAdaptadorEvolutionDocker } from './adaptador-evolution-docker.js';
+import { criarBufferBaloesWhatsapp } from './buffer-baloes-whatsapp.js';
+import { carregarPromptsHarness } from './carregar-prompts-harness.js';
+import { criarFontesDominioEmMemoria } from './repositorio-historico-wpp.js';
+import { criarManipuladorRotasHarnessStudio } from './rotas-harness-studio.js';
+import { executarHarnessFluxo } from '../fluxos/executar-harness-fluxo.js';
+
+function carregarAmbienteHarness(): void {
+  carregarEnvLocal();
+  const raizRepo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..', '..');
+  carregarEnvLocal(path.join(raizRepo, 'notomedia-ref', '.env'));
+}
+
+export async function iniciarServidorHarnessStudio(porta = Number(process.env['HARNESS_STUDIO_PORT'] || 38950)) {
+  carregarAmbienteHarness();
+
+  const chaveUltra = process.env['NVIDIA_API_KEY_ULTRA'] || process.env['NVIDIA_API_KEY'] || '';
+  const chaveSecundaria = process.env['NVIDIA_API_KEY'] || chaveUltra;
+  const checkpointer = new CheckpointerHarness();
+  const instanciaPadrao =
+    process.env['HARNESS_EVOLUTION_INSTANCE'] ||
+    process.env['EVOLUTION_OFFICIAL_INSTANCE_NAME'] ||
+    'olheiro_noto';
+  const canaisPorInstancia = new Map<string, ReturnType<typeof criarAdaptadorEvolutionDocker>>();
+  const obterCanal = (instancia: string) => {
+    const nome = instancia.trim() || instanciaPadrao;
+    const existente = canaisPorInstancia.get(nome);
+    if (existente) return existente;
+    const criado = criarAdaptadorEvolutionDocker({
+      urlBase: process.env['EVOLUTION_API_URL'] || 'http://127.0.0.1:8080',
+      apiKey: process.env['EVOLUTION_GLOBAL_API_KEY'],
+      instancia: nome
+    });
+    canaisPorInstancia.set(nome, criado);
+    return criado;
+  };
+  const canalEvolution = obterCanal(instanciaPadrao);
+  const modelo = criarClienteNvidiaUltra({
+    apiKeyPrincipal: chaveUltra,
+    apiKeySecundaria: chaveSecundaria
+  });
+  const prompts = carregarPromptsHarness();
+  const fontes = criarFontesDominioEmMemoria();
+
+  const telefonesAllowlist = (process.env['HARNESS_ALLOWLIST_TELEFONES'] || TELEFONES_AUTORIZADOS_PADRAO.join(','))
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean);
+
+  const depsFluxo = {
+    modelo,
+    fontes,
+    prompts,
+    opcoesGuardrails: { telefonesAllowlist },
+    modeloPlannerExecutor: MODELO_NVIDIA_ULTRA,
+    modeloValidador: MODELO_VALIDADOR_PADRAO,
+    modeloSintetizador: MODELO_SINTETIZADOR_PADRAO
+  };
+
+  const filasPorThread = new Map<string, Promise<void>>();
+  const enfileirarPorThread = (threadId: string, fn: () => Promise<void>): Promise<void> => {
+    const anterior = filasPorThread.get(threadId) ?? Promise.resolve();
+    const proximo = anterior.catch(() => undefined).then(fn);
+    filasPorThread.set(threadId, proximo);
+    void proximo.finally(() => {
+      if (filasPorThread.get(threadId) === proximo) filasPorThread.delete(threadId);
+    });
+    return proximo;
+  };
+
+  const bufferBaloes = criarBufferBaloesWhatsapp(async turno => {
+    console.log(`[Noto Harness Studio] Turno recebido (${turno.thread_id}): ${turno.mensagens_acumuladas.length} balão(ões)`);
+    await enfileirarPorThread(turno.thread_id, async () => {
+      await executarHarnessFluxo(turno, {
+        ...depsFluxo,
+        checkpointer,
+        canalEvolution: obterCanal(turno.tenant_id)
+      });
+    });
+  });
+
+  const tratarRota = criarManipuladorRotasHarnessStudio({
+    checkpointer,
+    bufferBaloes,
+    depsFluxo,
+    canalEvolution,
+    evolutionUrlBase: process.env['EVOLUTION_API_URL'] || 'http://127.0.0.1:8080',
+    evolutionApiKey: process.env['EVOLUTION_GLOBAL_API_KEY'],
+    portaStudio: porta
+  });
+
+  const server = http.createServer(async (req, res) => {
+    try {
+      const tratado = await tratarRota(req, res);
+      if (!tratado) {
+        res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, erro: 'Rota não encontrada.' }));
+      }
+    } catch (erro) {
+      res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, erro: erro instanceof Error ? erro.message : 'Erro interno' }));
+    }
+  });
+
+  await new Promise<void>(resolve => server.listen(porta, '0.0.0.0', resolve));
+  return {
+    urlBase: `http://127.0.0.1:${porta}`,
+    fechar: () => new Promise<void>((resolve, reject) => server.close(err => (err ? reject(err) : resolve())))
+  };
+}
+
+const esteArquivo = fileURLToPath(import.meta.url);
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(esteArquivo)) {
+  process.on('unhandledRejection', err => {
+    console.error('[Noto Harness Studio] Erro assíncrono não tratado:', err);
+  });
+  const srv = await iniciarServidorHarnessStudio();
+  console.log(`[Noto Harness Studio] Ativo em ${srv.urlBase}/studio`);
+}

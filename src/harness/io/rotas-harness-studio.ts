@@ -1,0 +1,250 @@
+/**
+ * Roteador HTTP do Harness Studio: expõe a interface React-Flow-style (`/studio`),
+ * stream SSE por thread, execução manual para testes rápidos com NVIDIA Ultra
+ * e endpoint de webhook ligado ao container Evolution Docker.
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import type http from 'node:http';
+import { fileURLToPath } from 'node:url';
+import type { BufferBaloesWhatsapp } from './buffer-baloes-whatsapp.js';
+import type { CheckpointerHarness } from './checkpointer-harness.js';
+import {
+  configurarWebhookEvolutionDocker,
+  extrairBalaoWebhookEvolution,
+  extrairPresencaWebhookEvolution,
+  listarInstanciasEvolutionDocker,
+  type PortaCanalEvolution
+} from './adaptador-evolution-docker.js';
+import {
+  GrafoCustomizadoSchema,
+  RepositorioGrafoStudio
+} from './repositorio-grafo-studio.js';
+import { lerArquivosDaEtapa } from './leitor-arquivos-etapa.js';
+import { executarHarnessFluxo, type DependenciasExecutarHarness } from '../fluxos/executar-harness-fluxo.js';
+import type { TurnoEntrada } from '../regras/harness-schemas.js';
+
+export interface DependenciasRotasHarnessStudio {
+  readonly checkpointer: CheckpointerHarness;
+  readonly bufferBaloes: BufferBaloesWhatsapp;
+  readonly depsFluxo: Omit<DependenciasExecutarHarness, 'checkpointer'>;
+  readonly canalEvolution?: PortaCanalEvolution;
+  readonly evolutionUrlBase?: string;
+  readonly evolutionApiKey?: string;
+  readonly portaStudio?: number;
+}
+
+function responderJson(res: http.ServerResponse, status: number, corpo: unknown): void {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(corpo));
+}
+
+function lerBodyJson(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    req.on('data', chunk => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf8').trim();
+      if (!raw) return resolve({});
+      try {
+        resolve(JSON.parse(raw) as Record<string, unknown>);
+      } catch {
+        reject(new Error('JSON inválido no corpo da requisição.'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+export function criarManipuladorRotasHarnessStudio(deps: DependenciasRotasHarnessStudio) {
+  const htmlPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'studio', 'studio-harness.html');
+  const repoGrafo = new RepositorioGrafoStudio();
+
+  return async function tratarRequisicao(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> {
+    const url = new URL(req.url || '/', 'http://127.0.0.1');
+    const metodo = req.method || 'GET';
+
+    if (metodo === 'GET' && (url.pathname === '/' || url.pathname === '/studio')) {
+      const html = fs.readFileSync(htmlPath, 'utf8');
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(html);
+      return true;
+    }
+
+    if (metodo === 'GET' && url.pathname === '/api/harness/graph') {
+      responderJson(res, 200, repoGrafo.carregar());
+      return true;
+    }
+
+    const matchArquivosEtapa = /^\/api\/harness\/etapas\/([^/]+)\/arquivos$/.exec(url.pathname);
+    if (metodo === 'GET' && matchArquivosEtapa) {
+      const nodeId = decodeURIComponent(matchArquivosEtapa[1]!);
+      responderJson(res, 200, { node_id: nodeId, arquivos: lerArquivosDaEtapa(nodeId) });
+      return true;
+    }
+
+    if (metodo === 'POST' && url.pathname === '/api/harness/graph/salvar') {
+      const body = await lerBodyJson(req);
+      const motivo = String(body['motivo'] || '').trim();
+      if (!motivo) {
+        responderJson(res, 400, { ok: false, erro: 'Informe o motivo ("por quê?") dessa alteração.' });
+        return true;
+      }
+      const grafo = GrafoCustomizadoSchema.parse(body['grafo']);
+      const salvo = repoGrafo.salvar(grafo, motivo);
+      responderJson(res, 200, { ok: true, ...salvo });
+      return true;
+    }
+
+    if (metodo === 'GET' && url.pathname === '/api/harness/threads') {
+      responderJson(res, 200, { threads: deps.checkpointer.listarThreads() });
+      return true;
+    }
+
+    if (metodo === 'GET' && url.pathname === '/api/harness/evolution/status') {
+      const base = (deps.evolutionUrlBase || 'http://127.0.0.1:8080').replace(/\/+$/, '');
+      try {
+        const ping = await fetch(base, { signal: AbortSignal.timeout(2000) });
+        const instancias = await listarInstanciasEvolutionDocker({
+          urlBase: base,
+          apiKey: deps.evolutionApiKey
+        });
+        responderJson(res, 200, {
+          ok: ping.ok,
+          url: base,
+          instancias_abertas: instancias.filter(i => i.connectionStatus === 'open')
+        });
+      } catch {
+        responderJson(res, 200, { ok: false, url: base, instancias_abertas: [] });
+      }
+      return true;
+    }
+
+    if (metodo === 'POST' && url.pathname === '/api/harness/evolution/conectar-webhook') {
+      const body = await lerBodyJson(req);
+      const instancia = String(body['instancia'] || '').trim();
+      if (!instancia) {
+        responderJson(res, 400, { ok: false, erro: 'Informe a instância Evolution.' });
+        return true;
+      }
+      const porta = deps.portaStudio ?? 38950;
+      const webhookUrl = `http://host.docker.internal:${porta}/api/harness/webhook/evolution`;
+      const resultado = await configurarWebhookEvolutionDocker({
+        urlBase: deps.evolutionUrlBase,
+        apiKey: deps.evolutionApiKey,
+        instancia,
+        webhookUrl
+      });
+      responderJson(res, resultado.ok ? 200 : 502, { ...resultado, webhookUrl, instancia });
+      return true;
+    }
+
+    const matchStream = /^\/api\/harness\/threads\/([^/]+)\/stream$/.exec(url.pathname);
+    if (metodo === 'GET' && matchStream) {
+      const threadId = decodeURIComponent(matchStream[1]!);
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive'
+      });
+      const inicial = deps.checkpointer.obterOuCriar(threadId);
+      res.write(`data: ${JSON.stringify(inicial)}\n\n`);
+      const cancelar = deps.checkpointer.assinar(threadId, estado => {
+        res.write(`data: ${JSON.stringify(estado)}\n\n`);
+      });
+      req.on('close', cancelar);
+      return true;
+    }
+
+    const matchThread = /^\/api\/harness\/threads\/([^/]+)$/.exec(url.pathname);
+    if (metodo === 'GET' && matchThread) {
+      const threadId = decodeURIComponent(matchThread[1]!);
+      responderJson(res, 200, deps.checkpointer.obterOuCriar(threadId));
+      return true;
+    }
+
+    const matchExec = /^\/api\/harness\/threads\/([^/]+)\/executar$/.exec(url.pathname);
+    if (metodo === 'POST' && matchExec) {
+      const threadId = decodeURIComponent(matchExec[1]!);
+      const body = await lerBodyJson(req);
+      const texto = String(body['texto'] || '').trim();
+      if (!texto) {
+        responderJson(res, 400, { ok: false, erro: 'Campo "texto" obrigatório.' });
+        return true;
+      }
+      const turno: TurnoEntrada = {
+        thread_id: threadId,
+        tenant_id: String(body['tenant_id'] || 'clinica-local'),
+        remetente_whatsapp: String(body['telefone'] || '5551993904763'),
+        mensagens_acumuladas: [
+          {
+            message_id: `manual-${Date.now()}`,
+            timestamp: new Date().toISOString(),
+            texto,
+            tipo: 'texto'
+          }
+        ],
+        texto_consolidado: texto
+      };
+      const resultado = await executarHarnessFluxo(turno, {
+        ...deps.depsFluxo,
+        checkpointer: deps.checkpointer,
+        canalEvolution: body['enviar_evolution'] === true ? deps.canalEvolution : undefined
+      });
+      responderJson(res, 200, { ok: resultado.ok, resultado, estado: deps.checkpointer.obterOuCriar(threadId) });
+      return true;
+    }
+
+    const matchInterrupt = /^\/api\/harness\/threads\/([^/]+)\/interrupts\/([^/]+)\/resolver$/.exec(url.pathname);
+    if (metodo === 'POST' && matchInterrupt) {
+      const threadId = decodeURIComponent(matchInterrupt[1]!);
+      const interruptId = decodeURIComponent(matchInterrupt[2]!);
+      const body = await lerBodyJson(req);
+      const atualizado = deps.checkpointer.resolverInterrupt(threadId, interruptId, body['aprovado'] === true);
+      responderJson(res, atualizado ? 200 : 404, { ok: Boolean(atualizado), interrupt: atualizado });
+      return true;
+    }
+
+    const matchConta = /^\/api\/harness\/threads\/([^/]+)\/conta$/.exec(url.pathname);
+    if (metodo === 'POST' && matchConta) {
+      const threadId = decodeURIComponent(matchConta[1]!);
+      const body = await lerBodyJson(req);
+      const atualizado = deps.checkpointer.atualizarEstadoConta(threadId, {
+        ...(typeof body['whatsapp_web_conectado'] === 'boolean'
+          ? { whatsapp_web_conectado: body['whatsapp_web_conectado'] }
+          : {}),
+        ...(body['modo_conexao_preferido'] === 'qr' || body['modo_conexao_preferido'] === 'codigo'
+          ? { modo_conexao_preferido: body['modo_conexao_preferido'] }
+          : {})
+      });
+      responderJson(res, 200, { ok: true, estado_conta: atualizado });
+      return true;
+    }
+
+    if (metodo === 'POST' && url.pathname === '/api/harness/webhook/evolution') {
+      const body = await lerBodyJson(req);
+      const instancia = String(body['instance'] || 'local');
+      const presenca = extrairPresencaWebhookEvolution(body, instancia);
+      if (presenca) {
+        deps.bufferBaloes.registrarPresencaDigitando(
+          presenca.tenantId,
+          presenca.remetenteWhatsapp,
+          presenca.digitando
+        );
+        responderJson(res, 200, { ok: true, presenca: presenca.digitando });
+        return true;
+      }
+      const balao = extrairBalaoWebhookEvolution(body, instancia);
+      if (!balao) {
+        responderJson(res, 200, { ok: true, ignorado: true });
+        return true;
+      }
+      const enfileirado = deps.bufferBaloes.enfileirar(balao);
+      responderJson(res, 202, { ok: true, ...enfileirado, thread_id: `${balao.tenantId}:${balao.remetenteWhatsapp}` });
+      return true;
+    }
+
+    return false;
+  };
+}

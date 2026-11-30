@@ -1,0 +1,1296 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Noto Harness Studio</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+  <style>
+    /* Paleta e tema idênticos ao Montador de Loops — dark default, light via data-theme ou media query */
+    :root {
+      --bg: #f3f5f3;
+      --surface: #ffffff;
+      --panel: #ffffff;
+      --card: #ffffff;
+      --ink: #18211e;
+      --text: #18211e;
+      --muted: #66726c;
+      --line: #d3dad5;
+      --border: #d3dad5;
+      --edge: #7d8a84;
+      --accent: #1f6f5c;
+      --accent-soft: #e1efe9;
+      --dots: #d3dad5;
+
+      --k-codigo: #3b5b87;
+      --k-llm: #1f7a66;
+      --k-humano: #a86a12;
+      --k-estado: #7a5a8c;
+      --k-limite: #b2453a;
+
+      --bad: #b2453a;
+      --warn: #a86a12;
+      --ok: #1f7a66;
+      --retry: #7a5a8c;
+
+      --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+      --mono: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+      color-scheme: light;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        --bg: #101513; --surface: #18201d; --panel: #18201d; --card: #18201d;
+        --ink: #e6ece8; --text: #e6ece8; --muted: #92a099;
+        --line: #2b3733; --border: #2b3733; --edge: #7f8f88;
+        --accent: #4fb89e; --accent-soft: #1d332c; --dots: #26312d;
+        --k-codigo: #7fa3d6; --k-llm: #4fb89e; --k-humano: #e0a24a;
+        --k-estado: #b794c8; --k-limite: #e27a6e;
+        --bad: #e27a6e; --warn: #e0a24a; --ok: #4fb89e; --retry: #b794c8;
+        color-scheme: dark;
+      }
+    }
+    :root[data-theme="dark"] {
+      --bg: #101513; --surface: #18201d; --panel: #18201d; --card: #18201d;
+      --ink: #e6ece8; --text: #e6ece8; --muted: #92a099;
+      --line: #2b3733; --border: #2b3733; --edge: #7f8f88;
+      --accent: #4fb89e; --accent-soft: #1d332c; --dots: #26312d;
+      --k-codigo: #7fa3d6; --k-llm: #4fb89e; --k-humano: #e0a24a;
+      --k-estado: #b794c8; --k-limite: #e27a6e;
+      --bad: #e27a6e; --warn: #e0a24a; --ok: #4fb89e; --retry: #b794c8;
+      color-scheme: dark;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      background: var(--bg);
+      color: var(--ink);
+      font-size: 13px;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    header {
+      min-height: 46px;
+      border-bottom: 1px solid var(--line);
+      background: var(--surface);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 14px;
+      gap: 10px;
+      flex-wrap: wrap;
+      font-size: 12px;
+    }
+    .brand { font-weight: 600; display: flex; align-items: center; gap: 8px; letter-spacing: -0.005em; }
+    .pill {
+      font-family: var(--mono);
+      font-size: 11px;
+      padding: 3px 9px;
+      border-radius: 6px;
+      border: 1px solid var(--line);
+      color: var(--muted);
+      background: var(--surface);
+    }
+    .pill.ok { color: var(--ok); border-color: rgba(79, 184, 158, 0.4); }
+    .controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    input, select, button, textarea {
+      background: var(--surface);
+      color: var(--ink);
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 5px 9px;
+      font-size: 12px;
+      font-family: inherit;
+      line-height: 1.3;
+    }
+    button { cursor: pointer; }
+    button:hover { border-color: var(--edge); }
+    button.primary { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+    button.primary:hover { background: rgba(79, 184, 158, 0.25); }
+    button.dirty { background: rgba(226, 122, 110, 0.15); border-color: var(--bad); color: var(--bad); font-weight: 600; }
+
+    main {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 46% 54%;
+      min-height: 0;
+    }
+    @media (max-width: 720px) {
+      main { grid-template-columns: 1fr; grid-template-rows: 48% 52%; }
+      .graph-pane { border-right: 0; border-bottom: 1px solid var(--line); }
+    }
+    .graph-pane {
+      position: relative;
+      border-right: 1px solid var(--line);
+      background: radial-gradient(circle at 1px 1px, var(--dots) 1px, transparent 0) 0 0 / 22px 22px;
+      background-color: var(--bg);
+      overflow: auto;
+      display: flex;
+      flex-direction: column;
+    }
+    .graph-toolbar {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 8px 10px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--line);
+      font-size: 11px;
+    }
+    .graph-hint { color: var(--muted); font-size: 11px; }
+    .graph-stage {
+      position: relative;
+      width: 100%;
+      min-width: 360px;
+      min-height: 610px;
+      flex: 1;
+    }
+    svg.edges {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      overflow: visible;
+    }
+    .edge-hit {
+      fill: none;
+      stroke: transparent;
+      stroke-width: 14px;
+      cursor: pointer;
+      pointer-events: visibleStroke;
+    }
+    .edge-line {
+      fill: none;
+      stroke: var(--edge);
+      stroke-width: 1px;
+      pointer-events: none;
+    }
+    .edge-line.retry { stroke: var(--k-estado); stroke-dasharray: 4 4; }
+    .edge-line.selected { stroke: var(--accent); stroke-width: 1.5px; }
+    .edge-line.preview { stroke: var(--accent); stroke-dasharray: 4 4; }
+
+    /* Tag no estilo do Montador de Loops sem pontinhos internos */
+    .node-tag {
+      position: absolute;
+      min-width: 120px;
+      height: 34px;
+      border-radius: 6px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-left: 3.5px solid var(--k, var(--edge));
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 12px 6px 10px;
+      cursor: grab;
+      user-select: none;
+      transition: border-color 0.15s, box-shadow 0.15s;
+      color: var(--ink);
+      font-weight: 500;
+      font-size: 13px;
+      line-height: 1.2;
+      white-space: nowrap;
+      box-sizing: border-box;
+    }
+    .node-tag:active { cursor: grabbing; }
+    .node-tag:hover { border-color: var(--edge); }
+
+    /* Cores das tags por tipo (borda indicativa, sem pontinhos) */
+    .node-tag.k-codigo { --k: var(--k-codigo); }
+    .node-tag.k-llm { --k: var(--k-llm); }
+    .node-tag.k-humano { --k: var(--k-humano); }
+    .node-tag.k-estado { --k: var(--k-estado); }
+    .node-tag.k-limite { --k: var(--k-limite); }
+
+    .node-tag.custom { border-style: dashed; }
+    .node-tag.running { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+    .node-tag.done { border-color: var(--ok); }
+    .node-tag.retry { border-color: var(--retry); }
+    .node-tag.skipped { opacity: 0.45; border-style: dashed; }
+    .node-tag.interrupted { border-color: var(--warn); }
+    .node-tag.error { border-color: var(--bad); }
+
+    .node-name {
+      font-size: 13px;
+      font-weight: 500;
+      font-family: var(--sans);
+      white-space: nowrap;
+    }
+    .node-tag .modelo {
+      font: 400 10.5px/1 var(--mono);
+      color: var(--muted);
+      border-left: 1px solid var(--line);
+      padding-left: 8px;
+    }
+
+    /* Handle conectável nos 4 lados estilo React Flow */
+    .port-out {
+      position: absolute;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--surface);
+      border: 1px solid var(--edge);
+      opacity: 0;
+      cursor: crosshair;
+      transition: opacity 0.12s;
+    }
+    .port-out.bottom {
+      bottom: -4px;
+      left: 50%;
+      transform: translateX(-50%);
+    }
+    .node-tag:hover .port-out,
+    .node-tag.sel .port-out,
+    .port-out:hover { opacity: 1; }
+
+    .hover-popup {
+      position: fixed;
+      z-index: 50;
+      width: 290px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 10px 12px;
+      box-shadow: 0 16px 36px rgba(0, 0, 0, 0.45);
+      pointer-events: auto;
+      display: none;
+      font-size: 12px;
+    }
+    .popup-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 4px;
+    }
+    .popup-arrow-btn {
+      background: var(--accent-soft);
+      border: 1px solid var(--accent);
+      color: var(--accent);
+      border-radius: 6px;
+      padding: 2px 8px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .popup-arrow-btn:hover { background: rgba(79, 184, 158, 0.25); }
+    .hover-popup h4 { margin: 0; font-size: 12.5px; color: var(--accent); font-family: var(--mono); font-weight: 600; }
+    .hover-popup p { margin: 0 0 8px; color: var(--muted); font-size: 11px; line-height: 1.4; }
+    .kv-row { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; border-top: 1px solid var(--line); font-size: 11px; }
+    .kv-row span:first-child { color: var(--muted); }
+    .kv-row span:last-child { color: var(--ink); text-align: right; word-break: break-word; }
+
+    .inspector-pane {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg);
+      min-height: 0;
+    }
+    .code-overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 30;
+      background: var(--bg);
+      display: none;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .code-overlay.ativo { display: flex; }
+    .code-overlay-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--line);
+      background: var(--surface);
+    }
+    .btn-voltar {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      color: var(--ink);
+      border-radius: 6px;
+      padding: 5px 11px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .btn-voltar:hover { border-color: var(--accent); color: var(--accent); }
+    .code-tabs {
+      display: flex;
+      gap: 6px;
+      padding: 8px 14px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--line);
+      overflow-x: auto;
+    }
+    .code-tab-btn {
+      background: var(--bg);
+      border: 1px solid var(--line);
+      color: var(--muted);
+      border-radius: 5px;
+      padding: 4px 10px;
+      font-size: 11px;
+      font-family: var(--mono);
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .code-tab-btn.ativo {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+      color: var(--accent);
+      font-weight: 600;
+    }
+    .code-viewer-body {
+      flex: 1;
+      overflow: auto;
+      padding: 12px 14px;
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.55;
+      color: var(--ink);
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .code-meta-path {
+      font-size: 11px;
+      color: var(--muted);
+      margin-bottom: 8px;
+      font-family: var(--mono);
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--line);
+    }
+    .code-pre {
+      margin: 0;
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.5;
+      color: var(--ink);
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 10px 12px;
+      overflow: auto;
+    }
+    .code-tab {
+      background: var(--bg);
+      border: 1px solid var(--line);
+      color: var(--muted);
+      border-radius: 5px;
+      padding: 4px 10px;
+      font-size: 11px;
+      font-family: var(--mono);
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .code-tab.ativo {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    .prompt-bar {
+      display: flex;
+      gap: 8px;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--line);
+      background: var(--surface);
+    }
+    .prompt-bar input { flex: 1; font-size: 12px; }
+
+    .timeline-controls {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 12px;
+      border-bottom: 1px solid var(--line);
+      background: var(--surface);
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .timeline-actions { display: flex; gap: 6px; }
+    .btn-ghost {
+      background: transparent;
+      border: 1px solid var(--line);
+      color: var(--muted);
+      border-radius: 4px;
+      padding: 2px 7px;
+      font-size: 10.5px;
+      cursor: pointer;
+    }
+    .btn-ghost:hover { border-color: var(--accent); color: var(--accent); }
+
+    .steps-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .tl-step {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      border-left: 2px solid var(--line);
+      padding-left: 10px;
+      margin-left: 12px;
+      position: relative;
+    }
+    .tl-time {
+      font-size: 11px;
+      color: var(--muted);
+      font-family: var(--mono);
+      margin-bottom: 2px;
+    }
+    .tl-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+      user-select: none;
+      padding: 2px 4px;
+      border-radius: 5px;
+    }
+    .tl-head:hover { background: var(--accent-soft); }
+    .tl-badge {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      font-weight: 700;
+      font-family: var(--mono);
+      color: #fff;
+      flex-shrink: 0;
+      background: var(--edge);
+    }
+    .tl-badge.start { background: var(--k-codigo); }
+    .tl-badge.planner { background: var(--k-llm); }
+    .tl-badge.executor { background: var(--k-humano); }
+    .tl-badge.validador { background: var(--k-limite); }
+    .tl-badge.sintetizador { background: var(--k-codigo); }
+    .tl-badge.end { background: var(--k-estado); }
+
+    .tl-chevron {
+      width: 14px;
+      text-align: center;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+      flex-shrink: 0;
+    }
+    .tl-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ink);
+      font-family: var(--mono);
+    }
+    .tl-dur {
+      margin-left: auto;
+      font-size: 11px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .tl-body {
+      margin-left: 13px;
+      padding-left: 16px;
+      border-left: 1px solid var(--line);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .acc-box {
+      border: 1px solid var(--line);
+      background: var(--surface);
+      border-radius: 7px;
+      padding: 4px 8px;
+      margin: 2px 0;
+    }
+    .acc-row {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      padding: 3px 4px;
+      cursor: pointer;
+      user-select: none;
+      border-radius: 4px;
+      min-width: 0;
+    }
+    .acc-row:hover { background: var(--accent-soft); }
+    .acc-key {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink);
+      font-family: var(--mono);
+      flex-shrink: 0;
+    }
+    .acc-preview {
+      font-size: 12px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
+      flex: 1;
+    }
+    .acc-children {
+      margin-left: 14px;
+      padding-left: 10px;
+      border-left: 1px solid var(--line);
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      margin-top: 2px;
+    }
+    .acc-text-expanded {
+      margin-top: 3px;
+      padding: 4px 6px;
+      background: var(--bg);
+      border-radius: 4px;
+      font-size: 12px;
+      color: var(--ink);
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-family: var(--mono);
+      border: 1px solid var(--line);
+    }
+
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.65);
+      z-index: 100;
+      display: none;
+      align-items: center;
+      justify-content: center;
+    }
+    .modal-backdrop.ativo { display: flex; }
+    .modal-box {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      width: 90%;
+      max-width: 440px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .modal-box h3 { margin: 0; font-size: 14px; }
+    .modal-box textarea { min-height: 82px; resize: vertical; }
+    .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span>Noto Harness Studio</span>
+      <span id="evoStatus" class="pill">Evolution: verificando...</span>
+    </div>
+    <div class="controls">
+      <select id="instanciaSelect"></select>
+      <button id="btnWebhook">Apontar Webhook</button>
+      <select id="threadSelect"></select>
+      <button id="btnNovoThread">Novo Thread</button>
+      <button id="btnTema" title="Alternar tema claro/escuro">🌓 Tema</button>
+      <button id="btnRecarregarStudio" style="font-weight:600;border-color:var(--accent);color:var(--accent);" title="Recarregar interface e atualizar dados">↻ Recarregar</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="graph-pane">
+      <div class="graph-toolbar">
+        <div class="controls">
+          <button id="btnAddEtapa">+ Etapa</button>
+          <button id="btnRemoverLinha" style="display:none;">Remover linha</button>
+          <button id="btnAtualizarFluxo">Atualizar Fluxo</button>
+        </div>
+        <span class="graph-hint">Arraste tags · 2x clique renomeia · ponto azul liga linha</span>
+      </div>
+      <div class="graph-stage" id="graphStage">
+        <svg class="edges" id="edgesSvg"></svg>
+      </div>
+    </section>
+
+    <section class="inspector-pane">
+      <div class="prompt-bar">
+        <input id="inputTexto" placeholder="Ex.: Confere se a Ana Paula pediu nota fiscal e se já foi emitida" />
+        <button class="primary" id="btnExecutar">Executar (NVIDIA Ultra)</button>
+      </div>
+      <div class="timeline-controls">
+        <span id="tlResumo">Timeline cronológica</span>
+        <div class="timeline-actions">
+          <button class="btn-ghost" id="btnExpandirTudo">Expandir tudo</button>
+          <button class="btn-ghost" id="btnRecolherTudo">Recolher tudo</button>
+        </div>
+      </div>
+      <div class="steps-scroll" id="stepsScroll"></div>
+      <div class="code-overlay" id="codeOverlay">
+        <div class="code-overlay-head">
+          <button class="btn-voltar" id="btnVoltarTimeline">← Voltar</button>
+          <span id="codeOverlayTitulo" style="font-size:12.5px;font-weight:600;font-family:'IBM Plex Mono',monospace;"></span>
+        </div>
+        <div class="code-tabs" id="codeTabs"></div>
+        <div class="code-viewer-body" id="codeViewerBody"></div>
+      </div>
+    </section>
+  </main>
+
+  <div class="hover-popup" id="hoverPopup"></div>
+
+  <div class="modal-backdrop" id="modalMotivo">
+    <div class="modal-box">
+      <h3>Por que você atualizou o fluxo?</h3>
+      <div id="modalResumo" style="font-size:11px; color:var(--muted);"></div>
+      <textarea id="inputMotivo" placeholder="Explique o motivo dessa etapa ou ajuste (ex.: preciso validar áudio antes do Planner)..."></textarea>
+      <div class="modal-actions">
+        <button id="btnCancelarMotivo">Cancelar</button>
+        <button class="primary" id="btnConfirmarMotivo">Salvar e Registrar</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let threadAtual = 'studio-demo-1';
+    let fonteSse = null;
+    let threadsConhecidos = new Set(['studio-demo-1']);
+
+    let grafo = { nodes: [], edges: [] };
+    let historicoGrafo = [];
+    let runtimeNosPorId = {};
+    let grafoSujo = false;
+    let edgeSelecionadaId = null;
+    let conectandoDeId = null;
+    let mousePos = null;
+    let arrastandoNo = null;
+
+    function marcarSujo(sim) {
+      grafoSujo = sim;
+      const btn = document.getElementById('btnAtualizarFluxo');
+      btn.className = sim ? 'dirty' : '';
+      btn.textContent = sim ? 'Atualizar Fluxo *' : 'Atualizar Fluxo';
+    }
+
+    async function carregarGrafo() {
+      const data = await fetch('/api/harness/graph').then(x => x.json());
+      grafo = data.grafo || { nodes: [], edges: [] };
+      historicoGrafo = data.historico || [];
+      marcarSujo(false);
+      renderizarGrafo();
+    }
+
+    async function atualizarStatusEvolution() {
+      const el = document.getElementById('evoStatus');
+      const selInst = document.getElementById('instanciaSelect');
+      try {
+        const r = await fetch('/api/harness/evolution/status').then(x => x.json());
+        const abertas = r.instancias_abertas || [];
+        el.textContent = r.ok ? `Evolution Docker: Online (${abertas.length} open)` : 'Evolution Docker: Offline';
+        el.className = 'pill ' + (r.ok ? 'ok' : '');
+        selInst.innerHTML = '';
+        for (const inst of abertas) {
+          const opt = document.createElement('option');
+          opt.value = inst.name;
+          opt.textContent = `${inst.name} (${inst.number || 'sem número'})`;
+          selInst.appendChild(opt);
+        }
+      } catch {
+        el.textContent = 'Evolution Docker: Offline';
+      }
+    }
+
+    async function carregarListaThreads() {
+      const sel = document.getElementById('threadSelect');
+      const data = await fetch('/api/harness/threads').then(x => x.json());
+      const ids = data.threads.map(t => t.thread_id);
+      const novoDeWhatsapp = ids.find(id => !threadsConhecidos.has(id) && id.includes(':'));
+      for (const id of ids) threadsConhecidos.add(id);
+      if (!ids.includes(threadAtual)) ids.unshift(threadAtual);
+      sel.innerHTML = '';
+      for (const id of ids) {
+        const opt = document.createElement('option');
+        opt.value = id;
+        opt.textContent = id;
+        if (id === threadAtual) opt.selected = true;
+        sel.appendChild(opt);
+      }
+      if (novoDeWhatsapp) {
+        threadAtual = novoDeWhatsapp;
+        sel.value = novoDeWhatsapp;
+        conectarStreamThread(threadAtual);
+      }
+    }
+
+    function conectarStreamThread(threadId) {
+      if (fonteSse) fonteSse.close();
+      fonteSse = new EventSource('/api/harness/threads/' + encodeURIComponent(threadId) + '/stream');
+      fonteSse.onmessage = ev => {
+        const estado = JSON.parse(ev.data);
+        runtimeNosPorId = {};
+        for (const n of (estado.nos || [])) runtimeNosPorId[n.id] = n;
+        renderizarGrafo();
+        renderizarEtapas(estado.etapas || [], estado.interrupts || []);
+      };
+    }
+
+    
+    function classificarTipoNo(id, label) {
+      const s = (id + ' ' + label).toLowerCase();
+      if (/start|gatilho|fim|end|concilia|parada|harness|codigo/.test(s)) return 'k-codigo';
+      if (/planner|validador|sintetizador|coletor|verificador|agente|subagente|redator|llm/.test(s)) return 'k-llm';
+      if (/briefing|devolutiva|estado|banco|memoria/.test(s)) return 'k-estado';
+      if (/limite|orcamento|kill/.test(s)) return 'k-limite';
+      if (/humano|escalar|revisor|hitl/.test(s)) return 'k-humano';
+      return 'k-codigo';
+    }
+
+    function centroNo(no) {
+      const largura = Math.max(130, no.label.length * 8 + 44);
+      return { x: no.x + largura / 2, top: no.y, bottom: no.y + 36, right: no.x + largura, midY: no.y + 18 };
+    }
+
+    function renderizarEdges() {
+      const svg = document.getElementById('edgesSvg');
+      const porId = new Map(grafo.nodes.map(n => [n.id, n]));
+      let html = '';
+
+      for (const edge of grafo.edges) {
+        const a = porId.get(edge.source);
+        const b = porId.get(edge.target);
+        if (!a || !b) continue;
+        const ca = centroNo(a);
+        const cb = centroNo(b);
+        let d = '';
+        if (edge.tipo === 'retry' || ca.bottom > cb.top + 10) {
+          const lado = Math.max(ca.right, cb.right) + 46;
+          d = `M ${ca.right} ${ca.midY} C ${lado} ${ca.midY}, ${lado} ${cb.midY}, ${cb.right} ${cb.midY}`;
+        } else {
+          const midY = (ca.bottom + cb.top) / 2;
+          d = `M ${ca.x} ${ca.bottom} C ${ca.x} ${midY}, ${cb.x} ${midY}, ${cb.x} ${cb.top}`;
+        }
+        const cls = ['edge-line', edge.tipo === 'retry' ? 'retry' : '', edgeSelecionadaId === edge.id ? 'selected' : '']
+          .filter(Boolean)
+          .join(' ');
+        html += `<path class="edge-hit" data-edge-id="${edge.id}" d="${d}" />`;
+        html += `<path class="${cls}" d="${d}" />`;
+      }
+
+      if (conectandoDeId && mousePos) {
+        const orig = porId.get(conectandoDeId);
+        if (orig) {
+          const co = centroNo(orig);
+          html += `<path class="edge-line preview" d="M ${co.x} ${co.bottom} L ${mousePos.x} ${mousePos.y}" />`;
+        }
+      }
+      svg.innerHTML = html;
+
+      svg.querySelectorAll('.edge-hit').forEach(el => {
+        el.addEventListener('click', ev => {
+          ev.stopPropagation();
+          edgeSelecionadaId = el.getAttribute('data-edge-id');
+          document.getElementById('btnRemoverLinha').style.display = edgeSelecionadaId ? 'inline-block' : 'none';
+          renderizarEdges();
+        });
+      });
+    }
+
+    function renderizarGrafo() {
+      const stage = document.getElementById('graphStage');
+      stage.querySelectorAll('.node-tag').forEach(n => n.remove());
+      renderizarEdges();
+
+      const popup = document.getElementById('hoverPopup');
+      let fecharPopupTimer = null;
+      const agendarFecharPopup = () => {
+        clearTimeout(fecharPopupTimer);
+        fecharPopupTimer = setTimeout(() => { popup.style.display = 'none'; }, 180);
+      };
+      popup.addEventListener('mouseenter', () => clearTimeout(fecharPopupTimer));
+      popup.addEventListener('mouseleave', agendarFecharPopup);
+
+      for (const no of grafo.nodes) {
+        const rt = runtimeNosPorId[no.id];
+        const status = rt?.status || 'idle';
+        const div = document.createElement('div');
+        const tipoKind = classificarTipoNo(no.id, no.label);
+        div.className = `node-tag ${tipoKind} ${status} ${no.custom ? 'custom' : ''}`;
+        div.style.left = no.x + 'px';
+        div.style.top = no.y + 'px';
+        div.dataset.nodeId = no.id;
+        const subModelo = no.id === 'planner' || no.id === 'executor' ? '<span class="modelo">ultra-550b</span>' :
+                          no.id === 'validador' ? '<span class="modelo">super-vl</span>' :
+                          no.id === 'sintetizador' ? '<span class="modelo">bolt-e4b</span>' : '';
+        div.innerHTML = `<span class="node-name"></span>${subModelo}<span class="port-out bottom" title="Arraste para conectar linha"></span>`;
+        div.querySelector('.node-name').textContent = no.label;
+
+        div.addEventListener('mousedown', e => {
+          if (e.target.classList.contains('port-out')) {
+            e.stopPropagation();
+            conectandoDeId = no.id;
+            popup.style.display = 'none';
+            return;
+          }
+          const rect = stage.getBoundingClientRect();
+          arrastandoNo = {
+            no,
+            offsetX: e.clientX - rect.left - no.x,
+            offsetY: e.clientY - rect.top - no.y
+          };
+          popup.style.display = 'none';
+        });
+
+        div.addEventListener('dblclick', e => {
+          e.stopPropagation();
+          const novoNome = prompt('Novo nome para a tag:', no.label);
+          if (novoNome && novoNome.trim() && novoNome.trim() !== no.label) {
+            no.label = novoNome.trim();
+            marcarSujo(true);
+            renderizarGrafo();
+          }
+        });
+
+        div.addEventListener('mouseenter', e => {
+          if (arrastandoNo || conectandoDeId) return;
+          clearTimeout(fecharPopupTimer);
+          const sources = grafo.edges.filter(x => x.target === no.id).map(x => x.source);
+          const targets = grafo.edges.filter(x => x.source === no.id).map(x => x.target);
+          const itens = (rt?.hover_popup?.itens_internos || [])
+            .map(i => `<div class="kv-row"><span>${escaparHtml(i.chave)}</span><span>${escaparHtml(i.valor)}</span></div>`)
+            .join('');
+          popup.innerHTML = `
+            <div class="popup-head">
+              <h4>${escaparHtml(no.label)}</h4>
+              <button class="popup-arrow-btn" id="btnAbrirArquivosPopup" title="Abrir .ts e .md desta etapa">Código / .md →</button>
+            </div>
+            <p>${escaparHtml(rt?.hover_popup?.resumo || 'Etapa customizada do seu fluxo.')}</p>
+            <div class="kv-row"><span>Source</span><span>${escaparHtml(sources.join(', ') || 'entrada')}</span></div>
+            <div class="kv-row"><span>Target</span><span>${escaparHtml(targets.join(', ') || 'fim')}</span></div>
+            ${itens}
+          `;
+          popup.querySelector('#btnAbrirArquivosPopup').addEventListener('click', ev => {
+            ev.stopPropagation();
+            popup.style.display = 'none';
+            abrirArquivosEtapa(no.id, no.label);
+          });
+          popup.style.display = 'block';
+          popup.style.left = Math.min(window.innerWidth - 310, e.clientX + 14) + 'px';
+          popup.style.top = Math.min(window.innerHeight - 250, e.clientY + 10) + 'px';
+        });
+        div.addEventListener('mouseleave', agendarFecharPopup);
+        stage.appendChild(div);
+      }
+    }
+
+    let arquivosCarregados = [];
+    let arquivoTabIdx = 0;
+
+    async function abrirArquivosEtapa(nodeId, label) {
+      const overlay = document.getElementById('codeOverlay');
+      document.getElementById('codeOverlayTitulo').textContent = `${label} — Arquivos (.ts / .md)`;
+      document.getElementById('codeTabs').innerHTML = '';
+      document.getElementById('codeViewerBody').innerHTML = '<div style="color:#71717a;font-size:12px;">Carregando arquivos...</div>';
+      overlay.classList.add('ativo');
+
+      try {
+        const resp = await fetch('/api/harness/etapas/' + encodeURIComponent(nodeId) + '/arquivos').then(x => x.json());
+        arquivosCarregados = resp.arquivos || [];
+        arquivoTabIdx = 0;
+        renderizarViewerArquivos();
+      } catch (err) {
+        document.getElementById('codeViewerBody').innerHTML = `<div style="color:var(--err);font-size:12px;">Erro ao carregar arquivos: ${escaparHtml(err.message || err)}</div>`;
+      }
+    }
+
+    function renderizarViewerArquivos() {
+      const tabs = document.getElementById('codeTabs');
+      const body = document.getElementById('codeViewerBody');
+      if (arquivosCarregados.length === 0) {
+        tabs.innerHTML = '';
+        body.innerHTML = '<div style="color:#71717a;font-size:12px;">Nenhum arquivo mapeado para esta etapa.</div>';
+        return;
+      }
+      tabs.innerHTML = arquivosCarregados
+        .map((arq, i) => `<button class="code-tab ${i === arquivoTabIdx ? 'ativo' : ''}" data-arq-idx="${i}">${escaparHtml(arq.nome)}</button>`)
+        .join('');
+      tabs.querySelectorAll('.code-tab').forEach(btn => {
+        btn.addEventListener('click', () => {
+          arquivoTabIdx = Number(btn.getAttribute('data-arq-idx'));
+          renderizarViewerArquivos();
+        });
+      });
+
+      const atual = arquivosCarregados[arquivoTabIdx] || arquivosCarregados[0];
+      body.innerHTML = `
+        <div class="code-meta-path">${escaparHtml(atual.caminho_relativo)} · ${atual.linhas} linhas · ${escaparHtml(atual.tipo.toUpperCase())}</div>
+        <pre class="code-pre">${escaparHtml(atual.conteudo)}</pre>
+      `;
+    }
+
+    document.getElementById('btnVoltarTimeline').addEventListener('click', () => {
+      document.getElementById('codeOverlay').classList.remove('ativo');
+    });
+
+    const stageEl = document.getElementById('graphStage');
+    stageEl.addEventListener('mousemove', e => {
+      const rect = stageEl.getBoundingClientRect();
+      if (arrastandoNo) {
+        arrastandoNo.no.x = Math.max(8, Math.round(e.clientX - rect.left - arrastandoNo.offsetX));
+        arrastandoNo.no.y = Math.max(8, Math.round(e.clientY - rect.top - arrastandoNo.offsetY));
+        const el = stageEl.querySelector(`[data-node-id="${arrastandoNo.no.id}"]`);
+        if (el) {
+          el.style.left = arrastandoNo.no.x + 'px';
+          el.style.top = arrastandoNo.no.y + 'px';
+        }
+        renderizarEdges();
+        marcarSujo(true);
+      } else if (conectandoDeId) {
+        mousePos = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+        renderizarEdges();
+      }
+    });
+
+    window.addEventListener('mouseup', e => {
+      if (arrastandoNo) arrastandoNo = null;
+      if (conectandoDeId) {
+        const alvoEl = e.target.closest?.('.node-tag');
+        const alvoId = alvoEl?.dataset?.nodeId;
+        if (alvoId && alvoId !== conectandoDeId) {
+          const existe = grafo.edges.some(x => x.source === conectandoDeId && x.target === alvoId);
+          if (!existe) {
+            const idxSource = grafo.nodes.findIndex(n => n.id === conectandoDeId);
+            const idxTarget = grafo.nodes.findIndex(n => n.id === alvoId);
+            grafo.edges.push({
+              id: `e-${conectandoDeId}-${alvoId}-${Date.now()}`,
+              source: conectandoDeId,
+              target: alvoId,
+              tipo: idxTarget >= 0 && idxSource > idxTarget ? 'retry' : 'normal'
+            });
+            marcarSujo(true);
+          }
+        }
+        conectandoDeId = null;
+        mousePos = null;
+        renderizarEdges();
+      }
+    });
+
+    stageEl.addEventListener('click', () => {
+      edgeSelecionadaId = null;
+      document.getElementById('btnRemoverLinha').style.display = 'none';
+      renderizarEdges();
+    });
+
+    function removerLinhaSelecionada() {
+      if (!edgeSelecionadaId) return;
+      grafo.edges = grafo.edges.filter(e => e.id !== edgeSelecionadaId);
+      edgeSelecionadaId = null;
+      document.getElementById('btnRemoverLinha').style.display = 'none';
+      marcarSujo(true);
+      renderizarEdges();
+    }
+
+    document.getElementById('btnRemoverLinha').addEventListener('click', removerLinhaSelecionada);
+    window.addEventListener('keydown', e => {
+      if ((e.key === 'Delete' || e.key === 'Backspace') && edgeSelecionadaId && document.activeElement === document.body) {
+        removerLinhaSelecionada();
+      }
+    });
+
+    document.getElementById('btnAddEtapa').addEventListener('click', () => {
+      const nome = prompt('Nome da nova etapa (ex.: triagem_audio, regras_clinica):');
+      if (!nome || !nome.trim()) return;
+      const id = 'etapa-' + nome.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-') + '-' + (Date.now() % 1000);
+      grafo.nodes.push({ id, label: nome.trim(), x: 250, y: 120, custom: true });
+      marcarSujo(true);
+      renderizarGrafo();
+    });
+
+    document.getElementById('btnAtualizarFluxo').addEventListener('click', () => {
+      document.getElementById('inputMotivo').value = '';
+      document.getElementById('modalResumo').textContent =
+        `${grafo.nodes.length} etapas · ${grafo.edges.length} conexões. Conte ao Noto o porquê dessa atualização:`;
+      document.getElementById('modalMotivo').style.display = 'flex';
+      document.getElementById('inputMotivo').focus();
+    });
+
+    document.getElementById('btnCancelarMotivo').addEventListener('click', () => {
+      document.getElementById('modalMotivo').style.display = 'none';
+    });
+
+    document.getElementById('btnConfirmarMotivo').addEventListener('click', async () => {
+      const motivo = document.getElementById('inputMotivo').value.trim();
+      if (!motivo) {
+        alert('Por favor, informe o porquê dessa mudança antes de salvar.');
+        return;
+      }
+      const resp = await fetch('/api/harness/graph/salvar', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ grafo, motivo })
+      }).then(x => x.json());
+      if (resp.ok) {
+        historicoGrafo = resp.historico || [];
+        marcarSujo(false);
+        document.getElementById('modalMotivo').style.display = 'none';
+        renderizarEtapasAtual();
+      }
+    });
+
+    let ultimasEtapas = [];
+    let ultimosInterrupts = [];
+    let assinaturaUltimasEtapas = '';
+    const estadoAccordions = new Map();
+    const todosCaminhosConhecidos = new Set();
+
+    const BADGE_INICIAL = {
+      start: 'U',
+      guardrails: 'G',
+      planner: 'P',
+      harness: 'H',
+      subagent: 'S',
+      validador: 'V',
+      sintetizador: 'R'
+    };
+
+    function escaparHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function formatarTimestamp(iso) {
+      try {
+        return new Date(iso).toLocaleString('pt-BR');
+      } catch {
+        return String(iso || '');
+      }
+    }
+
+    function ehContainer(valor) {
+      return valor !== null && typeof valor === 'object';
+    }
+
+    function resumoCompactoContainer(valor) {
+      if (Array.isArray(valor)) return `[ ${valor.length} ${valor.length === 1 ? 'item' : 'itens'} ]`;
+      const chaves = Object.keys(valor);
+      return `{ ${chaves.length} ${chaves.length === 1 ? 'campo' : 'campos'} }`;
+    }
+
+    function formatarPrimitivoPreview(valor) {
+      if (valor === null) return 'null';
+      if (valor === undefined) return 'undefined';
+      return String(valor).replace(/\s+/g, ' ');
+    }
+
+    function estaAberto(caminho, padrao = false) {
+      todosCaminhosConhecidos.add(caminho);
+      if (estadoAccordions.has(caminho)) return estadoAccordions.get(caminho);
+      return padrao;
+    }
+
+    function renderizarNoRecursivo(chave, valor, caminho, nivel) {
+      const aberto = estaAberto(caminho, nivel === 1);
+      const chevron = aberto ? 'v' : '&gt;';
+      const chaveHtml = escaparHtml(chave);
+
+      if (ehContainer(valor)) {
+        const entradas = Array.isArray(valor)
+          ? valor.map((item, idx) => [String(idx), item])
+          : Object.entries(valor);
+        const resumo = resumoCompactoContainer(valor);
+        const filhosHtml = aberto
+          ? `<div class="acc-children">${
+              entradas.length > 0
+                ? entradas.map(([k, v]) => renderizarNoRecursivo(k, v, `${caminho}.${k}`, nivel + 1)).join('')
+                : '<span style="color:#52525b;font-size:11px;">(vazio)</span>'
+            }</div>`
+          : '';
+        const boxClass = nivel === 1 ? 'acc-box' : '';
+        return `
+          <div class="${boxClass}">
+            <div class="acc-row" data-acc-path="${escaparHtml(caminho)}">
+              <span class="tl-chevron">${chevron}</span>
+              <span class="acc-key">${chaveHtml}</span>
+              ${!aberto ? `<span class="acc-preview">${escaparHtml(resumo)}</span>` : ''}
+            </div>
+            ${filhosHtml}
+          </div>
+        `;
+      }
+
+      const textoCompleto = valor === null ? 'null' : valor === undefined ? 'undefined' : String(valor);
+      const preview = formatarPrimitivoPreview(valor);
+      return `
+        <div>
+          <div class="acc-row" data-acc-path="${escaparHtml(caminho)}">
+            <span class="tl-chevron">${chevron}</span>
+            <span class="acc-key">${chaveHtml}</span>
+            ${!aberto ? `<span class="acc-preview">${escaparHtml(preview)}</span>` : ''}
+          </div>
+          ${aberto ? `<div class="acc-val-full">${escaparHtml(textoCompleto)}</div>` : ''}
+        </div>
+      `;
+    }
+
+    function renderizarEtapasAtual() {
+      renderizarEtapas(ultimasEtapas, ultimosInterrupts, true);
+    }
+
+    function renderizarEtapas(etapas, interrupts, forcar = false) {
+      const assinatura = JSON.stringify({ etapas, interrupts, hist: historicoGrafo[0]?.id || '' });
+      if (!forcar && assinatura === assinaturaUltimasEtapas) return;
+      assinaturaUltimasEtapas = assinatura;
+      ultimasEtapas = etapas;
+      ultimosInterrupts = interrupts;
+
+      const box = document.getElementById('stepsScroll');
+      const scrollAnterior = box.scrollTop;
+      todosCaminhosConhecidos.clear();
+
+      document.getElementById('tlResumo').textContent = `${etapas.length} etapa(s) registrada(s)`;
+
+      let html = '';
+      if (historicoGrafo.length > 0) {
+        const ultima = historicoGrafo[0];
+        html += renderizarNoRecursivo('ultima_alteracao_fluxo', ultima, 'alteracao-topo', 1);
+      }
+
+      if (etapas.length === 0) {
+        html += '<div style="color:#71717a;font-size:12px;">Nenhuma execução neste thread ainda. Envie um pedido acima ou via WhatsApp.</div>';
+        box.innerHTML = html;
+        return;
+      }
+
+      html += etapas.map((etapa, idx) => {
+        const caminhoEtapa = `etapa-${idx}`;
+        const abertoPorPadrao = idx === etapas.length - 1 || etapa.node_id === 'planner';
+        const aberto = estaAberto(caminhoEtapa, abertoPorPadrao);
+        const chevron = aberto ? 'v' : '&gt;';
+        const inicial = BADGE_INICIAL[etapa.node_id] || etapa.node_id.slice(0, 1).toUpperCase();
+        const entradas = Object.entries(etapa.dados_estruturados || {});
+        const corpoHtml = aberto
+          ? `<div class="tl-body">${
+              entradas.length > 0
+                ? entradas.map(([k, v]) => renderizarNoRecursivo(k, v, `${caminhoEtapa}.${k}`, 1)).join('')
+                : '<span style="color:#52525b;font-size:11px;">(sem campos)</span>'
+            }</div>`
+          : '';
+        return `
+          <div class="tl-step">
+            <div class="tl-time">${escaparHtml(formatarTimestamp(etapa.timestamp))}</div>
+            <div class="tl-head" data-acc-path="${escaparHtml(caminhoEtapa)}">
+              <span class="tl-badge ${escaparHtml(etapa.node_id)}">${escaparHtml(inicial)}</span>
+              <span class="tl-chevron">${chevron}</span>
+              <span class="tl-title">${escaparHtml(etapa.node_id)}</span>
+              <span class="tl-dur">${etapa.duracao_ms}ms</span>
+            </div>
+            ${corpoHtml}
+          </div>
+        `;
+      }).join('');
+
+      if (interrupts.some(i => i.status === 'pendente')) {
+        html += renderizarNoRecursivo('interrupts_hitl', interrupts.filter(i => i.status === 'pendente'), 'hitl-pendente', 1);
+      }
+
+      box.innerHTML = html;
+      box.scrollTop = scrollAnterior;
+
+      box.querySelectorAll('[data-acc-path]').forEach(el => {
+        el.addEventListener('click', e => {
+          e.stopPropagation();
+          const path = el.getAttribute('data-acc-path');
+          if (!path) return;
+          const atual = estadoAccordions.has(path) ? estadoAccordions.get(path) : el.querySelector('.tl-chevron')?.textContent === 'v';
+          estadoAccordions.set(path, !atual);
+          renderizarEtapasAtual();
+        });
+      });
+    }
+
+    document.getElementById('btnExpandirTudo').addEventListener('click', () => {
+      for (const c of todosCaminhosConhecidos) estadoAccordions.set(c, true);
+      renderizarEtapasAtual();
+    });
+
+    document.getElementById('btnRecolherTudo').addEventListener('click', () => {
+      for (const c of todosCaminhosConhecidos) estadoAccordions.set(c, false);
+      renderizarEtapasAtual();
+    });
+
+    document.getElementById('threadSelect').addEventListener('change', e => {
+      threadAtual = e.target.value;
+      conectarStreamThread(threadAtual);
+    });
+    document.getElementById('btnNovoThread').addEventListener('click', () => {
+      threadAtual = 'studio-' + Date.now();
+      carregarListaThreads();
+      conectarStreamThread(threadAtual);
+    });
+    document.getElementById('btnExecutar').addEventListener('click', async () => {
+      const input = document.getElementById('inputTexto');
+      const texto = input.value.trim();
+      if (!texto) return;
+      await fetch('/api/harness/threads/' + encodeURIComponent(threadAtual) + '/executar', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ texto })
+      });
+      await carregarListaThreads();
+    });
+    document.getElementById('btnWebhook').addEventListener('click', async () => {
+      const inst = document.getElementById('instanciaSelect').value;
+      if (!inst) return;
+      const r = await fetch('/api/harness/evolution/conectar-webhook', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ instancia: inst })
+      }).then(x => x.json());
+      document.getElementById('btnWebhook').textContent = r.ok ? 'Webhook Ativo ✓' : 'Erro Webhook';
+    });
+
+    document.getElementById('btnRecarregarStudio')?.addEventListener('click', () => { window.location.reload(); });
+
+    // Alternância e persistência de tema (Dark / Light)
+    const btnTema = document.getElementById('btnTema');
+    function alternarTema() {
+      const atual = document.documentElement.getAttribute('data-theme') || 
+        (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      const proximo = atual === 'dark' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', proximo);
+      try { localStorage.setItem('noto_studio_theme', proximo); } catch (_) {}
+    }
+    try {
+      const salvo = localStorage.getItem('noto_studio_theme');
+      if (salvo) document.documentElement.setAttribute('data-theme', salvo);
+    } catch (_) {}
+    btnTema?.addEventListener('click', alternarTema);
+
+    carregarGrafo();
+    atualizarStatusEvolution();
+    carregarListaThreads();
+    conectarStreamThread(threadAtual);
+    setInterval(carregarListaThreads, 2000);
+  </script>
+</body>
+</html>

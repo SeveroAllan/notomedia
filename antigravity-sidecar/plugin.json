@@ -1,0 +1,7 @@
+{
+  "name": "noto-harness-studio",
+  "displayName": "Noto Harness Studio",
+  "version": "1.0.0",
+  "description": "Mapa interativo do harness Noto (React Flow + linha do tempo Ao Vivo estilo LangGraph Studio) embutido no painel lateral do Antigravity.",
+  "author": "Noto"
+}

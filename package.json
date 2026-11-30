@@ -1,0 +1,18 @@
+{
+  "name": "noto-harness-studio-standalone",
+  "version": "1.0.0",
+  "description": "Pacote standalone contendo exclusivamente o Noto Harness Studio e a runtime do Harness (Planner, Executor, Validador, Sintetizador, Checkpointer e Studio UI).",
+  "type": "module",
+  "scripts": {
+    "start": "node --import tsx src/harness/io/servidor-harness-studio.ts",
+    "test": "node --import tsx --test src/harness/**/*.test.ts"
+  },
+  "dependencies": {
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.5.0"
+  }
+}

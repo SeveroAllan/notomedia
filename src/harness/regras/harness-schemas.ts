@@ -1,0 +1,242 @@
+/**
+ * Contratos Zod e tipos TypeScript compartilhados entre o Runtime do Harness
+ * (Planner com Rubric, Montagem, Executor, Validador e Sintetizador) e a UI
+ * do Studio em React Flow. Inclui normalização tolerante a booleanos/JSON de
+ * provedores NVIDIA NIM.
+ */
+
+import { z } from 'zod';
+
+export const NivelPermissaoSchema = z.enum(['ler', 'escrever', 'executar', 'excluir']);
+
+export const BooleanoNvidiaSchema = z.preprocess(valor => {
+  if (valor === true || valor === 'true' || valor === 'True') return true;
+  if (valor === false || valor === 'false' || valor === 'False') return false;
+  return valor;
+}, z.boolean());
+
+export const MensagemAcumuladaSchema = z.object({
+  message_id: z.string().min(1),
+  timestamp: z.string().min(1),
+  texto: z.string(),
+  tipo: z.enum(['texto', 'audio_transcrito', 'imagem']).default('texto')
+});
+
+export const TurnoEntradaSchema = z.object({
+  thread_id: z.string().min(1),
+  tenant_id: z.string().min(1),
+  remetente_whatsapp: z.string().min(1),
+  mensagens_acumuladas: z.array(MensagemAcumuladaSchema).min(1),
+  texto_consolidado: z.string().min(1)
+});
+
+export const GuardrailResultadoSchema = z.object({
+  liberado: BooleanoNvidiaSchema,
+  motivo_bloqueio: z.string().nullable().optional(),
+  tenant_autorizado: BooleanoNvidiaSchema,
+  pii_mascarado_em_log: BooleanoNvidiaSchema,
+  risco_detectado: z.enum(['baixo', 'medio', 'alto'])
+});
+
+export const RubricItemSchema = z.object({
+  id: z.string().min(1),
+  criterio: z.string().min(1),
+  obrigatorio: BooleanoNvidiaSchema,
+  evidencia_exigida: z.enum(['ancora_whatsapp', 'registro_nf', 'texto_calculado']),
+  como_verificar: z.string().min(1)
+});
+
+export const SubtarefaPlanejadaSchema = z.object({
+  id: z.string().min(1),
+  titulo: z.string().min(1),
+  papel: z.string().min(1),
+  objetivo: z.string().min(1),
+  permissoes: z.array(NivelPermissaoSchema).min(1),
+  tools_solicitadas: z.array(z.string()),
+  resultado_esperado: z.string().min(1),
+  rubrica: z.array(RubricItemSchema).min(1),
+  max_tentativas: z.number().int().min(1).max(6).default(3)
+});
+
+export const BlocoIntencaoSchema = z.object({
+  id: z.string().min(1),
+  mensagens_referentes: z.array(z.string()).min(1),
+  tipo: z.enum([
+    'saudacao_ou_relacionamento',
+    'conversa_aleatoria_fora_escopo',
+    'demanda_servico_com_acao',
+    'pre_requisito_conta'
+  ]),
+  destino: z.enum(['sintetizador_imediato', 'subagente']),
+  orientacao_natural: z.string().min(1),
+  subtarefa_id: z.string().nullable().optional()
+});
+
+export const PlannerDecisaoSchema = z.object({
+  analise_pedido: z.string().min(1),
+  classificacao_assunto: z
+    .enum([
+      'fiscal_operacional',
+      'onboarding_conexao_wpp',
+      'saudacao_ou_confirmacao',
+      'fora_de_escopo_pessoal'
+    ])
+    .default('fiscal_operacional'),
+  modo_execucao: z.enum(['responder_direto', 'executar_subtarefas']).default('executar_subtarefas'),
+  orientacao_resposta_direta: z.string().nullable().optional(),
+  estrategia: z.string().min(1),
+  exige_confirmacao_humana: BooleanoNvidiaSchema,
+  atribuicoes: z.array(BlocoIntencaoSchema).default([]),
+  subtarefas: z.array(SubtarefaPlanejadaSchema)
+});
+
+export const WorkflowSpecSubagentSchema = z.object({
+  subtarefa_id: z.string().min(1),
+  titulo: z.string().min(1),
+  papel: z.string().min(1),
+  objetivo: z.string().min(1),
+  resultado_esperado: z.string().min(1),
+  permissoes: z.array(NivelPermissaoSchema),
+  tools_liberadas: z.array(z.string()),
+  rubrica: z.array(RubricItemSchema)
+});
+
+export const MontagemHarnessSnapshotSchema = z.object({
+  subtarefa_id: z.string().min(1),
+  modelo_executor: z.string().min(1),
+  modelo_validador: z.string().min(1),
+  skill_md_carregada: z.string().min(1),
+  permissoes_aplicadas: z.array(NivelPermissaoSchema),
+  tools_injetadas: z.array(z.string()),
+  tools_bloqueadas: z.array(z.string()),
+  workflow_spec: WorkflowSpecSubagentSchema,
+  memoria_ativa: z.object({
+    episodica: z.boolean(),
+    semantica: z.boolean(),
+    rag_regras_fiscais: z.boolean()
+  }),
+  recursion_limit: z.number().int().min(1),
+  prefix_cache_ordenado: z.boolean()
+});
+
+export const EvidenciaAncoraSchema = z.object({
+  id: z.string().min(1),
+  fonte: z.enum(['whatsapp_web', 'emissor_nf', 'banco_notas']),
+  chat_id: z.string().nullable().optional(),
+  contato_nome: z.string().nullable().optional(),
+  data: z.string().min(1),
+  horario_inicio: z.string().min(1),
+  horario_fim: z.string().min(1),
+  message_ids: z.array(z.string()),
+  trecho_recortado: z.string().min(1),
+  historico_cache_key: z.string().min(1)
+});
+
+export const AchadoNotaFiscalSchema = z.object({
+  item_id: z.string().min(1),
+  paciente_nome: z.string().min(1),
+  documento: z.string().nullable().optional(),
+  valor: z.number().nullable().optional(),
+  situacao: z.enum(['emitir_nova', 'reenviar_existente', 'ja_enviada', 'dados_incompletos']),
+  nf_id: z.string().nullable().optional(),
+  evidencia_id: z.string().min(1)
+});
+
+export const SubagentResultadoSchema = z.object({
+  subtarefa_id: z.string().min(1),
+  tentativa_atual: z.number().int().min(1),
+  status: z.enum(['concluido', 'parcial', 'erro']),
+  resumo_execucao: z.string().min(1),
+  achados: z.array(AchadoNotaFiscalSchema),
+  evidencias: z.array(EvidenciaAncoraSchema),
+  autochecagem_rubrica: z.array(
+    z.object({
+      rubric_id: z.string().min(1),
+      atendido: BooleanoNvidiaSchema,
+      evidencia_id: z.string().nullable().optional()
+    })
+  )
+});
+
+export const AvaliacaoRubricItemSchema = z.object({
+  rubric_id: z.string().min(1),
+  passou: BooleanoNvidiaSchema,
+  valido_na_fonte: BooleanoNvidiaSchema,
+  evidencia_id: z.string().nullable().optional(),
+  motivo: z.string().min(1)
+});
+
+export const ValidadorResultadoSchema = z.object({
+  subtarefa_id: z.string().min(1),
+  confianca: z.enum(['alta', 'media', 'baixa']),
+  avaliacao_rubrica: z.array(AvaliacaoRubricItemSchema).min(1),
+  itens_aprovados_ids: z.array(z.string()),
+  rubrics_aprovadas_ids: z.array(z.string()),
+  lacunas: z.array(z.string()),
+  instrucao_follow_up: z.string().nullable()
+});
+
+export const RespostaFinalSchema = z.object({
+  mensagem_whatsapp: z.string().min(1),
+  aguardando_confirmacao_hitl: BooleanoNvidiaSchema,
+  idempotency_key: z.string().min(1)
+});
+
+export type TurnoEntrada = z.infer<typeof TurnoEntradaSchema>;
+export type GuardrailResultado = z.infer<typeof GuardrailResultadoSchema>;
+export type RubricItem = z.infer<typeof RubricItemSchema>;
+export type SubtarefaPlanejada = z.infer<typeof SubtarefaPlanejadaSchema>;
+export type BlocoIntencao = z.infer<typeof BlocoIntencaoSchema>;
+export type PlannerDecisao = z.infer<typeof PlannerDecisaoSchema>;
+export type WorkflowSpecSubagent = z.infer<typeof WorkflowSpecSubagentSchema>;
+export type MontagemHarnessSnapshot = z.infer<typeof MontagemHarnessSnapshotSchema>;
+export type EvidenciaAncora = z.infer<typeof EvidenciaAncoraSchema>;
+export type AchadoNotaFiscal = z.infer<typeof AchadoNotaFiscalSchema>;
+export type SubagentResultado = z.infer<typeof SubagentResultadoSchema>;
+export type AvaliacaoRubricItem = z.infer<typeof AvaliacaoRubricItemSchema>;
+export type ValidadorResultado = z.infer<typeof ValidadorResultadoSchema>;
+export type RespostaFinal = z.infer<typeof RespostaFinalSchema>;
+
+export type StudioNodeId =
+  | 'start'
+  | 'guardrails'
+  | 'planner'
+  | 'harness'
+  | 'subagent'
+  | 'validador'
+  | 'sintetizador'
+  | 'end';
+
+export type StudioNodeStatus = 'idle' | 'running' | 'done' | 'retry' | 'skipped' | 'interrupted' | 'error';
+
+export interface StudioNode {
+  id: StudioNodeId;
+  label: string;
+  subtitulo: string;
+  status: StudioNodeStatus;
+  source_ids: StudioNodeId[];
+  target_ids: StudioNodeId[];
+  hover_popup: {
+    resumo: string;
+    itens_internos: { chave: string; valor: string }[];
+  };
+}
+
+export interface StudioPainelEtapa {
+  turno: number;
+  node_id: StudioNodeId;
+  titulo: string;
+  timestamp: string;
+  duracao_ms: number;
+  dados_estruturados: Record<string, unknown>;
+}
+
+export function extrairJsonLimpoResposta(texto: string): unknown {
+  const limpo = texto.trim();
+  const bloco = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(limpo);
+  const candidato = bloco?.[1] ? bloco[1].trim() : limpo;
+  const inicio = candidato.indexOf('{');
+  const fim = candidato.lastIndexOf('}');
+  const recorte = inicio >= 0 && fim > inicio ? candidato.slice(inicio, fim + 1) : candidato;
+  return JSON.parse(recorte) as unknown;
+}

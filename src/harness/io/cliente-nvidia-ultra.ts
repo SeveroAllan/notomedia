@@ -1,0 +1,121 @@
+/**
+ * Adaptador HTTP para modelos OpenAI-compatible na NVIDIA NIM (como
+ * `nvidia/nemotron-3-ultra-550b-a55b` e modelos independentes para Validador).
+ * Isola rede, retries com backoff/jitter e parsing JSON validado por Zod.
+ */
+
+import { z, type ZodType } from 'zod';
+import {
+  MAX_TOKENS_THINKING_PROFUNDO,
+  MODELO_NVIDIA_ULTRA,
+  URL_BASE_NVIDIA_NIM
+} from '../regras/harness-config.js';
+import { extrairJsonLimpoResposta } from '../regras/harness-schemas.js';
+
+export interface RequisicaoModeloJson<T> {
+  readonly modelo: string;
+  readonly systemPrompt: string;
+  readonly userPrompt: string;
+  readonly schema: ZodType<T>;
+  readonly temperature?: number;
+  readonly timeoutMs?: number;
+}
+
+export interface PortaModeloJson {
+  gerarJson<T>(req: RequisicaoModeloJson<T>): Promise<{
+    dados: T;
+    tokensEntrada: number;
+    tokensSaida: number;
+  }>;
+}
+
+export interface ConfigClienteNvidia {
+  readonly apiKeyPrincipal: string;
+  readonly apiKeySecundaria?: string;
+  readonly baseUrl?: string;
+}
+
+function resolverChavePorModelo(modelo: string, cfg: ConfigClienteNvidia): string {
+  if (modelo === MODELO_NVIDIA_ULTRA) return cfg.apiKeyPrincipal.trim();
+  return (cfg.apiKeySecundaria || cfg.apiKeyPrincipal).trim();
+}
+
+function calcularBackoffComJitterMs(tentativa: number): number {
+  const base = 400 * Math.pow(2, tentativa - 1);
+  const jitter = Math.floor(Math.random() * 250);
+  return base + jitter;
+}
+
+export function criarClienteNvidiaUltra(cfg: ConfigClienteNvidia): PortaModeloJson {
+  const baseUrl = (cfg.baseUrl || URL_BASE_NVIDIA_NIM).replace(/\/+$/, '');
+  const endpoint = `${baseUrl}/chat/completions`;
+
+  return {
+    async gerarJson<T>(req: RequisicaoModeloJson<T>) {
+      const apiKey = resolverChavePorModelo(req.modelo, cfg);
+      if (!apiKey) {
+        throw new Error(`Chave NVIDIA ausente para o modelo ${req.modelo}.`);
+      }
+
+      const maxTokens = /ultra|mistral-large|deepseek|nemotron/i.test(req.modelo)
+        ? MAX_TOKENS_THINKING_PROFUNDO
+        : 4096;
+      const schemaJson = JSON.stringify(z.toJSONSchema(req.schema));
+      const systemComSchema = `${req.systemPrompt}\n\n## Contrato JSON Obrigatório\nResponda exclusivamente com JSON válido obedecendo exatamente os nomes de campos deste JSON Schema:\n${schemaJson}`;
+
+      let ultimoErro: Error | null = null;
+      for (let tentativa = 1; tentativa <= 3; tentativa++) {
+        try {
+          const resp = await fetch(endpoint, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${apiKey}`
+            },
+            body: JSON.stringify({
+              model: req.modelo,
+              temperature: req.temperature ?? 0.2,
+              max_tokens: maxTokens,
+              response_format: { type: 'json_object' },
+              chat_template_kwargs: { thinking: false },
+              messages: [
+                { role: 'system', content: systemComSchema },
+                { role: 'user', content: req.userPrompt }
+              ]
+            }),
+            signal: AbortSignal.timeout(req.timeoutMs ?? 60_000)
+          });
+
+          if ((resp.status === 429 || resp.status >= 500) && tentativa < 3) {
+            await new Promise(r => setTimeout(r, calcularBackoffComJitterMs(tentativa)));
+            continue;
+          }
+
+          if (!resp.ok) {
+            const corpo = await resp.text().catch(() => '');
+            throw new Error(`NVIDIA HTTP ${resp.status} (${req.modelo}): ${corpo.slice(0, 180)}`);
+          }
+
+          const json = (await resp.json()) as {
+            choices?: Array<{ message?: { content?: string | null } }>;
+            usage?: { prompt_tokens?: number; completion_tokens?: number };
+          };
+          const texto = json.choices?.[0]?.message?.content ?? '';
+          const bruto = extrairJsonLimpoResposta(texto);
+          const dados = req.schema.parse(bruto);
+          return {
+            dados,
+            tokensEntrada: json.usage?.prompt_tokens ?? 0,
+            tokensSaida: json.usage?.completion_tokens ?? 0
+          };
+        } catch (erro) {
+          ultimoErro = erro instanceof Error ? erro : new Error(String(erro));
+          if (tentativa === 3) break;
+          await new Promise(r => setTimeout(r, calcularBackoffComJitterMs(tentativa)));
+        }
+      }
+
+      throw ultimoErro ?? new Error(`Falha ao chamar modelo ${req.modelo}.`);
+    }
+  };
+}
