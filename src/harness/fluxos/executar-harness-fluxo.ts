@@ -13,6 +13,7 @@
 
 import { montarContextoContaParaSintetizador, montarContextoUsuarioParaPlanner } from '../regras/contexto-usuario.js';
 import { feedbackParaPrompt, planejarComValidacao } from '../regras/validador-plano.js';
+import { sinalizarInicioResposta } from '../io/sinais-resposta.js';
 import { montarPromptPlannerJson } from '../regras/prompt-planner.js';
 import {
   MODELO_NVIDIA_ULTRA,
@@ -180,6 +181,13 @@ export async function executarHarnessFluxo(
     }
   });
   let planner = planejado.plano;
+
+  // Silêncio total até aqui. O plano pronto é a transição para o sintetizador: lido, reação e digitando.
+  await sinalizarInicioResposta({
+    canal: deps.canalEvolution,
+    telefone: turno.remetente_whatsapp,
+    messageIds: turno.mensagens_acumuladas.map(m => m.message_id)
+  });
 
   const respostaDireta = planner.modo_execucao === 'responder_direto' || planner.subtarefas.length === 0;
   const atribuicoesImediatas = (planner.atribuicoes ?? []).filter(a => a.destino === 'sintetizador_imediato');

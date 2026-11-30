@@ -313,10 +313,13 @@ describe('executar-harness-fluxo', () => {
 
   it('envia retorno imediato paralelo ao sintetizador enquanto delega ao subagente', async () => {
     const mensagensEnviadas: string[] = [];
+    const ordem: string[] = [];
     const checkpointer = new CheckpointerHarness();
     const modeloParalelo: PortaModeloJson = {
       async gerarJson(req) {
         if (req.systemPrompt === 'planner md') {
+          await new Promise(r => setTimeout(r, 40));
+          ordem.push('planner-pronto');
           return {
             tokensEntrada: 80,
             tokensSaida: 60,
@@ -442,6 +445,9 @@ describe('executar-harness-fluxo', () => {
         fontes: criarFontesDominioEmMemoria(),
         prompts: PROMPTS_TESTE,
         canalEvolution: {
+          async marcarComoLido() { ordem.push('lido'); },
+          async reagir() { ordem.push('reacao'); },
+          async sinalizarDigitando() { ordem.push('digitando'); },
           async enviarTexto({ texto }) {
             mensagensEnviadas.push(texto);
             return { ok: true };
@@ -457,6 +463,9 @@ describe('executar-harness-fluxo', () => {
     assert.equal(mensagensEnviadas.length, 2);
     assert.ok(mensagensEnviadas[0]?.includes('Já estou vendo'));
     assert.ok(mensagensEnviadas[1]?.includes('R$ 350'));
+    // Silêncio durante o planner; lido, reação e digitando só depois do plano.
+    assert.equal(ordem[0], 'planner-pronto');
+    assert.deepEqual(ordem.slice(1, 4).sort(), ['digitando', 'lido', 'reacao']);
     assert.equal(checkpointer.obterOuCriar('th-par').nos.find(n => n.id === 'end')?.status, 'done');
   });
 
