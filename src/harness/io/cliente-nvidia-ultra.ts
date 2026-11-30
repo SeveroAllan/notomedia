@@ -49,6 +49,11 @@ function calcularBackoffComJitterMs(tentativa: number): number {
   return base + jitter;
 }
 
+/** Telemetria por chamada (tempo, tokens, 429). Ligada com HARNESS_LOG_LATENCIA=1; uma linha JSON no stdout. */
+function registrarChamada(dados: Record<string, unknown>): void {
+  if (process.env['HARNESS_LOG_LATENCIA'] === '1') console.log(`[nvidia] ${JSON.stringify(dados)}`);
+}
+
 export function criarClienteNvidiaUltra(cfg: ConfigClienteNvidia): PortaModeloJson {
   const baseUrl = (cfg.baseUrl || URL_BASE_NVIDIA_NIM).replace(/\/+$/, '');
   const endpoint = `${baseUrl}/chat/completions`;
@@ -71,6 +76,8 @@ export function criarClienteNvidiaUltra(cfg: ConfigClienteNvidia): PortaModeloJs
 
       let ultimoErro: Error | null = null;
       let tentativas429 = 0;
+      let espera429Ms = 0;
+      const inicioMs = Date.now();
       for (let tentativa = 1; tentativa <= 3; tentativa++) {
         try {
           const resp = await fetch(endpoint, {
@@ -100,6 +107,7 @@ export function criarClienteNvidiaUltra(cfg: ConfigClienteNvidia): PortaModeloJs
             tentativas429++;
             const ra = Number(resp.headers.get('retry-after'));
             const espera = Number.isFinite(ra) && ra > 0 ? ra * 1000 : Math.min(30_000, 2_000 * 2 ** (tentativas429 - 1));
+            espera429Ms += espera;
             await new Promise(r => setTimeout(r, espera + Math.floor(Math.random() * 1000)));
             tentativa--;
             continue;
@@ -116,11 +124,22 @@ export function criarClienteNvidiaUltra(cfg: ConfigClienteNvidia): PortaModeloJs
 
           const json = (await resp.json()) as {
             choices?: Array<{ message?: { content?: string | null } }>;
-            usage?: { prompt_tokens?: number; completion_tokens?: number };
+            usage?: { prompt_tokens?: number; completion_tokens?: number; completion_tokens_details?: { reasoning_tokens?: number } };
           };
           const texto = json.choices?.[0]?.message?.content ?? '';
           const bruto = extrairJsonLimpoResposta(texto);
           const dados = req.schema.parse(bruto);
+          registrarChamada({
+            modelo: req.modelo,
+            maximo: raciocinioMaximo,
+            total_s: (Date.now() - inicioMs) / 1000,
+            tentativa_http: tentativa,
+            n429: tentativas429,
+            espera429_s: espera429Ms / 1000,
+            tokens_entrada: json.usage?.prompt_tokens ?? 0,
+            tokens_saida: json.usage?.completion_tokens ?? 0,
+            tokens_raciocinio: json.usage?.completion_tokens_details?.reasoning_tokens ?? 0
+          });
           return {
             dados,
             tokensEntrada: json.usage?.prompt_tokens ?? 0,
