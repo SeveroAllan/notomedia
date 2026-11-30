@@ -37,6 +37,24 @@ describe('executar-harness-fluxo', () => {
               analise_pedido: 'Contratante quer saber se Ana Paula pediu NF e se já foi emitida.',
               estrategia: 'Auditar conversa da Ana e consultar banco fiscal em modo leitura.',
               exige_confirmacao_humana: false,
+              atribuicoes: [
+                {
+                  id: 'atr-1',
+                  mensagens_referentes: ['Oi'],
+                  tipo: 'saudacao_ou_relacionamento',
+                  destino: 'sintetizador_imediato',
+                  orientacao_natural: 'Saudação; responda e avise que já está verificando o pedido.',
+                  subtarefa_id: null
+                },
+                {
+                  id: 'atr-2',
+                  mensagens_referentes: ['Confere a nota da Ana Paula'],
+                  tipo: 'demanda_servico_com_acao',
+                  destino: 'subagente',
+                  orientacao_natural: 'Delegar auditoria da conversa e do banco fiscal da Ana Paula.',
+                  subtarefa_id: 'sub-ana'
+                }
+              ],
               subtarefas: [
                 {
                   id: 'sub-ana',
@@ -199,7 +217,7 @@ describe('executar-harness-fluxo', () => {
     assert.equal(res.aprovadoNaRubrica, true);
     assert.equal(tentativaSubagent, 2);
     assert.equal(tentativaValidador, 2);
-    assert.equal(mensagensEnviadas.length, 1);
+    assert.equal(mensagensEnviadas.length, 2);
 
     const estadoStudio = checkpointer.obterOuCriar('th-teste');
     const noHarness = estadoStudio.nos.find(n => n.id === 'harness');
@@ -440,5 +458,155 @@ describe('executar-harness-fluxo', () => {
     assert.ok(mensagensEnviadas[0]?.includes('Já estou vendo'));
     assert.ok(mensagensEnviadas[1]?.includes('R$ 350'));
     assert.equal(checkpointer.obterOuCriar('th-par').nos.find(n => n.id === 'end')?.status, 'done');
+  });
+
+  it('roda subtarefas independentes em paralelo e dependentes em sequência com resultados', async () => {
+    let emVoo = 0;
+    let maxEmVoo = 0;
+    let ordemValidacao: string[] = [];
+    let depsRecebidasPorC: unknown[] = [];
+
+    const subtarefaBase = (id: string, titulo: string, dependeDe: string[]) => ({
+      id,
+      titulo,
+      papel: 'Auditor',
+      objetivo: `Objetivo de ${id}`,
+      permissoes: ['ler'],
+      tools_solicitadas: ['consultar_notas_paciente'],
+      resultado_esperado: `Resultado de ${id}`,
+      depende_de: dependeDe,
+      rubrica: [
+        {
+          id: 'R1',
+          criterio: 'Critério único',
+          obrigatorio: true,
+          evidencia_exigida: 'registro_nf',
+          como_verificar: 'Consultar banco'
+        }
+      ],
+      max_tentativas: 2
+    });
+
+    const modeloGrafo: PortaModeloJson = {
+      async gerarJson(req) {
+        if (req.systemPrompt === 'planner md') {
+          return {
+            tokensEntrada: 50,
+            tokensSaida: 40,
+            dados: req.schema.parse({
+              analise_pedido: 'Dois pedidos independentes e um encadeado.',
+              estrategia: 'sub-a e sub-b em paralelo; sub-c depende de sub-a.',
+              exige_confirmacao_humana: false,
+              atribuicoes: [
+                {
+                  id: 'atr-1',
+                  mensagens_referentes: ['Confere Ana, vê o Carlos e já emite o que a Ana confirmou'],
+                  tipo: 'demanda_servico_com_acao',
+                  destino: 'subagente',
+                  orientacao_natural: 'Três frentes de trabalho.',
+                  subtarefa_id: 'sub-a'
+                }
+              ],
+              subtarefas: [
+                subtarefaBase('sub-a', 'Conferir Ana', []),
+                subtarefaBase('sub-b', 'Ver Carlos', []),
+                subtarefaBase('sub-c', 'Emitir da Ana', ['sub-a'])
+              ]
+            })
+          };
+        }
+        if (req.systemPrompt === 'validador md') {
+          const corpo = JSON.parse(req.userPrompt) as { entrega_subagente: { subtarefa_id: string } };
+          ordemValidacao.push(corpo.entrega_subagente.subtarefa_id);
+          return {
+            tokensEntrada: 40,
+            tokensSaida: 30,
+            dados: req.schema.parse({
+              subtarefa_id: corpo.entrega_subagente.subtarefa_id,
+              confianca: 'alta',
+              avaliacao_rubrica: [
+                { rubric_id: 'R1', passou: true, valido_na_fonte: true, motivo: 'ok' }
+              ],
+              itens_aprovados_ids: [],
+              rubrics_aprovadas_ids: ['R1'],
+              lacunas: [],
+              instrucao_follow_up: null
+            })
+          };
+        }
+        if (req.systemPrompt === 'sintetizador md') {
+          return {
+            tokensEntrada: 30,
+            tokensSaida: 20,
+            dados: req.schema.parse({
+              mensagem_whatsapp: 'Pronto, conferi tudo.',
+              aguardando_confirmacao_hitl: false,
+              idempotency_key: 'k'
+            })
+          };
+        }
+        // Subagente: mede concorrência real e captura o contexto de sub-c
+        emVoo++;
+        maxEmVoo = Math.max(maxEmVoo, emVoo);
+        await new Promise(r => setTimeout(r, 25));
+        const corpo = JSON.parse(req.userPrompt) as {
+          workflow_spec: { subtarefa_id: string };
+          resultados_dependencias: unknown[];
+        };
+        if (corpo.workflow_spec.subtarefa_id === 'sub-c') {
+          depsRecebidasPorC = corpo.resultados_dependencias;
+        }
+        emVoo--;
+        return {
+          tokensEntrada: 60,
+          tokensSaida: 40,
+          dados: req.schema.parse({
+            subtarefa_id: corpo.workflow_spec.subtarefa_id,
+            tentativa_atual: 1,
+            status: 'concluido',
+            resumo_execucao: `Feito ${corpo.workflow_spec.subtarefa_id}`,
+            achados: [],
+            evidencias: [],
+            autochecagem_rubrica: [{ rubric_id: 'R1', atendido: true }]
+          })
+        };
+      }
+    };
+
+    const checkpointer = new CheckpointerHarness();
+    const res = await executarHarnessFluxo(
+      {
+        thread_id: 'th-grafo',
+        tenant_id: 'clinica-1',
+        remetente_whatsapp: '5511999990000',
+        mensagens_acumuladas: [
+          {
+            message_id: 'm1',
+            timestamp: '2026-11-28T20:00:00Z',
+            texto: 'Confere Ana, vê o Carlos e já emite o que a Ana confirmou',
+            tipo: 'texto'
+          }
+        ],
+        texto_consolidado: 'Confere Ana, vê o Carlos e já emite o que a Ana confirmou'
+      },
+      {
+        modelo: modeloGrafo,
+        checkpointer,
+        fontes: criarFontesDominioEmMemoria(),
+        prompts: PROMPTS_TESTE
+      }
+    );
+
+    assert.equal(res.ok, true);
+    assert.equal(res.aprovadoNaRubrica, true);
+    // sub-a e sub-b sobrepostas no tempo = paralelismo real
+    assert.ok(maxEmVoo >= 2, `esperava concorrência >= 2, veio ${maxEmVoo}`);
+    // sub-c só valida depois de sub-a (sequência por dependência)
+    assert.ok(
+      ordemValidacao.indexOf('sub-c') > ordemValidacao.indexOf('sub-a'),
+      `ordem inesperada: ${ordemValidacao.join(',')}`
+    );
+    // sub-c recebeu o resultado validado de sub-a no contexto
+    assert.equal((depsRecebidasPorC as { subtarefa_id: string }[])[0]?.subtarefa_id, 'sub-a');
   });
 });

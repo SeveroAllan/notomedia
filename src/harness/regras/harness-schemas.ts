@@ -55,6 +55,10 @@ export const SubtarefaPlanejadaSchema = z.object({
   tools_solicitadas: z.array(z.string()),
   resultado_esperado: z.string().min(1),
   rubrica: z.array(RubricItemSchema).min(1),
+  depende_de: z
+    .array(z.string())
+    .default([])
+    .describe('IDs de subtarefas cujo resultado precisa estar pronto antes desta iniciar. Vazio = pode rodar em paralelo.'),
   max_tentativas: z.number().int().min(1).max(6).default(3)
 });
 

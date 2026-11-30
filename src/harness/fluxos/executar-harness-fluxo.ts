@@ -3,6 +3,12 @@
  * (com Rubric) → Montagem determinística → Loop Subagente ↔ Validador (modelo
  * distinto + commit parcial) → Sintetizador → Evolution, emitindo cada etapa
  * para o Checkpointer e Studio React Flow.
+ *
+ * As subtarefas do Planner respeitam `depende_de`: independentes rodam em
+ * paralelo (Promise.all por onda) e dependentes aguardam o resultado validado
+ * das suas dependências, que é injetado no contexto do Subagente. Cada
+ * subtarefa tem estado de loop, tools e aprovação PRÓPRIOS — nada vaza entre
+ * contextos.
  */
 
 import {
@@ -16,6 +22,9 @@ import {
   RespostaFinalSchema,
   SubagentResultadoSchema,
   ValidadorResultadoSchema,
+  type AchadoNotaFiscal,
+  type BlocoIntencao,
+  type EvidenciaAncora,
   type PlannerDecisao,
   type RespostaFinal,
   type SubagentResultado,
@@ -32,7 +41,8 @@ import {
 import {
   consolidarCommitParcial,
   criarEstadoIncrementalLoop,
-  todasRubricsObrigatoriasPassaram
+  todasRubricsObrigatoriasPassaram,
+  type EstadoIncrementalLoop
 } from '../regras/avaliar-rubrica-loop.js';
 import type { PortaModeloJson } from '../io/cliente-nvidia-ultra.js';
 import type { PortaCanalEvolution } from '../io/adaptador-evolution-docker.js';
@@ -70,11 +80,40 @@ export interface ResultadoExecutarHarness {
   readonly resposta?: RespostaFinal;
 }
 
+interface ResultadoSubtarefa {
+  readonly subtarefaId: string;
+  readonly aprovado: boolean;
+  readonly estadoLoop: EstadoIncrementalLoop;
+  readonly ultimoValidador: ValidadorResultado | null;
+  readonly resumo: string;
+}
+
 function extrairAlvoContato(texto: string, subtarefa: SubtarefaPlanejada): string {
   const combinado = `${subtarefa.objetivo} ${texto}`;
   const matchNome = /(?:da|do|de|paciente|cliente)\s+([A-ZÁÉÍÓÚÂÊÔÃÕÇ][a-záéíóúâêôãõç]+(?:\s+[A-ZÁÉÍÓÚÂÊÔÃÕÇ][a-záéíóúâêôãõç]+)?)/
     .exec(combinado);
-  return matchNome?.[1] ?? 'Ana';
+  // Sem nome identificável, retorna vazio: a coleta simplesmente não abre
+  // conversa nenhuma. Nunca inventar um contato padrão.
+  return matchNome?.[1] ?? '';
+}
+
+function normalizarTextoBalao(texto: string): string {
+  return texto.replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+/**
+ * Cobertura total: todo balão do turno precisa constar em alguma atribuição.
+ * Retorna os textos dos balões que ficaram de fora.
+ */
+function baloesSemAtribuicao(turno: TurnoEntrada, atribuicoes: readonly BlocoIntencao[]): string[] {
+  const referencias = atribuicoes.flatMap(a => a.mensagens_referentes.map(normalizarTextoBalao));
+  return turno.mensagens_acumuladas
+    .map(m => m.texto)
+    .filter(texto => {
+      const alvo = normalizarTextoBalao(texto);
+      if (!alvo) return false;
+      return !referencias.some(ref => ref === alvo || ref.includes(alvo) || alvo.includes(ref));
+    });
 }
 
 export async function executarHarnessFluxo(
@@ -128,14 +167,12 @@ export async function executarHarnessFluxo(
     checkpointer.atualizarEstadoConta(threadId, { whatsapp_web_conectado: deps.whatsappWebConectadoPadrao });
   }
   const estadoConta = checkpointer.obterOuCriar(threadId).estado_conta;
-  const tPlanner = Date.now();
-  const respPlanner = await modelo.gerarJson({
-    modelo: modeloPrincipal,
-    systemPrompt: prompts.plannerMd,
-    userPrompt: JSON.stringify({
+
+  const montarPromptPlanner = (baloesFaltantes: string[]) =>
+    JSON.stringify({
       agora_iso: new Date().toISOString(),
       tenant_id: turno.tenant_id,
-      mensagens_acumuladas: turno.mensagens_acumuladas.length,
+      mensagens_acumuladas: turno.mensagens_acumuladas,
       estado_conta: estadoConta,
       skills_disponiveis: [
         {
@@ -144,12 +181,58 @@ export async function executarHarnessFluxo(
         }
       ],
       memoria_recente: memoriaRecente,
-      pedido_consolidado: turno.texto_consolidado
-    }),
+      pedido_consolidado: turno.texto_consolidado,
+      ...(baloesFaltantes.length > 0
+        ? {
+            correcao_cobertura: `Na resposta anterior estes balões ficaram SEM atribuição: ${JSON.stringify(
+              baloesFaltantes
+            )}. Regra obrigatória: todo balão precisa aparecer em exatamente uma atribuição. Refaça o plano cobrindo todos.`
+          }
+        : {})
+    });
+
+  const tPlanner = Date.now();
+  let respPlanner = await modelo.gerarJson({
+    modelo: modeloPrincipal,
+    systemPrompt: prompts.plannerMd,
+    userPrompt: montarPromptPlanner([]),
     schema: PlannerDecisaoSchema
   });
+  let planner = respPlanner.dados;
 
-  const planner = respPlanner.dados;
+  // Cobertura total dos balões: uma nova chance ao Planner; se ainda faltar,
+  // cria atribuição de fallback para o sintetizador responder naturalmente.
+  if ((planner.atribuicoes ?? []).length > 0 || planner.subtarefas.length > 0) {
+    let faltantes = baloesSemAtribuicao(turno, planner.atribuicoes ?? []);
+    if (faltantes.length > 0) {
+      respPlanner = await modelo.gerarJson({
+        modelo: modeloPrincipal,
+        systemPrompt: prompts.plannerMd,
+        userPrompt: montarPromptPlanner(faltantes),
+        schema: PlannerDecisaoSchema
+      });
+      planner = respPlanner.dados;
+      faltantes = baloesSemAtribuicao(turno, planner.atribuicoes ?? []);
+      if (faltantes.length > 0) {
+        planner = {
+          ...planner,
+          atribuicoes: [
+            ...(planner.atribuicoes ?? []),
+            {
+              id: `atr-fallback-${Date.now()}`,
+              mensagens_referentes: faltantes,
+              tipo: 'saudacao_ou_relacionamento' as const,
+              destino: 'sintetizador_imediato' as const,
+              orientacao_natural:
+                'Balões sem atribuição clara no plano; responda naturalmente sem assumir pedido novo.',
+              subtarefa_id: null
+            }
+          ]
+        };
+      }
+    }
+  }
+
   const respostaDireta = planner.modo_execucao === 'responder_direto' || planner.subtarefas.length === 0;
   const atribuicoesImediatas = (planner.atribuicoes ?? []).filter(a => a.destino === 'sintetizador_imediato');
   const totalRubrics = planner.subtarefas.reduce((acc, s) => acc + s.rubrica.length, 0);
@@ -205,18 +288,20 @@ export async function executarHarnessFluxo(
     });
   }
 
-  const estadoLoop = criarEstadoIncrementalLoop();
-  let aprovado = respostaDireta;
-  let ultimoValidador: ValidadorResultado | null = null;
-  let ultimaMontagemTools = new Set<string>();
-
-  if (!respostaDireta) for (const subtarefa of planner.subtarefas) {
+  /**
+   * Executa UMA subtarefa com estado, tools e aprovação próprios. Recebe os
+   * resultados validados das dependências para alimentar o Subagente.
+   */
+  const executarSubtarefa = async (
+    subtarefa: SubtarefaPlanejada,
+    resultadosDependencias: ResultadoSubtarefa[]
+  ): Promise<ResultadoSubtarefa> => {
+    const estadoLoop = criarEstadoIncrementalLoop();
     const tHarness = Date.now();
     const montagem = montarHarnessParaSubtarefa(subtarefa, {
       modeloExecutor: modeloPrincipal,
       modeloValidador
     });
-    montagem.snapshot.tools_injetadas.forEach(t => ultimaMontagemTools.add(t));
     checkpointer.atualizarVisual(threadId, {
       harness: montagem.snapshot,
       statusPorNo: { harness: 'done', subagent: 'running' }
@@ -233,13 +318,15 @@ export async function executarHarnessFluxo(
     const alvoContato = extrairAlvoContato(turno.texto_consolidado, subtarefa);
     const contextoColetado = await coletarContextoPermitidoSubagente({
       alvoContato,
-      toolsInjetadas: [...ultimaMontagemTools],
+      toolsInjetadas: montagem.snapshot.tools_injetadas,
       fontes,
       cacheWpp
     });
 
     let followUpAnterior: string | null = null;
-    aprovado = false;
+    let aprovado = false;
+    let ultimoValidador: ValidadorResultado | null = null;
+    let resumo = '';
 
     for (let tentativa = 1; tentativa <= subtarefa.max_tentativas; tentativa++) {
       checkpointer.atualizarVisual(threadId, {
@@ -254,6 +341,13 @@ export async function executarHarnessFluxo(
         turnoAtual: JSON.stringify({
           tentativa,
           workflow_spec: montagem.snapshot.workflow_spec,
+          resultados_dependencias: resultadosDependencias.map(r => ({
+            subtarefa_id: r.subtarefaId,
+            aprovado: r.aprovado,
+            resumo: r.resumo,
+            achados: [...r.estadoLoop.achadosAprovados.values()],
+            evidencias: [...r.estadoLoop.evidenciasAprovadas.values()]
+          })),
           ja_aprovados: [...estadoLoop.achadosAprovados.values()],
           evidencias_ja_validadas: [...estadoLoop.evidenciasAprovadas.values()],
           rubrics_ja_fechadas: [...estadoLoop.rubricsAprovadasIds],
@@ -270,6 +364,7 @@ export async function executarHarnessFluxo(
         schema: SubagentResultadoSchema
       });
       const resSubagent: SubagentResultado = respSub.dados;
+      resumo = resSubagent.resumo_execucao;
       checkpointer.registrarEtapa(threadId, {
         turno: tentativa,
         node_id: 'subagent',
@@ -327,7 +422,70 @@ export async function executarHarnessFluxo(
       if (aprovado) break;
       followUpAnterior = ultimoValidador.instrucao_follow_up;
     }
+
+    return { subtarefaId: subtarefa.id, aprovado, estadoLoop, ultimoValidador, resumo };
+  };
+
+  /**
+   * Escalonador por dependências (Kahn em ondas): subtarefas cujas
+   * dependências já concluíram rodam EM PARALELO; as demais aguardam.
+   * Dependência desconhecida é ignorada; em ciclo, o restante roda na ordem
+   * declarada pelo Planner (sequencial defensivo).
+   */
+  const resultadosPorSubtarefa = new Map<string, ResultadoSubtarefa>();
+  if (!respostaDireta) {
+    const idsConhecidos = new Set(planner.subtarefas.map(s => s.id));
+    const pendentes = new Map<string, SubtarefaPlanejada>(
+      planner.subtarefas.map(s => [
+        s.id,
+        { ...s, depende_de: (s.depende_de ?? []).filter(d => idsConhecidos.has(d) && d !== s.id) }
+      ])
+    );
+
+    while (pendentes.size > 0) {
+      const prontas = [...pendentes.values()].filter(s =>
+        (s.depende_de ?? []).every(d => resultadosPorSubtarefa.has(d))
+      );
+      if (prontas.length === 0) {
+        // Ciclo de dependências: roda o restante na ordem declarada.
+        for (const restante of pendentes.values()) {
+          const depsResolvidas = (restante.depende_de ?? [])
+            .map(d => resultadosPorSubtarefa.get(d))
+            .filter((r): r is ResultadoSubtarefa => Boolean(r));
+          const resultado = await executarSubtarefa(restante, depsResolvidas);
+          resultadosPorSubtarefa.set(restante.id, resultado);
+          pendentes.delete(restante.id);
+        }
+        break;
+      }
+      const resultadosOnda = await Promise.all(
+        prontas.map(s => {
+          const depsResolvidas = (s.depende_de ?? [])
+            .map(d => resultadosPorSubtarefa.get(d))
+            .filter((r): r is ResultadoSubtarefa => Boolean(r));
+          return executarSubtarefa(s, depsResolvidas);
+        })
+      );
+      for (const resultado of resultadosOnda) {
+        resultadosPorSubtarefa.set(resultado.subtarefaId, resultado);
+        pendentes.delete(resultado.subtarefaId);
+      }
+    }
   }
+
+  const todosResultados = [...resultadosPorSubtarefa.values()];
+  const aprovadoGeral = respostaDireta
+    ? true
+    : todosResultados.length > 0 && todosResultados.every(r => r.aprovado);
+  const achadosValidadosGeral: AchadoNotaFiscal[] = todosResultados.flatMap(r => [
+    ...r.estadoLoop.achadosAprovados.values()
+  ]);
+  const evidenciasValidadasGeral: EvidenciaAncora[] = todosResultados.flatMap(r => [
+    ...r.estadoLoop.evidenciasAprovadas.values()
+  ]);
+  const lacunasGerais = todosResultados
+    .filter(r => !r.aprovado)
+    .flatMap(r => r.ultimoValidador?.lacunas ?? []);
 
   const exigeHitl = !respostaDireta && planner.exige_confirmacao_humana;
   if (exigeHitl) {
@@ -335,7 +493,7 @@ export async function executarHarnessFluxo(
       interrupt_id: `hitl-${Date.now()}`,
       thread_id: threadId,
       motivo: 'Planner solicitou confirmação humana antes de executar ação de escrita.',
-      acao_proposta: { achados: [...estadoLoop.achadosAprovados.values()] },
+      acao_proposta: { achados: achadosValidadosGeral },
       status: 'pendente',
       criado_em: new Date().toISOString()
     });
@@ -359,10 +517,10 @@ export async function executarHarnessFluxo(
       modo_execucao: planner.modo_execucao,
       atribuicoes_imediatas: atribuicoesImediatas,
       orientacao_resposta_direta: planner.orientacao_resposta_direta ?? null,
-      aprovado_na_rubrica: aprovado,
-      achados_validados: [...estadoLoop.achadosAprovados.values()],
-      evidencias_validadas: [...estadoLoop.evidenciasAprovadas.values()],
-      lacunas_restantes: aprovado ? [] : ultimoValidador?.lacunas ?? [],
+      aprovado_na_rubrica: aprovadoGeral,
+      achados_validados: achadosValidadosGeral,
+      evidencias_validadas: evidenciasValidadasGeral,
+      lacunas_restantes: aprovadoGeral ? [] : lacunasGerais,
       aguardando_confirmacao_hitl: exigeHitl,
       idempotency_key: idempotencyKey
     }),
@@ -400,7 +558,7 @@ export async function executarHarnessFluxo(
     ok: true,
     aguardandoHitl: exigeHitl,
     planner,
-    aprovadoNaRubrica: aprovado,
+    aprovadoNaRubrica: aprovadoGeral,
     resposta: respostaFinal
   };
 }
