@@ -12,6 +12,7 @@ export function telefoneTeste(telefone: string): string {
   return '5551993904763';
 }
 export function criarConexaoWhatsappHarness(cfg: ConfigEvolutionDocker & {
+  telefonePareamento?: string;
   capturarQr?: (base64: string) => Promise<string>;
   fetchFn?: typeof fetch;
 } = {}): PortaConexaoHarness {
@@ -24,7 +25,13 @@ export function criarConexaoWhatsappHarness(cfg: ConfigEvolutionDocker & {
     const dados = await r.json().catch(() => ({}));
     return { ok: r.ok, status: r.status, dados };
   };
-  const nome = (t: string) => `harness_teste_${telefoneTeste(t)}`;
+  const destino = (t: string) => {
+    telefoneTeste(t); // Autorização do remetente continua independente do destino.
+    const numero = cfg.telefonePareamento || '5551993904763';
+    if (!/^55\d{10,11}$/.test(numero)) throw new Error('Telefone de pareamento inválido na configuração.');
+    return numero;
+  };
+  const nome = (t: string) => `harness_teste_${destino(t)}`;
   const consultar = async (t: string) => {
     const r = await requisitar(`/instance/connectionState/${nome(t)}`);
     return r.ok && r.dados.instance?.state === 'open';
@@ -32,17 +39,17 @@ export function criarConexaoWhatsappHarness(cfg: ConfigEvolutionDocker & {
   const emAndamento = new Map<string, Promise<ResultadoConexaoHarness>>();
   return { consultar,
     async iniciar(telefone, modo) {
-      const numero = telefoneTeste(telefone);
+      const numero = destino(telefone);
       if (modo === 'qr' && !cfg.capturarQr) return { status: 'erro', detalhe: 'Captura pelo navegador indisponível. Nenhuma imagem crua será enviada.' };
       const chave = `${numero}:${modo}`;
       const existente = emAndamento.get(chave);
       if (existente) return existente;
       const trabalho = (async (): Promise<ResultadoConexaoHarness> => {
         try {
-          if (await consultar(numero)) return { status: 'conectado' };
-          const criada = await requisitar('/instance/create', { instanceName: nome(numero), integration: 'WHATSAPP-BAILEYS', qrcode: false, syncFullHistory: false });
+          if (await consultar(telefone)) return { status: 'conectado' };
+          const criada = await requisitar('/instance/create', { instanceName: nome(telefone), integration: 'WHATSAPP-BAILEYS', qrcode: false, syncFullHistory: false });
           if (!criada.ok && ![403, 409].includes(criada.status)) return { status: 'erro', detalhe: `Não foi possível preparar a instância de teste (HTTP ${criada.status}).` };
-          const r = await requisitar(`/instance/connect/${nome(numero)}${modo === 'codigo' ? `?number=${numero}` : ''}`);
+          const r = await requisitar(`/instance/connect/${nome(telefone)}${modo === 'codigo' ? `?number=${numero}` : ''}`);
           if (!r.ok) return { status: 'erro', detalhe: `Evolution não gerou o pareamento (HTTP ${r.status}).` };
           if (r.dados.instance?.state === 'open') return { status: 'conectado' };
           if (modo === 'codigo' && typeof r.dados.pairingCode === 'string' && /^[A-Z0-9-]{8,12}$/i.test(r.dados.pairingCode)) return { status: 'codigo', codigo: r.dados.pairingCode };

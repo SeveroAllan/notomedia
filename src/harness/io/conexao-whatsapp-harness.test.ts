@@ -21,3 +21,14 @@ it('QR exige captura pelo navegador, não envia imagem crua nem cai nela como fa
   assert.equal(capturou,true);
   assert.equal((await porta.iniciar('5551993904763','codigo')).status,'erro');
 });
+it('destino configurado não muda remetente autorizado nem sessão receptora', async () => {
+ const urls:string[]=[];const corpos:string[]=[];
+ const p=criarConexaoWhatsappHarness({telefonePareamento:'5551981936133',fetchFn:(async (url: string,init?:RequestInit)=>{
+ urls.push(url);if(init?.body)corpos.push(String(init.body));return new Response(JSON.stringify(url.includes('connectionState')?{instance:{state:'close'}}:url.includes('/connect/')?{pairingCode:'ABCD1234'}:{}));
+ }) as typeof fetch});
+ assert.equal((await p.iniciar('555193904763','codigo')).status,'codigo');
+ assert.ok(urls.at(-1)!.endsWith('harness_teste_5551981936133?number=5551981936133'));
+ assert.ok(corpos.some(c=>c.includes('harness_teste_5551981936133')));
+ await assert.rejects(()=>p.iniciar('5551981936133','codigo'),/restrito/);
+ assert.ok(urls.every(u=>!u.includes('olheiro_noto')));
+});
