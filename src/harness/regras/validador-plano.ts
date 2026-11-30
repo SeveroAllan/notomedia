@@ -174,10 +174,15 @@ export function validarPlano(p: PlannerDecisao, ctx: ContextoValidacao): string[
   for (const s of p.subtarefas) {
     if (!ehEscrita(s)) continue;
     const deps = s.depende_de ?? [];
-    const leituraNoPlano = deps.some(d => {
-      const alvo = p.subtarefas.find(x => x.id === d);
-      return alvo ? alvo.permissoes.includes('ler') : false;
-    });
+    // Transitivo: emitir -> enviar, com a leitura na raiz da cadeia, é dado confirmado.
+    const raizesLeitura = (id: string, visto = new Set<string>()): boolean => {
+      if (visto.has(id)) return false;
+      visto.add(id);
+      const alvo = p.subtarefas.find(x => x.id === id);
+      if (!alvo) return false;
+      return alvo.permissoes.includes('ler') || (alvo.depende_de ?? []).some(d => raizesLeitura(d, visto));
+    };
+    const leituraNoPlano = deps.some(d => raizesLeitura(d));
     const dadoConfirmadoExterno =
       deps.some(d => externos.get(d)?.permissoes.includes('ler') || externos.get(d)?.pronto === true) ||
       (deps.length === 0 && ctx.externos.some(e => e.pronto === true));

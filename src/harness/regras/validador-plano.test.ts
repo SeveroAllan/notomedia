@@ -65,3 +65,11 @@ describe('validador-plano', () => {
     assert.equal(ruim.plano.subtarefas.length, 0);
   });
 });
+
+describe('validador-plano (cadeia)', () => {
+  it('aceita ler -> emitir -> enviar (leitura na raiz)', () => {
+    const c = ctx(['x']);
+    const p = plano([sub('a', ['ler']), sub('b', ['executar'], { depende_de: ['a'], titulo: 'Emitir' }), sub('c', ['escrever'], { depende_de: ['b'], titulo: 'Enviar' })], [atr('1', 'x', 'a'), atr('2', 'x', 'b'), atr('3', 'x', 'c')]);
+    assert.deepEqual(validarPlano(corrigirPlano(p, c), c), []);
+  });
+});
