@@ -74,6 +74,19 @@ export function montarContextoUsuarioParaPlanner(c: ContextoUsuario) {
   return { ...c, pendencias_para_emitir: pendencias, dados_fiscais_faltantes: faltantes };
 }
 
+/** Retrato fixo da conta para o text_noto (sintetizador): conduz o onboarding com isso. Já mascarado, sem segredos. */
+export function montarContextoContaParaSintetizador(c: ReturnType<typeof montarContextoUsuarioParaPlanner>) {
+  return {
+    nome_exibicao: c.nome_exibicao,
+    onboarding_5_passos: c.onboarding,
+    liberado_para_emitir: c.liberado_para_emitir,
+    pendencias_para_emitir: c.pendencias_para_emitir,
+    dados_fiscais_faltantes: c.dados_fiscais_faltantes,
+    dados_principais: c.perfil_fiscal,
+    preferencias: c.preferencias
+  };
+}
+
 /** Porta: no app real, vem de consultarStatusOnboarding + listarMedicosDaConta do main. */
 export interface PortaContextoUsuario {
   obter(tenantId: string, remetenteWhatsapp: string): Promise<ContextoUsuario>;

@@ -11,7 +11,7 @@
  * contextos.
  */
 
-import { montarContextoUsuarioParaPlanner } from '../regras/contexto-usuario.js';
+import { montarContextoContaParaSintetizador, montarContextoUsuarioParaPlanner } from '../regras/contexto-usuario.js';
 import { feedbackParaPrompt, planejarComValidacao } from '../regras/validador-plano.js';
 import { montarPromptPlannerJson } from '../regras/prompt-planner.js';
 import {
@@ -99,14 +99,6 @@ function extrairAlvoContato(texto: string, subtarefa: SubtarefaPlanejada): strin
   return matchNome?.[1] ?? '';
 }
 
-function normalizarTextoBalao(texto: string): string {
-  return texto.replace(/\s+/g, ' ').trim().toLowerCase();
-}
-
-/**
- * Cobertura total: todo balão do turno precisa constar em alguma atribuição.
- * Retorna os textos dos balões que ficaram de fora.
- */
 export async function executarHarnessFluxo(
   turno: TurnoEntrada,
   deps: DependenciasExecutarHarness
@@ -162,16 +154,7 @@ export async function executarHarnessFluxo(
   const contextoUsuario = montarContextoUsuarioParaPlanner(checkpointer.obterOuCriar(threadId).contexto_usuario);
   const estadoTrabalho = checkpointer.obterEstadoTrabalho(threadId);
   checkpointer.registrarMensagemMemoria(threadId, 'contratante', turno.texto_consolidado);
-  // Snapshot FIXO da conta para o text_noto (mascarado, sem segredos): ele conduz o onboarding com isso.
-  const contextoConta = {
-    nome_exibicao: contextoUsuario.nome_exibicao,
-    onboarding_5_passos: contextoUsuario.onboarding,
-    liberado_para_emitir: contextoUsuario.liberado_para_emitir,
-    pendencias_para_emitir: contextoUsuario.pendencias_para_emitir,
-    dados_fiscais_faltantes: contextoUsuario.dados_fiscais_faltantes,
-    dados_principais: contextoUsuario.perfil_fiscal,
-    preferencias: contextoUsuario.preferencias
-  };
+  const contextoConta = montarContextoContaParaSintetizador(contextoUsuario);
   const montarPromptPlanner = (baloesFaltantes: string[]) =>
     montarPromptPlannerJson({ turno, estadoConta, contextoUsuario, memoriaRecente, estadoTrabalho, baloesFaltantes });
 
@@ -193,7 +176,7 @@ export async function executarHarnessFluxo(
         schema: PlannerDecisaoSchema,
         raciocinio: 'maximo'
       });
-      return r.dados;
+      return PlannerDecisaoSchema.parse(r.dados);
     }
   });
   let planner = planejado.plano;

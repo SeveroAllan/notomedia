@@ -34,6 +34,21 @@ export interface TrabalhoThread {
   readonly resumo_resultado: string | null;
 }
 
+/** Visão do trabalho da conversa entregue ao Planner (sem o status, que vira o agrupamento). */
+export interface ItemTrabalhoVisivel {
+  readonly subtarefa_id: string;
+  readonly titulo: string;
+  readonly objetivo: string;
+  readonly permissoes: readonly string[];
+  readonly resumo_resultado: string | null;
+}
+
+export interface EstadoTrabalhoConversa {
+  em_andamento: ItemTrabalhoVisivel[];
+  concluido_aguardando_resposta: ItemTrabalhoVisivel[];
+  finalizado: ItemTrabalhoVisivel[];
+}
+
 export interface EstadoContaThread {
   whatsapp_web_conectado: boolean;
   modo_conexao_preferido: 'qr' | 'codigo' | null;
@@ -117,11 +132,7 @@ export class CheckpointerHarness {
   }
 
   /** Estado completo do trabalho da conversa, agrupado para o Planner. */
-  obterEstadoTrabalho(threadId: string): {
-    em_andamento: Array<Record<string, unknown>>;
-    concluido_aguardando_resposta: Array<Record<string, unknown>>;
-    finalizado: Array<Record<string, unknown>>;
-  } {
+  obterEstadoTrabalho(threadId: string): EstadoTrabalhoConversa {
     const itens = this.obterOuCriar(threadId).trabalho;
     const proj = (t: TrabalhoThread) => ({
       subtarefa_id: t.subtarefa_id,

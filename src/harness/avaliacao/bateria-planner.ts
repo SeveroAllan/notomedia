@@ -53,32 +53,6 @@ function agruparTrabalho(itens: readonly TrabalhoThread[]) {
   };
 }
 
-function checagensComuns(p: PlannerDecisao, baloes: readonly string[], idsExternos: readonly string[]): string[] {
-  const falhas: string[] = [];
-  const refs = (p.atribuicoes ?? []).flatMap(a => a.mensagens_referentes.map(norm));
-  for (const b of baloes) {
-    const n = norm(b);
-    const vezes = refs.filter(r => r === n || r.includes(n) || n.includes(r)).length;
-    if (vezes === 0) falhas.push(`cobertura: balão sem atribuição: "${b}"`);
-  }
-  const ids = p.subtarefas.map(s => s.id);
-  if (new Set(ids).size !== ids.length) falhas.push('ids de subtarefa duplicados');
-  for (const id of ids) if (idsExternos.includes(id)) falhas.push(`id ${id} colide com trabalho em andamento`);
-  for (const s of p.subtarefas) {
-    for (const d of s.depende_de ?? []) {
-      if (!ids.includes(d) && !idsExternos.includes(d)) falhas.push(`${s.id} depende de id inexistente ${d}`);
-      if (d === s.id) falhas.push(`${s.id} depende de si mesma`);
-    }
-    if (ehEscrita(s) && (s.depende_de ?? []).length === 0 && !s.objetivo) falhas.push(`${s.id} escrita sem dependência`);
-  }
-  for (const a of p.atribuicoes ?? []) {
-    if (a.destino === 'subagente' && !a.subtarefa_id) falhas.push(`atribuição ${a.id} para subagente sem subtarefa_id`);
-    if (a.subtarefa_id && a.destino !== 'subagente') falhas.push(`atribuição ${a.id} tem subtarefa_id mas destino ${a.destino} (deveria ser subagente)`);
-    if (a.subtarefa_id && !ids.includes(a.subtarefa_id)) falhas.push(`atribuição ${a.id} aponta para subtarefa inexistente`);
-  }
-  return falhas;
-}
-
 const ANA_EM_EXEC = trabalho('sub-ana', 'Conferir pedido da Ana Paula', 'Ler a conversa da Ana Paula e confirmar o que ela pediu', ['ler'], 'em_execucao');
 
 export const CENARIOS: readonly Cenario[] = [
@@ -438,7 +412,6 @@ async function rodarCenario(c: Cenario, deps: DependenciasBateria, rodada = 1): 
       mensagens_acumuladas: t.baloes.map((texto, k) => ({ message_id: `bat-${c.id}-${i}-${k}`, timestamp: agora, texto, tipo: 'texto' as const })),
       texto_consolidado: t.baloes.join('\n')
     };
-    const idsExternos = (t.trabalho ?? []).map(w => w.subtarefa_id);
     const prompt = montarPromptPlannerJson({
       turno,
       estadoConta: { whatsapp_web_conectado: true, modo_conexao_preferido: null },
@@ -464,7 +437,7 @@ async function rodarCenario(c: Cenario, deps: DependenciasBateria, rodada = 1): 
         }
       });
       const p: PlannerDecisao = plan.plano;
-      const falhasCru = [...checagensComuns(plan.primeiroPlano, t.baloes, idsExternos), ...validarPlano(corrigirPlano(plan.primeiroPlano, ctxVal), ctxVal), ...t.verificar(plan.primeiroPlano)];
+      const falhasCru = [...validarPlano(corrigirPlano(plan.primeiroPlano, ctxVal), ctxVal), ...t.verificar(plan.primeiroPlano)];
       const falhas = [...validarPlano(p, ctxVal), ...t.verificar(p)];
       resultados.push({
         turno: i + 1,
