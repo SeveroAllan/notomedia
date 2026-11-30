@@ -50,7 +50,7 @@ describe('validador-plano', () => {
     const base = structuredClone(CONTEXTO_USUARIO_HOMOLOGACAO);
     base.medicos_da_conta = [{ nome: 'Dra. Marina Lopes', certificado_valido: true }, { nome: 'Dr. Pedro Alves', certificado_valido: true }];
     const c = ctx(['Emite a nota do Dr. Pedro Alves, 400'], montarContextoUsuarioParaPlanner(base));
-    const mk = (nome: string) => plano([sub('a', ['ler']), sub('b', ['executar'], { depende_de: ['a'], titulo: `Emitir NFS-e prestador ${nome}` })], [atr('1', 'Emite a nota do Dr. Pedro Alves, 400', 'a'), atr('2', 'Emite a nota do Dr. Pedro Alves, 400', 'b')]);
+    const mk = (nome: string) => plano([sub('a', ['ler'], { objetivo: `Conferir pedido do ${nome}` }), sub('b', ['executar'], { depende_de: ['a'], titulo: `Emitir NFS-e prestador ${nome}` })], [atr('1', 'Emite a nota do Dr. Pedro Alves, 400', 'a'), atr('2', 'Emite a nota do Dr. Pedro Alves, 400', 'b')]);
     assert.ok(validarPlano(mk('Marina Lopes'), c).length > 0);
     assert.deepEqual(validarPlano(mk('Pedro Alves'), c), []);
   });
@@ -71,5 +71,23 @@ describe('validador-plano (cadeia)', () => {
     const c = ctx(['x']);
     const p = plano([sub('a', ['ler']), sub('b', ['executar'], { depende_de: ['a'], titulo: 'Emitir' }), sub('c', ['escrever'], { depende_de: ['b'], titulo: 'Enviar' })], [atr('1', 'x', 'a'), atr('2', 'x', 'b'), atr('3', 'x', 'c')]);
     assert.deepEqual(validarPlano(corrigirPlano(p, c), c), []);
+  });
+});
+
+describe('validador-plano (preferência CPF e médico em toda subtarefa)', () => {
+  it('exige tratar CPF direto ao paciente quando a preferência está ativa', () => {
+    const base = structuredClone(CONTEXTO_USUARIO_HOMOLOGACAO);
+    base.preferencias.solicitar_cpf_direto_paciente = true;
+    const c = ctx(['Emite a nota da Maria, 200'], montarContextoUsuarioParaPlanner(base));
+    const mk = (obj: string) => plano([sub('a', ['ler']), sub('b', ['executar'], { depende_de: ['a'], titulo: 'Emitir NFS-e', objetivo: obj })], [atr('1', 'Emite a nota da Maria, 200', 'a'), atr('2', 'Emite a nota da Maria, 200', 'b')]);
+    assert.ok(validarPlano(mk('emitir'), c).some(e => e.includes('CPF')));
+    assert.deepEqual(validarPlano(mk('emitir; se faltar o CPF, pedir direto ao paciente'), c), []);
+  });
+  it('toda subtarefa nomeia o médico citado', () => {
+    const base = structuredClone(CONTEXTO_USUARIO_HOMOLOGACAO);
+    base.medicos_da_conta = [{ nome: 'Dra. Marina Lopes', certificado_valido: true }, { nome: 'Dr. Pedro Alves', certificado_valido: true }];
+    const c = ctx(['Emite a nota do Dr. Pedro Alves, 400'], montarContextoUsuarioParaPlanner(base));
+    const p = plano([sub('a', ['ler'])], [atr('1', 'Emite a nota do Dr. Pedro Alves, 400', 'a')]);
+    assert.ok(validarPlano(p, c).some(e => e.includes('não nomeia')));
   });
 });

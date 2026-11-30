@@ -207,14 +207,26 @@ export function validarPlano(p: PlannerDecisao, ctx: ContextoValidacao): string[
     }
   }
 
-  // 7. médico certo
+  // 7. médico certo: pedido que cita um médico da conta -> TODA subtarefa o nomeia; ninguém cita o outro
   const med = medicoAlvo(ctx);
   if (med) {
-    for (const s of p.subtarefas.filter(x => x.permissoes.some(y => y === 'executar' || y === 'escrever'))) {
+    for (const s of p.subtarefas) {
       const t = ` ${textoSub(s)} `;
       const cita = (ts: string[]) => ts.some(x => new RegExp(`[^a-z]${x}[^a-z]`).test(t));
       if (cita(med.outros)) erros.push(`${s.id} cita outro médico da conta; o pedido é do médico "${med.alvo.join(' ')}".`);
-      if (ehEmissao(s) && !cita(med.alvo)) erros.push(`${s.id} emite sem nomear o médico do pedido ("${med.alvo.join(' ')}"). O prestador da nota precisa estar explícito.`);
+      if (!cita(med.alvo)) erros.push(`${s.id} não nomeia o médico do pedido ("${med.alvo.join(' ')}"). Toda subtarefa deve citá-lo no objetivo (prestador/profissional).`);
+    }
+  }
+
+  // 8. preferência de CPF: emissão sem CPF informado precisa tratar o pedido direto ao paciente
+  if (ctx.contexto?.preferencias?.solicitar_cpf_direto_paciente === true) {
+    const emissoes = p.subtarefas.filter(ehEmissao);
+    const cpfNoPedido = /\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b/.test(ctx.baloes.join(' '));
+    if (emissoes.length > 0 && !cpfNoPedido) {
+      const t = norm(p.subtarefas.map(s => `${s.objetivo} ${s.resultado_esperado}`).join(' ') + ' ' + (p.atribuicoes ?? []).map(a => a.orientacao_natural).join(' '));
+      if (!(/cpf/.test(t) && /paciente|tomador/.test(t))) {
+        erros.push('a preferência do médico é pedir o CPF faltante direto ao paciente (solicitar_cpf_direto_paciente=true). O plano de emissão deve dizer, no objetivo da subtarefa de leitura ou emissão, que se o CPF do paciente não constar, ele é pedido diretamente ao paciente (nunca presumido).');
+      }
     }
   }
 
