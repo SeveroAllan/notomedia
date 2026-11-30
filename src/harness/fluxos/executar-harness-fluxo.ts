@@ -13,7 +13,7 @@
 
 import { montarContextoContaParaSintetizador, montarContextoUsuarioParaPlanner } from '../regras/contexto-usuario.js';
 import { feedbackParaPrompt, planejarComValidacao } from '../regras/validador-plano.js';
-import { iniciarAckImediato } from './ack-imediato.js';
+import { agendarAvisoDemora, type AvisoDemora } from './aviso-demora.js';
 import { montarPromptPlannerJson } from '../regras/prompt-planner.js';
 import {
   MODELO_NVIDIA_ULTRA,
@@ -60,7 +60,11 @@ import {
   type PortaFontesDominioHarness
 } from '../io/repositorio-historico-wpp.js';
 
+/** Passado esse tempo sem resultado, o sintetizador avisa uma vez que ainda está trabalhando. */
+const AVISO_DEMORA_MS_PADRAO = 90_000;
+
 export interface DependenciasExecutarHarness {
+  readonly avisoDemoraMs?: number;
   readonly modelo: PortaModeloJson;
   readonly checkpointer: CheckpointerHarness;
   readonly fontes: PortaFontesDominioHarness;
@@ -159,31 +163,8 @@ export async function executarHarnessFluxo(
   const montarPromptPlanner = (baloesFaltantes: string[]) =>
     montarPromptPlannerJson({ turno, estadoConta, contextoUsuario, memoriaRecente, estadoTrabalho, baloesFaltantes });
 
-  const baseIdempotency = `${threadId}:${turno.mensagens_acumuladas.at(-1)?.message_id ?? Date.now()}`;
-  const ackInicialKey = `${baseIdempotency}:ack-inicial`;
-  // Roda junto do planner: o contratante é atendido enquanto o plano ainda é montado.
-  const ackInicial = iniciarAckImediato({
-    gerarTexto: async () => {
-      const r = await modelo.gerarJson({
-        modelo: modeloSintetizador,
-        systemPrompt: prompts.sintetizadorMd,
-        userPrompt: JSON.stringify({
-          fase: 'ack_inicial',
-          pedido_original: turno.texto_consolidado,
-          memoria_recente: memoriaRecente,
-          contexto_conta: contextoConta,
-          aguardando_confirmacao_hitl: false,
-          idempotency_key: ackInicialKey
-        }),
-        schema: RespostaFinalSchema
-      });
-      return r.dados.mensagem_whatsapp;
-    },
-    enviar: async texto => {
-      await deps.canalEvolution?.enviarTexto({ telefone: turno.remetente_whatsapp, texto, idempotencyKey: ackInicialKey });
-      checkpointer.registrarMensagemMemoria(threadId, 'noto', texto);
-    }
-  });
+  // Sinal imediato feito pelo código (sem texto do modelo): o sintetizador só fala depois do plano.
+  void deps.canalEvolution?.sinalizarDigitando?.({ telefone: turno.remetente_whatsapp });
 
   const tPlanner = Date.now();
   const externos = [
@@ -262,41 +243,53 @@ export async function executarHarnessFluxo(
     );
   }
 
-  if (respostaDireta) ackInicial.descartar();
-  const avisoJaEnviado = await ackInicial.aguardar();
-  if (!respostaDireta && atribuicoesImediatas.length > 0 && avisoJaEnviado === null) {
-    const tAck = Date.now();
-    const ackKey = `${baseIdempotency}:ack`;
-    const respAck = await modelo.gerarJson({
+  const baseIdempotency = `${threadId}:${turno.mensagens_acumuladas.at(-1)?.message_id ?? Date.now()}`;
+  const avisosEnviados: string[] = [];
+  const planoParaSintetizador = {
+    estrategia: planner.estrategia,
+    subtarefas: planner.subtarefas.map(s => ({ titulo: s.titulo, objetivo: s.objetivo, permissoes: s.permissoes, depende_de: s.depende_de ?? [] })),
+    exige_confirmacao_humana: planner.exige_confirmacao_humana
+  };
+  /** Sintetizador fala entre planner e resultado: sempre a partir do plano real. */
+  const falarDuranteExecucao = async (fase: 'plano_definido' | 'andamento_demorado', sufixo: string, tInicio: number) => {
+    const key = `${baseIdempotency}:${sufixo}`;
+    const resp = await modelo.gerarJson({
       modelo: modeloSintetizador,
       systemPrompt: prompts.sintetizadorMd,
       userPrompt: JSON.stringify({
-        fase: 'imediato_paralelo',
+        fase,
         pedido_original: turno.texto_consolidado,
         memoria_recente: memoriaRecente,
+        avisos_ja_enviados: avisosEnviados,
         contexto_conta: contextoConta,
         atribuicoes_imediatas: atribuicoesImediatas,
-        subtarefas_em_andamento: planner.subtarefas.map(s => s.titulo),
+        plano: planoParaSintetizador,
+        segundos_desde_o_pedido: Math.round((Date.now() - tInicio) / 1000),
         aguardando_confirmacao_hitl: false,
-        idempotency_key: ackKey
+        idempotency_key: key
       }),
       schema: RespostaFinalSchema
     });
-    if (deps.canalEvolution) {
-      await deps.canalEvolution.enviarTexto({
-        telefone: turno.remetente_whatsapp,
-        texto: respAck.dados.mensagem_whatsapp,
-        idempotencyKey: ackKey
-      });
-    }
-    checkpointer.registrarMensagemMemoria(threadId, 'noto', respAck.dados.mensagem_whatsapp);
+    const texto = resp.dados.mensagem_whatsapp;
+    await deps.canalEvolution?.enviarTexto({ telefone: turno.remetente_whatsapp, texto, idempotencyKey: key });
+    avisosEnviados.push(texto);
+    checkpointer.registrarMensagemMemoria(threadId, 'noto', texto);
     checkpointer.registrarEtapa(threadId, {
       turno: 1,
       node_id: 'sintetizador',
-      titulo: 'Sintetizador — Retorno Imediato (Paralelo)',
+      titulo: fase === 'plano_definido' ? 'Sintetizador — Conta o plano' : 'Sintetizador — Andamento (demora)',
       timestamp: new Date().toISOString(),
-      duracao_ms: Date.now() - tAck,
-      dados_estruturados: respAck.dados as unknown as Record<string, unknown>
+      duracao_ms: Date.now() - tInicio,
+      dados_estruturados: resp.dados as unknown as Record<string, unknown>
+    });
+  };
+  const tInicioExecucao = Date.now();
+  let avisoDemora: AvisoDemora | null = null;
+  if (!respostaDireta) {
+    await falarDuranteExecucao('plano_definido', 'plano', tInicioExecucao);
+    avisoDemora = agendarAvisoDemora({
+      aposMs: deps.avisoDemoraMs ?? AVISO_DEMORA_MS_PADRAO,
+      avisar: () => falarDuranteExecucao('andamento_demorado', 'demora', tInicioExecucao)
     });
   }
 
@@ -526,6 +519,7 @@ export async function executarHarnessFluxo(
     .filter(r => !r.aprovado)
     .flatMap(r => r.ultimoValidador?.lacunas ?? []);
 
+  await avisoDemora?.cancelar();
   const exigeHitl = !respostaDireta && planner.exige_confirmacao_humana;
   if (exigeHitl) {
     checkpointer.registrarInterrupt(threadId, {
@@ -552,7 +546,7 @@ export async function executarHarnessFluxo(
       fase: respostaDireta ? 'responder_direto' : 'resultado_final',
       pedido_original: turno.texto_consolidado,
       memoria_recente: memoriaRecente,
-      aviso_ja_enviado: avisoJaEnviado,
+      avisos_ja_enviados: avisosEnviados,
       contexto_conta: contextoConta,
       classificacao_assunto: planner.classificacao_assunto,
       modo_execucao: planner.modo_execucao,

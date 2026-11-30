@@ -308,11 +308,10 @@ describe('executar-harness-fluxo', () => {
     assert.equal(nos.find(n => n.id === 'subagent')?.status, 'skipped');
     assert.equal(nos.find(n => n.id === 'validador')?.status, 'skipped');
     assert.equal(nos.find(n => n.id === 'end')?.status, 'done');
-    // Memória: pedido, aviso inicial (enviado enquanto o planner trabalhava) e resposta direta.
-    assert.equal(checkpointer.obterMemoriaRecente('th-ok').length, 3);
+    assert.equal(checkpointer.obterMemoriaRecente('th-ok').length, 2);
   });
 
-  it('avisa o contratante enquanto o planner ainda planeja e depois entrega o resultado', async () => {
+  it('sinaliza digitando na chegada, conta o plano depois do planner e entrega o resultado', async () => {
     const mensagensEnviadas: string[] = [];
     const ordem: string[] = [];
     const checkpointer = new CheckpointerHarness();
@@ -394,7 +393,7 @@ describe('executar-harness-fluxo', () => {
             tokensSaida: 25,
             dados: req.schema.parse({
               mensagem_whatsapp:
-                payload.fase === 'ack_inicial'
+                payload.fase === 'plano_definido'
                   ? 'Oi, boa tarde! Já estou vendo a conversa da Ana aqui.'
                   : 'Achei: Ana pediu nota de R$ 350.',
               aguardando_confirmacao_hitl: false,
@@ -446,6 +445,9 @@ describe('executar-harness-fluxo', () => {
         fontes: criarFontesDominioEmMemoria(),
         prompts: PROMPTS_TESTE,
         canalEvolution: {
+          async sinalizarDigitando() {
+            ordem.push('digitando');
+          },
           async enviarTexto({ texto }) {
             mensagensEnviadas.push(texto);
             ordem.push(`envio:${mensagensEnviadas.length}`);
@@ -462,7 +464,7 @@ describe('executar-harness-fluxo', () => {
     assert.equal(mensagensEnviadas.length, 2);
     assert.ok(mensagensEnviadas[0]?.includes('Já estou vendo'));
     assert.ok(mensagensEnviadas[1]?.includes('R$ 350'));
-    assert.deepEqual(ordem.slice(0, 2), ['envio:1', 'planner-pronto']);
+    assert.deepEqual(ordem.slice(0, 3), ['digitando', 'planner-pronto', 'envio:1']);
     assert.equal(checkpointer.obterOuCriar('th-par').nos.find(n => n.id === 'end')?.status, 'done');
   });
 

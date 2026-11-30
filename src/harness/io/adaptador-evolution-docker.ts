@@ -19,6 +19,8 @@ export interface InstanciaAbertaEvolution {
 }
 
 export interface PortaCanalEvolution {
+  /** Sinal de "digitando" feito pelo código, sem texto do modelo. Melhor esforço: nunca falha o turno. */
+  sinalizarDigitando?(params: { telefone: string }): Promise<void>;
   enviarTexto(params: {
     telefone: string;
     texto: string;
@@ -177,6 +179,15 @@ export function criarAdaptadorEvolutionDocker(cfg: ConfigEvolutionDocker = {}): 
   const chavesEnviadas = new Set<string>();
 
   return {
+    async sinalizarDigitando({ telefone }) {
+      await fetch(`${urlBase}/chat/sendPresence/${encodeURIComponent(instancia)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', apikey: apiKey },
+        body: JSON.stringify({ number: telefone, presence: 'composing', delay: 20_000 }),
+        signal: AbortSignal.timeout(4_000)
+      }).catch(() => undefined);
+    },
+
     async enviarTexto({ telefone, texto, idempotencyKey }) {
       if (chavesEnviadas.has(idempotencyKey)) {
         return { ok: true, duplicado: true };
