@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { criarConexaoWhatsappHarness } from './conexao-whatsapp-harness.js';
-import { modoConexaoSolicitado } from '../regras/intencao-conexao.js';
 it('usa sessão isolada, retorna código real e nunca confunde com conectado', async () => {
   const urls: string[] = [];
   const porta = criarConexaoWhatsappHarness({ fetchFn: (async (url: string) => {
@@ -21,11 +20,4 @@ it('QR exige captura pelo navegador, não envia imagem crua nem cai nela como fa
   assert.deepEqual(await porta.iniciar('5551993904763','qr'),{status:'qr',printBase64:'print-navegador'});
   assert.equal(capturou,true);
   assert.equal((await porta.iniciar('5551993904763','codigo')).status,'erro');
-});
-it('resolve modo por pedido ou aceite contextual, respeita negação', () => {
-  assert.equal(modoConexaoSolicitado('Podemos conectar',[]),'codigo');
-  assert.equal(modoConexaoSolicitado('sim',[{papel:'noto',texto:'Quer conectar agora?'}]),'codigo');
-  assert.equal(modoConexaoSolicitado('sim',[]),null);
-  assert.equal(modoConexaoSolicitado('Prefiro QR code',[]),'qr');
-  assert.equal(modoConexaoSolicitado('Não quero conectar agora',[]),null);
 });

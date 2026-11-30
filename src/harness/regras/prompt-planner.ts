@@ -13,6 +13,7 @@ export interface EntradaPromptPlanner {
   readonly memoriaRecente: unknown;
   readonly estadoTrabalho: unknown;
   readonly baloesFaltantes?: readonly string[];
+  readonly portasOnboarding?: unknown;
   readonly agoraIso?: string;
 }
 
@@ -20,6 +21,7 @@ export function montarPromptPlannerJson(e: EntradaPromptPlanner): string {
   const faltantes = e.baloesFaltantes ?? [];
   return JSON.stringify({
     capacidades_runtime: { tools_executaveis: TOOLS_EXECUTAVEIS_HARNESS, limite: LIMITE_RUNTIME },
+    portas_onboarding: e.portasOnboarding ?? null,
     agora_iso: e.agoraIso ?? new Date().toISOString(),
     tenant_id: e.turno.tenant_id,
     mensagens_acumuladas: e.turno.mensagens_acumuladas,

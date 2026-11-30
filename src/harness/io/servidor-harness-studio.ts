@@ -1,3 +1,4 @@
+import { criarClassificadorEspera } from './classificar-espera-baloes.js';
 import { criarConexaoWhatsappHarness } from './conexao-whatsapp-harness.js';
 import { capturarTelaPareamento } from './capturar-tela-pareamento.js';
 /**
@@ -81,6 +82,7 @@ export async function iniciarServidorHarnessStudio(porta = Number(process.env['H
     modeloSintetizador: MODELO_SINTETIZADOR_PADRAO
   };
 
+  const classificarEspera = criarClassificadorEspera(modelo);
   const bufferBaloes = criarBufferBaloesWhatsapp(async turno => {
     console.log(`[Noto Harness Studio] Turno recebido (${turno.thread_id}): ${turno.mensagens_acumuladas.length} balão(ões)`);
     // Sem fila serial: mensagens da mesma conversa rodam em paralelo; as
@@ -90,7 +92,7 @@ export async function iniciarServidorHarnessStudio(porta = Number(process.env['H
       checkpointer,
       canalEvolution: obterCanal(turno.tenant_id)
     });
-  });
+  }, { decidirEspera: classificarEspera });
 
   const tratarRota = criarManipuladorRotasHarnessStudio({
     checkpointer,

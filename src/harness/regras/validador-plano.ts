@@ -10,7 +10,7 @@ import { LIMITE_RUNTIME } from './capacidades-runtime.js';
  * Garantia: um plano com escrita/execução/exclusão inválida NUNCA sai daqui.
  */
 
-import type { PlannerDecisao } from './harness-schemas.js';
+import { InterpretacaoTurnoSchema, type PlannerDecisao } from './harness-schemas.js';
 import type { montarContextoUsuarioParaPlanner } from './contexto-usuario.js';
 
 type Subtarefa = PlannerDecisao['subtarefas'][number];
@@ -25,6 +25,7 @@ export interface TrabalhoExterno {
 }
 
 export interface ContextoValidacao {
+  readonly mensagensIds?: readonly string[];
   readonly toolsExecutaveis?: readonly string[];
   readonly baloes: readonly string[];
   /** Trabalho já existente na conversa (em andamento, concluído ou finalizado). */
@@ -45,26 +46,10 @@ export function norm(t: string): string {
     .trim();
 }
 
-const textoSub = (s: Subtarefa) => norm(`${s.titulo} ${s.objetivo} ${s.resultado_esperado} ${(s.tools_solicitadas ?? []).join(' ')}`);
-const ehEmissao = (s: Subtarefa) =>
-  s.permissoes.some(p => p === 'executar' || p === 'escrever') && /emit|nfs|nota fiscal|\bnf\b/.test(textoSub(s));
-
-/** Tokens distintivos (nomes, números) para ligar duas subtarefas pelo mesmo assunto. */
-function tokensDistintivos(t: string): Set<string> {
-  const stop = new Set(['para', 'com', 'dos', 'das', 'nota', 'fiscal', 'paciente', 'conversa', 'whatsapp', 'status', 'atual', 'sistema', 'retornar', 'consultar', 'conferir', 'confirmar', 'pedido', 'dados', 'ler', 'abrir', 'historico', 'verificar', 'numero']);
-  return new Set(norm(t).split(/[^a-z0-9]+/).filter(w => (w.length >= 4 || /^\d{2,}$/.test(w)) && !stop.has(w)));
-}
-
-function compartilhaAssunto(a: string, b: string): boolean {
-  const ta = tokensDistintivos(a);
-  const tb = tokensDistintivos(b);
-  if (ta.size === 0 || tb.size === 0) return true; // sem evidência de assunto distinto: mantém a dependência
-  for (const w of tb) if (ta.has(w)) return true;
-  return false;
-}
+const ehEmissao = (s: Subtarefa) => s.finalidade === 'emissao' || s.tools_solicitadas.includes('emitir_nfse');
 
 /** Escrita só com dado confirmado: precisa de leitura na raiz da cadeia (no plano ou já pronta no estado_trabalho). */
-function escritaSemDadoConfirmado(s: Subtarefa, subtarefas: readonly Subtarefa[], ctx: ContextoValidacao): boolean {
+function escritaSemDadoConfirmado(s: Subtarefa, subtarefas: readonly Subtarefa[], ctx: ContextoValidacao, suspender = false): boolean {
   if (!ehEscrita(s)) return false;
   const externos = new Map(ctx.externos.map(e => [e.subtarefa_id, e] as const));
   const deps = s.depende_de ?? [];
@@ -79,17 +64,9 @@ function escritaSemDadoConfirmado(s: Subtarefa, subtarefas: readonly Subtarefa[]
   const dadoConfirmadoExterno =
     deps.some(d => externos.get(d)?.permissoes.includes('ler') || externos.get(d)?.pronto === true) ||
     (deps.length === 0 && ctx.externos.some(e => e.pronto === true));
-  const excluirRascunho = s.permissoes.length === 1 && s.permissoes[0] === 'excluir' && RE_SEGURAR.test(ctx.baloes.join(' '));
+  const excluirRascunho = s.permissoes.length === 1 && s.permissoes[0] === 'excluir' && suspender;
   return !leituraNoPlano && !dadoConfirmadoExterno && !excluirRascunho;
 }
-
-const RE_VERBO_CONFERIR = /\b(confer\w*|ver|veja|verific\w*|checa\w*|olha\w*|consult\w*)\b/;
-const RE_VERBO_ACAO = /\b(emit\w*|reemit\w*|gera\w*|fa[cz]\w*|mand\w*|envi\w*|cancel\w*|exclu\w*|apag\w*|corrig\w*|lanc\w*)\b/;
-/** Pedido só de conferir: nenhum verbo de ação (emitir, enviar, cancelar...) em nenhum balão. */
-const pedidoSoConferir = (ctx: ContextoValidacao): boolean => {
-  const t = norm(ctx.baloes.join(' '));
-  return RE_VERBO_CONFERIR.test(t) && !RE_VERBO_ACAO.test(t);
-};
 
 /** Correções mecânicas, sempre seguras. Não muda o sentido do plano. */
 export function corrigirPlano(p: PlannerDecisao, ctx: ContextoValidacao): PlannerDecisao {
@@ -106,6 +83,7 @@ export function corrigirPlano(p: PlannerDecisao, ctx: ContextoValidacao): Planne
         orientacao_natural: LIMITE_RUNTIME, subtarefa_id: null }]
     };
   }
+  const semantica = InterpretacaoTurnoSchema.parse(p.interpretacao ?? {});
   const ids = new Set(p.subtarefas.map(s => s.id));
   const externosIds = new Set(ctx.externos.map(e => e.subtarefa_id));
   const porId = new Map(p.subtarefas.map(s => [s.id, s] as const));
@@ -113,22 +91,11 @@ export function corrigirPlano(p: PlannerDecisao, ctx: ContextoValidacao): Planne
   let subtarefas = p.subtarefas.map(s => {
     // dedupe, sem auto-dependência
     let deps = [...new Set(s.depende_de ?? [])].filter(d => d !== s.id);
-    // Leitura é livre: dependência de uma leitura só se justifica quando usa o resultado
-    // de outra (mesmo assunto). Sem assunto em comum, roda em paralelo.
-    if (soLeitura(s)) {
-      deps = deps.filter(d => {
-        const alvo = porId.get(d);
-        const ext = ctx.externos.find(e => e.subtarefa_id === d);
-        const textoAlvo = alvo ? `${alvo.titulo} ${alvo.objetivo}` : `${ext?.titulo ?? ''} ${ext?.objetivo ?? ''}`;
-        if (!alvo && !ext) return true; // id inexistente: o validador reprova
-        return compartilhaAssunto(`${s.titulo} ${s.objetivo}`, textoAlvo);
-      });
-    }
     return { ...s, depende_de: deps };
   });
 
   // "Conferir/ver/verificar" é só leitura: escrita sem leitura num pedido assim vira leitura (menos poder, nunca mais).
-  if (pedidoSoConferir(ctx)) {
+  if (semantica.somente_consulta) {
     subtarefas = subtarefas.map(s => (escritaSemDadoConfirmado(s, subtarefas, ctx) ? { ...s, permissoes: ['ler'] } : s));
   }
 
@@ -153,27 +120,6 @@ export function corrigirPlano(p: PlannerDecisao, ctx: ContextoValidacao): Planne
   };
 }
 
-const RE_SEGURAR = /(espera|aguarda|segura|calma|pera)[^.!?\n]{0,40}(n[aã]o\s+(emit|envi|mand)|ainda\s+n[aã]o)|n[aã]o\s+(emit[ae]|envi[ae]|mand[ae])\s+(ainda|agora|nada)|n[aã]o\s+(precisa|vai)\s+mais\s+emitir|cancela\s+(a\s+)?emiss/i;
-
-const TITULOS = new Set(['dr', 'dra', 'doutor', 'doutora']);
-function tokensMedico(nome: string): string[] {
-  return norm(nome).split(/[^a-z]+/).filter(w => w.length >= 3 && !TITULOS.has(w));
-}
-
-/** Médico da conta citado nos balões (se exatamente um for o mais citado). */
-function medicoAlvo(ctx: ContextoValidacao): { alvo: string[]; outros: string[] } | null {
-  const medicos = ctx.contexto?.medicos_da_conta ?? [];
-  if (medicos.length < 2) return null;
-  const texto = ` ${norm(ctx.baloes.join(' '))} `;
-  const tokens = medicos.map(m => tokensMedico(m.nome));
-  const unicos = tokens.map((ts, i) => ts.filter(t => !tokens.some((o, j) => j !== i && o.includes(t))));
-  const score = unicos.map(us => us.filter(t => new RegExp(`[^a-z]${t}[^a-z]`).test(texto)).length);
-  const max = Math.max(...score);
-  if (max === 0 || score.filter(s => s === max).length !== 1) return null;
-  const i = score.indexOf(max);
-  return { alvo: unicos[i]!, outros: unicos.filter((_, j) => j !== i).flat() };
-}
-
 function temCiclo(subs: readonly Subtarefa[]): boolean {
   const mapa = new Map(subs.map(s => [s.id, s.depende_de ?? []] as const));
   const estado = new Map<string, 1 | 2>();
@@ -191,6 +137,7 @@ function temCiclo(subs: readonly Subtarefa[]): boolean {
 /** Violações de regra. Lista vazia = plano aprovado. */
 export function validarPlano(p: PlannerDecisao, ctx: ContextoValidacao): string[] {
   const erros: string[] = [];
+  const semantica = InterpretacaoTurnoSchema.parse(p.interpretacao ?? {});
   const ids = p.subtarefas.map(s => s.id);
   const externos = new Map(ctx.externos.map(e => [e.subtarefa_id, e] as const));
 
@@ -199,7 +146,7 @@ export function validarPlano(p: PlannerDecisao, ctx: ContextoValidacao): string[
   for (const b of ctx.baloes) {
     const n = norm(b);
     if (!n) continue;
-    if (!refs.some(r => r === n || r.includes(n) || n.includes(r))) erros.push(`cobertura: o balão "${b}" ficou sem atribuição. Todo balão precisa estar em exatamente uma atribuição.`);
+    if (!refs.some(r => r === n)) erros.push(`cobertura: o balão "${b}" ficou sem atribuição. Todo balão precisa estar em exatamente uma atribuição.`);
   }
 
   // 2. ids e dependências
@@ -219,9 +166,9 @@ export function validarPlano(p: PlannerDecisao, ctx: ContextoValidacao): string[
   }
 
   // 4. escrita/execução/exclusão só com dado confirmado: depende de uma leitura
-  const mudancaDeIdeia = RE_SEGURAR.test(ctx.baloes.join(' '));
+  const mudancaDeIdeia = semantica.suspender_acoes;
   for (const s of p.subtarefas) {
-    if (escritaSemDadoConfirmado(s, p.subtarefas, ctx)) {
+    if (escritaSemDadoConfirmado(s, p.subtarefas, ctx, mudancaDeIdeia)) {
       erros.push(`${s.id} escreve/executa/exclui sem depender de uma subtarefa de leitura (ou de leitura já concluída no estado_trabalho). Agir sem dado confirmado não é permitido.`);
     }
   }
@@ -241,29 +188,19 @@ export function validarPlano(p: PlannerDecisao, ctx: ContextoValidacao): string[
     }
   }
 
-  // 7. médico certo: pedido que cita um médico da conta -> TODA subtarefa o nomeia; ninguém cita o outro
-  const med = medicoAlvo(ctx);
-  if (med) {
-    for (const s of p.subtarefas) {
-      const t = ` ${textoSub(s)} `;
-      const cita = (ts: string[]) => ts.some(x => new RegExp(`[^a-z]${x}[^a-z]`).test(t));
-      if (cita(med.outros)) erros.push(`${s.id} cita outro médico da conta; o pedido é do médico "${med.alvo.join(' ')}".`);
-      if (!cita(med.alvo)) erros.push(`${s.id} não nomeia o médico do pedido ("${med.alvo.join(' ')}"). Toda subtarefa deve citá-lo no objetivo (prestador/profissional).`);
-    }
+  // Alvos são resolvidos semanticamente; código confere identidade exata no cadastro.
+  if (semantica.medico_alvo !== null) {
+    const nomes = ctx.contexto?.medicos_da_conta.map(m => m.nome) ?? [];
+    if (!nomes.includes(semantica.medico_alvo)) erros.push('Médico alvo não pertence à conta.');
+    for (const s of p.subtarefas) if (s.medico_alvo !== semantica.medico_alvo) erros.push(`${s.id} não nomeia o médico estruturado do pedido.`);
   }
-
-  // 8. preferência de CPF: emissão sem CPF informado precisa tratar o pedido direto ao paciente
   if (ctx.contexto?.preferencias?.solicitar_cpf_direto_paciente === true) {
-    const emissoes = p.subtarefas.filter(ehEmissao);
-    const cpfNoPedido = /\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b/.test(ctx.baloes.join(' '));
-    const pedidoDeEmissao = emissoes.length > 0 || /\bemit|\bnota\b|\bnf\b/.test(norm(ctx.baloes.join(' ')));
-    if (pedidoDeEmissao && p.modo_execucao !== 'responder_direto' && !cpfNoPedido) {
-      const t = norm(p.subtarefas.map(s => `${s.objetivo} ${s.resultado_esperado}`).join(' ') + ' ' + (p.atribuicoes ?? []).map(a => a.orientacao_natural).join(' '));
-      if (!(/cpf/.test(t) && /paciente|tomador/.test(t))) {
-        erros.push('a preferência do médico é pedir o CPF faltante direto ao paciente (solicitar_cpf_direto_paciente=true). O plano de emissão deve dizer, no objetivo da subtarefa de leitura ou emissão, que se o CPF do paciente não constar, ele é pedido diretamente ao paciente (nunca presumido).');
-      }
+    for (const s of p.subtarefas.filter(ehEmissao)) {
+      if (s.cpf_destino_se_faltar !== 'paciente') erros.push(`${s.id}: CPF faltante deve ser solicitado ao paciente conforme preferência.`);
     }
   }
+  if (ctx.mensagensIds && semantica.mensagens_confirmacao_ids.some(id => !ctx.mensagensIds!.includes(id))) erros.push('Confirmação referencia mensagem que não pertence ao turno.');
+  if ((semantica.confirmacao_conta === 'confirmada' || semantica.conexao.startsWith('confirmada_')) && semantica.mensagens_confirmacao_ids.length === 0) erros.push('Confirmação sem referência a mensagem do turno.');
 
   return erros;
 }
@@ -271,6 +208,7 @@ export function validarPlano(p: PlannerDecisao, ctx: ContextoValidacao): string[
 /** Plano seguro: não executa nada, o sintetizador pede esclarecimento. */
 export function planoSeguro(ctx: ContextoValidacao, motivos: readonly string[]): PlannerDecisao {
   return {
+    interpretacao: InterpretacaoTurnoSchema.parse({}),
     analise_pedido: 'Plano seguro: o Planner não conseguiu montar um plano válido após as tentativas.',
     classificacao_assunto: 'fiscal_operacional',
     modo_execucao: 'responder_direto',
@@ -324,7 +262,7 @@ export async function planejarComValidacao(args: {
   // Só cobertura faltando: completa com atribuição de fallback em vez de descartar o plano.
   if (ultimoCorrigido && ultimos.length > 0 && ultimos.every(e => e.startsWith('cobertura:'))) {
     const refs = (ultimoCorrigido.atribuicoes ?? []).flatMap(a => a.mensagens_referentes.map(norm));
-    const faltantes = args.ctx.baloes.filter(b => { const n = norm(b); return n && !refs.some(r => r === n || r.includes(n) || n.includes(r)); });
+    const faltantes = args.ctx.baloes.filter(b => { const n = norm(b); return n && !refs.some(r => r === n); });
     const completo: PlannerDecisao = {
       ...ultimoCorrigido,
       atribuicoes: [

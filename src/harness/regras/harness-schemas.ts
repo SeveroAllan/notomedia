@@ -61,6 +61,10 @@ export const SubtarefaPlanejadaSchema = z.object({
     .array(z.string())
     .default([])
     .describe('IDs de subtarefas cujo resultado precisa estar pronto antes desta iniciar. Vazio = pode rodar em paralelo.'),
+  contato_alvo: z.string().nullable().default(null),
+  medico_alvo: z.string().nullable().default(null),
+  finalidade: z.enum(['consulta', 'emissao', 'envio', 'cancelamento', 'outra']).default('consulta'),
+  cpf_destino_se_faltar: z.enum(['paciente', 'contratante', 'nao_aplicavel']).default('nao_aplicavel'),
   max_tentativas: z.number().int().min(1).max(6).default(3)
 });
 
@@ -78,7 +82,21 @@ export const BlocoIntencaoSchema = z.object({
   subtarefa_id: z.string().nullable().optional()
 });
 
+export const InterpretacaoTurnoSchema = z.object({
+  saudacao: z.enum(['nenhuma', 'inicial', 'repetida']).default('nenhuma'),
+  reacao: z.enum(['nenhuma', 'olhos', 'coracao']).default('nenhuma'),
+  somente_consulta: BooleanoNvidiaSchema.default(false),
+  suspender_acoes: BooleanoNvidiaSchema.default(false),
+  medico_alvo: z.string().nullable().default(null),
+  confirmacao_conta: z.enum(['nenhuma', 'confirmada', 'recusada']).default('nenhuma'),
+  conexao: z.enum(['nenhuma', 'confirmada_codigo', 'confirmada_qr', 'recusada']).default('nenhuma'),
+  mensagens_confirmacao_ids: z.array(z.string()).default([]),
+  resposta_pendente: z.string().nullable().default(null)
+});
+export type InterpretacaoTurno = z.infer<typeof InterpretacaoTurnoSchema>;
+
 export const PlannerDecisaoSchema = z.object({
+  interpretacao: InterpretacaoTurnoSchema.default({}),
   analise_pedido: z.string().min(1),
   classificacao_assunto: z
     .enum([

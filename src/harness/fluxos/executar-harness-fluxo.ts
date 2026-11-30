@@ -1,6 +1,4 @@
-import { ajustarAbertura } from '../regras/conversa-natural.js';
 import type { PortaConexaoHarness, ResultadoConexaoHarness } from '../io/conexao-whatsapp-harness.js';
-import { modoConexaoSolicitado } from '../regras/intencao-conexao.js';
 import { TOOLS_EXECUTAVEIS_HARNESS } from '../regras/capacidades-runtime.js';
 import { validarAncorasNaFonte } from '../regras/validar-ancoras-na-fonte.js';
 /**
@@ -22,10 +20,8 @@ import { feedbackParaPrompt, planejarComValidacao } from '../regras/validador-pl
 import { registrarTelemetria } from '../io/telemetria-harness.js';
 import { sinalizarInicioResposta, unirMensagens } from '../io/sinais-resposta.js';
 import type { PortaContaHarness } from '../io/porta-conta-harness.js';
-import { decidirAcaoConta, ehAfirmacao } from '../regras/confirmacao-conta.js';
+import { decidirAcaoConta } from '../regras/confirmacao-conta.js';
 import { skillOnboardingSeNecessaria } from '../regras/skill-onboarding.js';
-import { escolherReacao } from '../regras/reacao-mensagem.js';
-import { saudacaoJaRespondida } from '../regras/saudacao-repetida.js';
 import { montarPromptPlannerJson } from '../regras/prompt-planner.js';
 import {
   MODELO_NVIDIA_ULTRA,
@@ -105,28 +101,21 @@ interface ResultadoSubtarefa {
   readonly resumo: string;
 }
 
-function extrairAlvoContato(texto: string, subtarefa: SubtarefaPlanejada): string {
-  const combinado = `${subtarefa.objetivo} ${texto}`;
-  const matchNome = /(?:da|do|de|paciente|cliente)\s+([A-ZÁÉÍÓÚÂÊÔÃÕÇ][a-záéíóúâêôãõç]+(?:\s+[A-ZÁÉÍÓÚÂÊÔÃÕÇ][a-záéíóúâêôãõç]+)?)/
-    .exec(combinado);
-  // Sem nome identificável, retorna vazio: a coleta simplesmente não abre
-  // conversa nenhuma. Nunca inventar um contato padrão.
-  return matchNome?.[1] ?? '';
-}
-
 /** Cria a conta só depois de perguntar e o contratante confirmar; o modelo só recebe o resultado. */
 export async function resolverContaContratante(p: {
   deps: DependenciasExecutarHarness;
   threadId: string;
   turno: TurnoEntrada;
   classificacao: PlannerDecisao['classificacao_assunto'];
+  interpretacao?: PlannerDecisao['interpretacao'];
 }): Promise<'perguntar_confirmacao' | 'criada' | null> {
   const { deps, threadId, turno } = p;
   if (!deps.contaHarness) return null;
   const existente = await deps.contaHarness.buscarPorTelefone(turno.remetente_whatsapp);
   const acao = decidirAcaoConta({
     classificacao: p.classificacao,
-    textoTurno: turno.texto_consolidado,
+    confirmacao: p.interpretacao?.confirmacao_conta ?? 'nenhuma',
+    referenciasValidas: Boolean(p.interpretacao?.mensagens_confirmacao_ids.length) && p.interpretacao!.mensagens_confirmacao_ids.every(id => turno.mensagens_acumuladas.some(m => m.message_id === id)),
     contaExiste: existente !== null,
     aguardandoConfirmacao: deps.checkpointer.aguardandoConfirmacaoConta(threadId)
   });
@@ -140,7 +129,7 @@ export async function resolverContaContratante(p: {
     return 'criada';
   }
   // qualquer outra resposta cancela a pergunta pendente
-  if (deps.checkpointer.aguardandoConfirmacaoConta(threadId) && !ehAfirmacao(turno.texto_consolidado) && p.classificacao !== 'contratacao') {
+  if (deps.checkpointer.aguardandoConfirmacaoConta(threadId) && p.interpretacao?.confirmacao_conta === 'recusada') {
     deps.checkpointer.definirAguardandoConfirmacaoConta(threadId, false);
   }
   return null;
@@ -206,25 +195,18 @@ export async function executarHarnessFluxo(
   const estadoTrabalho = checkpointer.obterEstadoTrabalho(threadId);
   checkpointer.registrarMensagemMemoria(threadId, 'contratante', turno.texto_consolidado);
   const contextoConta = montarContextoContaParaSintetizador(contextoUsuario);
-  const saudacaoRepetida = saudacaoJaRespondida({ memoria: memoriaRecente, textoTurno: turno.texto_consolidado, agora: new Date() });
   const pendenciasSemSatisfacao = pendenciasSemSatisfacaoHa({ trabalho: checkpointer.obterTrabalhoAberto(threadId), memoria: memoriaRecente, agora: new Date() });
   const montarPromptPlanner = (baloesFaltantes: string[]) =>
-    montarPromptPlannerJson({ turno, estadoConta, contextoUsuario, memoriaRecente, estadoTrabalho, baloesFaltantes });
+    montarPromptPlannerJson({ turno, estadoConta, contextoUsuario, memoriaRecente, estadoTrabalho, baloesFaltantes, portasOnboarding: { conexao: !!deps.conexaoHarness, conta: !!deps.contaHarness, aguardando_confirmacao_conta: checkpointer.aguardandoConfirmacaoConta(threadId) } });
 
   let conexaoWhatsapp: ResultadoConexaoHarness | null = null;
-  const modoConexao = modoConexaoSolicitado(turno.texto_consolidado, memoriaRecente);
-  // O pareamento é uma porta de onboarding, nunca uma emissão fiscal nem ferramenta simulada.
-  if (deps.conexaoHarness && modoConexao) {
-    conexaoWhatsapp = await deps.conexaoHarness.iniciar(turno.remetente_whatsapp, modoConexao);
-    if (conexaoWhatsapp.status === 'conectado') checkpointer.atualizarEstadoConta(threadId, { whatsapp_web_conectado: true });
-  }
   const tPlanner = Date.now();
   const externos = [
     ...estadoTrabalho.em_andamento.map(t => ({ ...t, pronto: false })),
     ...estadoTrabalho.concluido_aguardando_resposta.map(t => ({ ...t, pronto: true })),
     ...estadoTrabalho.finalizado.map(t => ({ ...t, pronto: true }))
   ].map(t => ({ subtarefa_id: t.subtarefa_id, permissoes: t.permissoes, titulo: t.titulo, objetivo: t.objetivo, pronto: t.pronto }));
-  const ctxValidacao = { toolsExecutaveis: TOOLS_EXECUTAVEIS_HARNESS, baloes: turno.mensagens_acumuladas.map(m => m.texto), externos, contexto: contextoUsuario };
+  const ctxValidacao = { mensagensIds: turno.mensagens_acumuladas.map(m => m.message_id), toolsExecutaveis: TOOLS_EXECUTAVEIS_HARNESS, baloes: turno.mensagens_acumuladas.map(m => m.texto), externos, contexto: contextoUsuario };
   // Validador determinístico: correção mecânica, rejeição com feedback e retry; plano seguro no limite.
   const planejado = await planejarComValidacao({
     ctx: ctxValidacao,
@@ -232,7 +214,7 @@ export async function executarHarnessFluxo(
       const r = await modelo.gerarJson({
         modelo: modeloPrincipal,
         systemPrompt: prompts.plannerMd,
-        userPrompt: montarPromptPlanner([]) + (conexaoWhatsapp ? `\nconexao_whatsapp_executada_pelo_codigo: ${JSON.stringify({ ...conexaoWhatsapp, printBase64: undefined, codigo: undefined })}. O sistema entrega o código ou print separadamente. Responda diretamente, sem delegar conexão ou prometer reenvio.` : '') + (feedback.length > 0 ? `\n${feedbackParaPrompt(feedback)}` : ''),
+        userPrompt: montarPromptPlanner([]) + (feedback.length > 0 ? `\n${feedbackParaPrompt(feedback)}` : ''),
         schema: PlannerDecisaoSchema,
         raciocinio: 'maximo'
       });
@@ -241,6 +223,12 @@ export async function executarHarnessFluxo(
   });
   registrarTelemetria('planner', { tentativas: planejado.tentativas, plano_seguro: planejado.plano_seguro, erros_por_tentativa: planejado.errosPorTentativa, duracao_s: (Date.now() - tPlanner) / 1000 });
   let planner = planejado.plano;
+  const interpretacao = planner.interpretacao;
+  const refsValidas = interpretacao.mensagens_confirmacao_ids.length > 0 && interpretacao.mensagens_confirmacao_ids.every(id => turno.mensagens_acumuladas.some(m => m.message_id === id));
+  if (deps.conexaoHarness && refsValidas && ['confirmada_codigo', 'confirmada_qr'].includes(interpretacao.conexao)) {
+    conexaoWhatsapp = await deps.conexaoHarness.iniciar(turno.remetente_whatsapp, interpretacao.conexao === 'confirmada_qr' ? 'qr' : 'codigo');
+    if (conexaoWhatsapp.status === 'conectado') checkpointer.atualizarEstadoConta(threadId, { whatsapp_web_conectado: true });
+  }
   if (conexaoWhatsapp) {
     const orientacao = conexaoWhatsapp.status === 'conectado' ? 'Conexão confirmada pela Evolution. Informe isso de forma curta.'
       : conexaoWhatsapp.status === 'erro' ? conexaoWhatsapp.detalhe!
@@ -254,7 +242,7 @@ export async function executarHarnessFluxo(
   // Silêncio total até aqui. O plano pronto é a transição para o sintetizador: lido, reação e digitando.
   const refsTurno = turno.mensagens_acumuladas.map(m => ({ id: m.message_id, remoteJid: m.remote_jid }));
   const ultimaDoTurno = turno.mensagens_acumuladas.at(-1);
-  const emojiReacao = ultimaDoTurno ? escolherReacao(ultimaDoTurno.texto) : null;
+  const emojiReacao = ultimaDoTurno ? ({ nenhuma: null, olhos: '👀', coracao: '❤️' } as const)[interpretacao.reacao] : null;
   await sinalizarInicioResposta({
     canal: deps.canalEvolution,
     telefone: turno.remetente_whatsapp,
@@ -263,7 +251,7 @@ export async function executarHarnessFluxo(
     reacao: emojiReacao && refsTurno.at(-1) ? { mensagem: refsTurno.at(-1)!, emoji: emojiReacao } : null
   });
 
-  const resultadoConta = await resolverContaContratante({ deps, threadId, turno, classificacao: planner.classificacao_assunto });
+  const resultadoConta = await resolverContaContratante({ deps, threadId, turno, classificacao: planner.classificacao_assunto, interpretacao });
 
   const respostaDireta = planner.modo_execucao === 'responder_direto' || planner.subtarefas.length === 0;
   const atribuicoesImediatas = (planner.atribuicoes ?? []).filter(a => a.destino === 'sintetizador_imediato');
@@ -340,7 +328,6 @@ export async function executarHarnessFluxo(
       }),
       schema: RespostaFinalSchema
     });
-    respAck.dados.mensagem_whatsapp = ajustarAbertura({ texto: respAck.dados.mensagem_whatsapp, pedido: turno.texto_consolidado, memoria: checkpointer.obterOuCriar(threadId).memoria_recente });
     if (deps.canalEvolution) {
       await deps.canalEvolution.enviarTexto({
         telefone: turno.remetente_whatsapp,
@@ -386,7 +373,7 @@ export async function executarHarnessFluxo(
       dados_estruturados: montagem.snapshot as unknown as Record<string, unknown>
     });
 
-    const alvoContato = extrairAlvoContato(turno.texto_consolidado, subtarefa);
+    const alvoContato = subtarefa.contato_alvo ?? '';
     const contextoColetado = await coletarContextoPermitidoSubagente({
       alvoContato,
       toolsInjetadas: montagem.snapshot.tools_injetadas,
@@ -614,7 +601,7 @@ export async function executarHarnessFluxo(
       fase: respostaDireta ? 'responder_direto' : 'resultado_final',
       pedido_original: turno.texto_consolidado,
       pendencias_sem_satisfacao: pendenciasSemSatisfacao,
-      saudacao_ja_respondida: saudacaoRepetida,
+      interpretacao_turno: interpretacao,
       conta_contratante: resultadoConta,
       conexao_whatsapp: conexaoWhatsapp ? { ...conexaoWhatsapp, codigo: undefined, printBase64: undefined } : null,
       skill_onboarding: skillOnboardingSeNecessaria({ classificacao: planner.classificacao_assunto, conta: contextoConta, skillMd: prompts.skillOnboardingMd }),
@@ -633,8 +620,7 @@ export async function executarHarnessFluxo(
     }),
     schema: RespostaFinalSchema
   });
-  const respostaFinal = { ...respSint.dados, mensagem_whatsapp: ajustarAbertura({ texto: respSint.dados.mensagem_whatsapp,
-    pedido: turno.texto_consolidado, memoria: checkpointer.obterOuCriar(threadId).memoria_recente }) };
+  const respostaFinal = respSint.dados;
 
   if (deps.canalEvolution) {
     if (conexaoWhatsapp?.status === 'codigo' && conexaoWhatsapp.codigo) {

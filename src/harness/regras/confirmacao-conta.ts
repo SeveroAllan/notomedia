@@ -1,25 +1,15 @@
-/**
- * Decisão determinística de criar a conta do contratante: primeiro pergunta, só cria
- * quando o contratante confirma num turno seguinte. O modelo nunca dispara a criação.
- */
-
-import type { PlannerDecisao } from './harness-schemas.js';
-
-const REGEX_NEGACAO = /\b(n[aã]o|nao|calma|espera\w*|depois|ainda\s+n[aã]o|cancela\w*)\b/i;
-const REGEX_AFIRMACAO = /\b(sim|pode|quero|bora|vamos|confirmo|confirmado|ok|isso|claro|combinado|fechado)\b/i;
-
-export const ehAfirmacao = (texto: string): boolean => REGEX_AFIRMACAO.test(texto) && !REGEX_NEGACAO.test(texto);
-
+/** Código aplica a confirmação semântica do planner, nunca interpreta palavras. */
+import type { PlannerDecisao, InterpretacaoTurno } from './harness-schemas.js';
 export type AcaoConta = 'perguntar_confirmacao' | 'criar' | 'nenhuma';
-
-export function decidirAcaoConta(params: {
+export function decidirAcaoConta(p: {
   classificacao: PlannerDecisao['classificacao_assunto'];
-  textoTurno: string;
+  confirmacao: InterpretacaoTurno['confirmacao_conta'];
+  referenciasValidas: boolean;
   contaExiste: boolean;
   aguardandoConfirmacao: boolean;
 }): AcaoConta {
-  if (params.contaExiste) return 'nenhuma';
-  if (params.aguardandoConfirmacao && ehAfirmacao(params.textoTurno)) return 'criar';
-  if (params.classificacao === 'contratacao' && !params.aguardandoConfirmacao) return 'perguntar_confirmacao';
+  if (p.contaExiste) return 'nenhuma';
+  if (p.aguardandoConfirmacao && p.confirmacao === 'confirmada' && p.referenciasValidas) return 'criar';
+  if (p.classificacao === 'contratacao' && !p.aguardandoConfirmacao) return 'perguntar_confirmacao';
   return 'nenhuma';
 }

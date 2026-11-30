@@ -66,6 +66,7 @@ export interface EstadoThreadStudio {
   etapas: StudioPainelEtapa[];
   interrupts: InterruptHitlPendente[];
   memoria_recente: MensagemMemoriaRecente[];
+  aguardando_confirmacao_conta?: boolean;
   trabalho: TrabalhoThread[];
   contexto_usuario: ContextoUsuario;
   estado_conta: EstadoContaThread;
@@ -172,15 +173,15 @@ export class CheckpointerHarness {
   }
 
   /** Trabalho ainda sem resposta final ao contratante (em execução ou concluído e não entregue). */
-  private readonly contaAguardandoConfirmacao = new Set<string>();
 
   aguardandoConfirmacaoConta(threadId: string): boolean {
-    return this.contaAguardandoConfirmacao.has(threadId);
+    return this.obterOuCriar(threadId).aguardando_confirmacao_conta === true;
   }
 
   definirAguardandoConfirmacaoConta(threadId: string, aguardando: boolean): void {
-    if (aguardando) this.contaAguardandoConfirmacao.add(threadId);
-    else this.contaAguardandoConfirmacao.delete(threadId);
+    const estado = this.obterOuCriar(threadId);
+    estado.aguardando_confirmacao_conta = aguardando;
+    this.emitir(threadId, estado);
   }
 
   private readonly recebidasNaoLidas = new Map<string, MensagemRecebidaRef[]>();

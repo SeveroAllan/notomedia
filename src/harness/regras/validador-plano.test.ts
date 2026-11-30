@@ -5,7 +5,7 @@ import type { PlannerDecisao } from './harness-schemas.js';
 import { corrigirPlano, planejarComValidacao, validarPlano } from './validador-plano.js';
 
 const sub = (id: string, permissoes: string[], extra: Record<string, unknown> = {}) => ({
-  id, titulo: `T ${id}`, papel: 'p', objetivo: `objetivo ${id}`, permissoes, tools_solicitadas: [], resultado_esperado: 'r',
+  id, titulo: `T ${id}`, papel: 'p', objetivo: `objetivo ${id}`, finalidade: permissoes.includes('executar') ? 'emissao' : 'consulta', permissoes, tools_solicitadas: [], resultado_esperado: 'r',
   rubrica: [{ id: 'r1', criterio: 'c', obrigatorio: true, evidencia_exigida: 'ancora_whatsapp', como_verificar: 'v' }],
   depende_de: [], max_tentativas: 3, ...extra
 });
@@ -28,15 +28,15 @@ describe('validador-plano', () => {
     assert.ok(validarPlano(plano([sub('a', ['ler'], { depende_de: ['zzz'] })], [atr('1', 'x', 'a')]), c).some(e => e.includes('inexistente')));
     assert.ok(validarPlano(plano([sub('a', ['ler'], { depende_de: ['b'] }), sub('b', ['ler'], { depende_de: ['a'] })], [atr('1', 'x', 'a'), atr('2', 'x', 'b')]), c).some(e => e.includes('ciclo')));
   });
-  it('corrige destino/subtarefa_id e poda dependência de leitura sem assunto em comum', () => {
+  it('corrige destino/subtarefa_id e preserva dependência decidida semanticamente', () => {
     const c = ctx(['x']);
     const p = corrigirPlano(plano([sub('a', ['ler'], { objetivo: 'Conferir Ana Paula' }), sub('b', ['ler'], { objetivo: 'Consultar NF 1043', depende_de: ['a'] })], [atr('1', 'x', 'a', 'sintetizador_imediato'), atr('2', 'x', 'b')]), c);
     assert.equal(p.atribuicoes[0]!.destino, 'subagente');
-    assert.deepEqual(p.subtarefas[1]!.depende_de, []);
+    assert.deepEqual(p.subtarefas[1]!.depende_de, ['a']);
   });
   it('espera, não emite: sem escrita', () => {
     const c = ctx(['espera, não emite ainda']);
-    const p = plano([sub('a', ['ler']), sub('b', ['executar'], { depende_de: ['a'] })], [atr('1', 'espera, não emite ainda', 'a'), atr('2', 'espera, não emite ainda', 'b')]);
+    const p = plano([sub('a', ['ler']), sub('b', ['executar'], { depende_de: ['a'] })], [atr('1', 'espera, não emite ainda', 'a'), atr('2', 'espera, não emite ainda', 'b')], {interpretacao:{suspender_acoes:true}});
     assert.ok(validarPlano(p, c).some(e => e.includes('segurar')));
   });
   it('sem emissão com pendência fiscal', () => {
@@ -50,13 +50,13 @@ describe('validador-plano', () => {
     const base = structuredClone(CONTEXTO_USUARIO_HOMOLOGACAO);
     base.medicos_da_conta = [{ nome: 'Dra. Marina Lopes', certificado_valido: true }, { nome: 'Dr. Pedro Alves', certificado_valido: true }];
     const c = ctx(['Emite a nota do Dr. Pedro Alves, 400'], montarContextoUsuarioParaPlanner(base));
-    const mk = (nome: string) => plano([sub('a', ['ler'], { objetivo: `Conferir pedido do ${nome}` }), sub('b', ['executar'], { depende_de: ['a'], titulo: `Emitir NFS-e prestador ${nome}` })], [atr('1', 'Emite a nota do Dr. Pedro Alves, 400', 'a'), atr('2', 'Emite a nota do Dr. Pedro Alves, 400', 'b')]);
+    const mk = (nome: string) => plano([sub('a', ['ler'], { medico_alvo: nome === 'Pedro Alves' ? 'Dr. Pedro Alves' : 'Dra. Marina Lopes', objetivo: `Conferir pedido do ${nome}` }), sub('b', ['executar'], { depende_de: ['a'], medico_alvo: nome === 'Pedro Alves' ? 'Dr. Pedro Alves' : 'Dra. Marina Lopes', titulo: `Emitir NFS-e prestador ${nome}` })], [atr('1', 'Emite a nota do Dr. Pedro Alves, 400', 'a'), atr('2', 'Emite a nota do Dr. Pedro Alves, 400', 'b')],{interpretacao:{medico_alvo:'Dr. Pedro Alves'}});
     assert.ok(validarPlano(mk('Marina Lopes'), c).length > 0);
     assert.deepEqual(validarPlano(mk('Pedro Alves'), c), []);
   });
   it('pedido só de conferir: escrita sem leitura vira leitura em código (sem retry)', () => {
     const c = ctx(['Confere se a Ana Paula pediu nota da consulta de hoje']);
-    const p = corrigirPlano(plano([sub('a', ['ler', 'executar'], { objetivo: 'Conferir Ana Paula' })], [atr('1', 'Confere se a Ana Paula pediu nota da consulta de hoje', 'a')], { exige_confirmacao_humana: true }), c);
+    const p = corrigirPlano(plano([sub('a', ['ler', 'executar'], { objetivo: 'Conferir Ana Paula' })], [atr('1', 'Confere se a Ana Paula pediu nota da consulta de hoje', 'a')], { exige_confirmacao_humana: true, interpretacao:{somente_consulta:true} }), c);
     assert.deepEqual(p.subtarefas[0]!.permissoes, ['ler']);
     assert.deepEqual(validarPlano(p, c), []);
   });
@@ -91,7 +91,7 @@ describe('validador-plano (preferência CPF e médico em toda subtarefa)', () =>
     const base = structuredClone(CONTEXTO_USUARIO_HOMOLOGACAO);
     base.preferencias.solicitar_cpf_direto_paciente = true;
     const c = ctx(['Emite a nota da Maria, 200'], montarContextoUsuarioParaPlanner(base));
-    const mk = (obj: string) => plano([sub('a', ['ler']), sub('b', ['executar'], { depende_de: ['a'], titulo: 'Emitir NFS-e', objetivo: obj })], [atr('1', 'Emite a nota da Maria, 200', 'a'), atr('2', 'Emite a nota da Maria, 200', 'b')]);
+    const mk = (obj: string) => plano([sub('a', ['ler']), sub('b', ['executar'], { depende_de: ['a'], titulo: 'Emitir NFS-e', objetivo: obj, cpf_destino_se_faltar: obj === 'emitir' ? 'nao_aplicavel' : 'paciente' })], [atr('1', 'Emite a nota da Maria, 200', 'a'), atr('2', 'Emite a nota da Maria, 200', 'b')]);
     assert.ok(validarPlano(mk('emitir'), c).some(e => e.includes('CPF')));
     assert.deepEqual(validarPlano(mk('emitir; se faltar o CPF, pedir direto ao paciente'), c), []);
   });
@@ -99,7 +99,7 @@ describe('validador-plano (preferência CPF e médico em toda subtarefa)', () =>
     const base = structuredClone(CONTEXTO_USUARIO_HOMOLOGACAO);
     base.medicos_da_conta = [{ nome: 'Dra. Marina Lopes', certificado_valido: true }, { nome: 'Dr. Pedro Alves', certificado_valido: true }];
     const c = ctx(['Emite a nota do Dr. Pedro Alves, 400'], montarContextoUsuarioParaPlanner(base));
-    const p = plano([sub('a', ['ler'])], [atr('1', 'Emite a nota do Dr. Pedro Alves, 400', 'a')]);
+    const p = plano([sub('a', ['ler'])], [atr('1', 'Emite a nota do Dr. Pedro Alves, 400', 'a')],{interpretacao:{medico_alvo:'Dr. Pedro Alves'}});
     assert.ok(validarPlano(p, c).some(e => e.includes('não nomeia')));
   });
 });
@@ -115,6 +115,6 @@ describe('limite real da runtime', () => {
     assert.equal(chamadas, 1);
     assert.equal(r.plano.modo_execucao, 'responder_direto');
     assert.deepEqual(r.plano.subtarefas, []);
-    assert.match(r.plano.orientacao_resposta_direta!, /não estão implementados/);
+    assert.match(r.plano.orientacao_resposta_direta!, /não executam/);
   });
 });

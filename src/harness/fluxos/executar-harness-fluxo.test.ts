@@ -35,6 +35,7 @@ describe('executar-harness-fluxo', () => {
             tokensEntrada: 100,
             tokensSaida: 80,
             dados: req.schema.parse({
+              interpretacao: { reacao: 'olhos' },
               analise_pedido: 'Contratante quer saber se Ana Paula pediu NF e se já foi emitida.',
               estrategia: 'Auditar conversa da Ana e consultar banco fiscal em modo leitura.',
               exige_confirmacao_humana: false,
@@ -59,7 +60,7 @@ describe('executar-harness-fluxo', () => {
               subtarefas: [
                 {
                   id: 'sub-ana',
-                  titulo: 'Auditar pedido da Ana Paula',
+                  titulo: 'Auditar pedido da Ana Paula', contato_alvo: 'Ana Paula',
                   papel: 'Auditor WhatsApp Fiscal',
                   objetivo: 'Confirmar pedido de NF e checar emissão no banco',
                   permissoes: ['ler'],
@@ -325,6 +326,7 @@ describe('executar-harness-fluxo', () => {
             tokensEntrada: 80,
             tokensSaida: 60,
             dados: req.schema.parse({
+              interpretacao: { reacao: 'olhos' },
               analise_pedido: 'Saudação junto com consulta da Ana Paula.',
               classificacao_assunto: 'fiscal_operacional',
               modo_execucao: 'executar_subtarefas',

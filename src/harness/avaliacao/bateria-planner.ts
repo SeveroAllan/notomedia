@@ -471,7 +471,7 @@ async function rodarCenario(c: Cenario, deps: DependenciasBateria, rodada = 1): 
     try {
       const ctxContexto = montarContextoUsuarioParaPlanner(montarContexto(t.contexto));
       const externos = (t.trabalho ?? []).map(w => ({ subtarefa_id: w.subtarefa_id, permissoes: w.permissoes, titulo: w.titulo, objetivo: w.objetivo, pronto: w.status !== 'em_execucao' }));
-      const ctxVal = { baloes: [...t.baloes], externos, contexto: ctxContexto };
+      const ctxVal = { mensagensIds: turno.mensagens_acumuladas.map(m => m.message_id), baloes: [...t.baloes], externos, contexto: ctxContexto };
       const plan = await planejarComValidacao({
         ctx: ctxVal,
         gerar: async feedback => {

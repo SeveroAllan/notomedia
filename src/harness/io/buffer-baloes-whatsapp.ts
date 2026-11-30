@@ -13,7 +13,6 @@ import {
   MAX_ESPERA_COALESCENCIA_MS,
   TTL_DIGITANDO_MS
 } from '../regras/harness-config.js';
-import { ehPreambuloCurto } from '../regras/preambulo.js';
 import type { TurnoEntrada } from '../regras/harness-schemas.js';
 
 export interface BalaoRecebido {
@@ -27,6 +26,7 @@ export interface BalaoRecebido {
 }
 
 export interface OpcoesBufferBaloes {
+  readonly decidirEspera?: (mensagens: readonly string[]) => Promise<boolean>;
   readonly janelaInicialMs?: number;
   readonly janelaPreambuloMs?: number;
   readonly janelaRajadaMs?: number;
@@ -40,6 +40,7 @@ interface LoteEmEspera {
   readonly tenantId: string;
   readonly remetenteWhatsapp: string;
   readonly inicioMs: number;
+  classificacao: number;
   ultimaMensagemMs: number;
   janelaBaseMs: number;
   digitando: boolean;
@@ -120,6 +121,16 @@ export function criarBufferBaloesWhatsapp(
     lote.timer = setTimeout(() => dispararLote(chave), espera);
   };
 
+  const classificar = (lote: LoteEmEspera): void => {
+    if (!opcoes.decidirEspera) return;
+    const revisao = ++lote.classificacao;
+    void opcoes.decidirEspera(lote.mensagens.map(m => m.texto)).then(esperar => {
+      if (lotes.get(lote.chave) !== lote || lote.classificacao !== revisao) return;
+      lote.janelaBaseMs = esperar ? janelaPreambuloMs : (lote.mensagens.length > 1 ? janelaRajadaMs : janelaInicialMs);
+      const restante = lote.ultimaMensagemMs + lote.janelaBaseMs - Date.now();
+      agendar(lote.chave, lote, Math.max(restante, estaDigitando(lote.chave) ? ttlDigitandoMs : 15));
+    }).catch(erro => console.error('[Buffer Balões] Classificação de espera indisponível; mantém janela temporal:', erro instanceof Error ? erro.message : 'erro'));
+  };
   return {
     registrarPresencaDigitando(tenantId, remetenteWhatsapp, digitando) {
       const chave = `${tenantId}:${remetenteWhatsapp}`;
@@ -154,19 +165,20 @@ export function criarBufferBaloesWhatsapp(
       if (existente) {
         existente.mensagens.push(balao);
         existente.ultimaMensagemMs = agora;
-        const soPreambulos = existente.mensagens.every(m => ehPreambuloCurto(m.texto));
-        existente.janelaBaseMs = soPreambulos ? janelaPreambuloMs : janelaRajadaMs;
+        existente.janelaBaseMs = janelaRajadaMs;
         existente.digitando = digitandoAtivo;
         agendar(chaveChat, existente, digitandoAtivo ? Math.max(existente.janelaBaseMs, ttlDigitandoMs) : existente.janelaBaseMs);
+        classificar(existente);
         return { aceito: true };
       }
 
-      const janelaBase = ehPreambuloCurto(balao.texto) ? janelaPreambuloMs : janelaInicialMs;
+      const janelaBase = janelaInicialMs;
       const lote: LoteEmEspera = {
         chave: chaveChat,
         tenantId: balao.tenantId,
         remetenteWhatsapp: balao.remetenteWhatsapp,
         inicioMs: agora,
+        classificacao: 0,
         ultimaMensagemMs: agora,
         janelaBaseMs: janelaBase,
         digitando: digitandoAtivo,
@@ -175,6 +187,7 @@ export function criarBufferBaloesWhatsapp(
       };
       lotes.set(chaveChat, lote);
       agendar(chaveChat, lote, digitandoAtivo ? Math.max(janelaBase, ttlDigitandoMs) : janelaBase);
+      classificar(lote);
       return { aceito: true };
     },
 

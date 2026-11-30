@@ -92,7 +92,7 @@ describe('buffer-baloes-whatsapp', () => {
 
   it('saudações seguidas continuam na janela longa de preâmbulo (junta tudo numa resposta)', async () => {
     const turnos: TurnoEntrada[] = [];
-    const buffer = criarBufferBaloesWhatsapp(t => { turnos.push(t); }, { janelaInicialMs: 20, janelaPreambuloMs: 120, janelaRajadaMs: 20, ttlDigitandoMs: 30, gracaAposPausarMs: 10, maxEsperaMs: 400 });
+    const buffer = criarBufferBaloesWhatsapp(t => { turnos.push(t); }, { decidirEspera: async () => true, janelaInicialMs: 20, janelaPreambuloMs: 120, janelaRajadaMs: 20, ttlDigitandoMs: 30, gracaAposPausarMs: 10, maxEsperaMs: 400 });
     const base = { tenantId: 't1', remetenteWhatsapp: '5551993904763', timestamp: '2026-11-28T16:00:01Z' };
     buffer.enfileirar({ ...base, messageId: 'g1', texto: 'Oi' });
     await new Promise(r => setTimeout(r, 40));
