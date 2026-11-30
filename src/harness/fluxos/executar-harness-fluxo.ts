@@ -13,6 +13,7 @@
 
 import { montarContextoContaParaSintetizador, montarContextoUsuarioParaPlanner } from '../regras/contexto-usuario.js';
 import { feedbackParaPrompt, planejarComValidacao } from '../regras/validador-plano.js';
+import { criarEnvioHumano } from '../io/envio-humano.js';
 import { agendarAvisoDemora, type AvisoDemora } from './aviso-demora.js';
 import { montarPromptPlannerJson } from '../regras/prompt-planner.js';
 import {
@@ -24,6 +25,7 @@ import {
   GuardrailResultadoSchema,
   PlannerDecisaoSchema,
   RespostaFinalSchema,
+  TriagemSintetizadorSchema,
   SubagentResultadoSchema,
   ValidadorResultadoSchema,
   type AchadoNotaFiscal,
@@ -163,8 +165,54 @@ export async function executarHarnessFluxo(
   const montarPromptPlanner = (baloesFaltantes: string[]) =>
     montarPromptPlannerJson({ turno, estadoConta, contextoUsuario, memoriaRecente, estadoTrabalho, baloesFaltantes });
 
-  // Sinal imediato feito pelo código (sem texto do modelo): o sintetizador só fala depois do plano.
-  void deps.canalEvolution?.sinalizarDigitando?.({ telefone: turno.remetente_whatsapp });
+  const envioHumano = criarEnvioHumano({
+    canal: deps.canalEvolution,
+    telefone: turno.remetente_whatsapp,
+    messageIdsRecebidos: turno.mensagens_acumuladas.map(m => m.message_id)
+  });
+  const baseIdempotency = `${threadId}:${turno.mensagens_acumuladas.at(-1)?.message_id ?? Date.now()}`;
+
+  const triarNaChegada = async (): Promise<ResultadoExecutarHarness | null> => {
+    const tTriagem = Date.now();
+    try {
+      const r = await modelo.gerarJson({
+        modelo: modeloSintetizador,
+        systemPrompt: prompts.sintetizadorMd,
+        userPrompt: JSON.stringify({
+          fase: 'triagem',
+          pedido_original: turno.texto_consolidado,
+          memoria_recente: memoriaRecente,
+          contexto_conta: contextoConta,
+          aguardando_confirmacao_hitl: false,
+          idempotency_key: `${baseIdempotency}:triagem`
+        }),
+        schema: TriagemSintetizadorSchema
+      });
+      const texto = r.dados.mensagem_whatsapp?.trim();
+      if (r.dados.decisao !== 'responder_ja' || !texto) return null;
+      await envioHumano.enviar({ texto, idempotencyKey: `${baseIdempotency}:triagem` });
+      checkpointer.registrarMensagemMemoria(threadId, 'noto', texto);
+      checkpointer.atualizarVisual(threadId, {
+        statusPorNo: { planner: 'skipped', harness: 'skipped', subagent: 'skipped', validador: 'skipped', sintetizador: 'done', end: 'done' }
+      });
+      const resposta = { mensagem_whatsapp: texto, aguardando_confirmacao_hitl: false, idempotency_key: `${baseIdempotency}:triagem` };
+      checkpointer.registrarEtapa(threadId, {
+        turno: 1,
+        node_id: 'sintetizador',
+        titulo: 'Sintetizador — Resposta imediata (óbvio)',
+        timestamp: new Date().toISOString(),
+        duracao_ms: Date.now() - tTriagem,
+        dados_estruturados: resposta as unknown as Record<string, unknown>
+      });
+      return { ok: true, aguardandoHitl: false, resposta };
+    } catch {
+      return null; // Sem triagem, o planner decide como sempre.
+    }
+  };
+
+  // Triagem: o sintetizador responde já só o que é óbvio; o resto fica em silêncio até o plano.
+  const respostaImediata = await triarNaChegada();
+  if (respostaImediata) return respostaImediata;
 
   const tPlanner = Date.now();
   const externos = [
@@ -243,7 +291,6 @@ export async function executarHarnessFluxo(
     );
   }
 
-  const baseIdempotency = `${threadId}:${turno.mensagens_acumuladas.at(-1)?.message_id ?? Date.now()}`;
   const avisosEnviados: string[] = [];
   const planoParaSintetizador = {
     estrategia: planner.estrategia,
@@ -271,7 +318,7 @@ export async function executarHarnessFluxo(
       schema: RespostaFinalSchema
     });
     const texto = resp.dados.mensagem_whatsapp;
-    await deps.canalEvolution?.enviarTexto({ telefone: turno.remetente_whatsapp, texto, idempotencyKey: key });
+    await envioHumano.enviar({ texto, idempotencyKey: key });
     avisosEnviados.push(texto);
     checkpointer.registrarMensagemMemoria(threadId, 'noto', texto);
     checkpointer.registrarEtapa(threadId, {
@@ -563,13 +610,7 @@ export async function executarHarnessFluxo(
   });
   const respostaFinal = respSint.dados;
 
-  if (deps.canalEvolution) {
-    await deps.canalEvolution.enviarTexto({
-      telefone: turno.remetente_whatsapp,
-      texto: respostaFinal.mensagem_whatsapp,
-      idempotencyKey
-    });
-  }
+  await envioHumano.enviar({ texto: respostaFinal.mensagem_whatsapp, idempotencyKey });
 
   checkpointer.marcarTrabalho(threadId, planner.subtarefas.map(sub => sub.id), 'finalizada');
   checkpointer.registrarMensagemMemoria(threadId, 'noto', respostaFinal.mensagem_whatsapp);

@@ -311,7 +311,7 @@ describe('executar-harness-fluxo', () => {
     assert.equal(checkpointer.obterMemoriaRecente('th-ok').length, 2);
   });
 
-  it('sinaliza digitando na chegada, conta o plano depois do planner e entrega o resultado', async () => {
+  it('fica em silêncio até o plano; só então marca lido, digita, conta o plano e entrega o resultado', async () => {
     const mensagensEnviadas: string[] = [];
     const ordem: string[] = [];
     const checkpointer = new CheckpointerHarness();
@@ -445,6 +445,9 @@ describe('executar-harness-fluxo', () => {
         fontes: criarFontesDominioEmMemoria(),
         prompts: PROMPTS_TESTE,
         canalEvolution: {
+          async marcarComoLido() {
+            ordem.push('lido');
+          },
           async sinalizarDigitando() {
             ordem.push('digitando');
           },
@@ -464,7 +467,7 @@ describe('executar-harness-fluxo', () => {
     assert.equal(mensagensEnviadas.length, 2);
     assert.ok(mensagensEnviadas[0]?.includes('Já estou vendo'));
     assert.ok(mensagensEnviadas[1]?.includes('R$ 350'));
-    assert.deepEqual(ordem.slice(0, 3), ['digitando', 'planner-pronto', 'envio:1']);
+    assert.deepEqual(ordem.slice(0, 4), ['planner-pronto', 'lido', 'digitando', 'envio:1']);
     assert.equal(checkpointer.obterOuCriar('th-par').nos.find(n => n.id === 'end')?.status, 'done');
   });
 
