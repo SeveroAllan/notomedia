@@ -76,25 +76,14 @@ export async function iniciarServidorHarnessStudio(porta = Number(process.env['H
     modeloSintetizador: MODELO_SINTETIZADOR_PADRAO
   };
 
-  const filasPorThread = new Map<string, Promise<void>>();
-  const enfileirarPorThread = (threadId: string, fn: () => Promise<void>): Promise<void> => {
-    const anterior = filasPorThread.get(threadId) ?? Promise.resolve();
-    const proximo = anterior.catch(() => undefined).then(fn);
-    filasPorThread.set(threadId, proximo);
-    void proximo.finally(() => {
-      if (filasPorThread.get(threadId) === proximo) filasPorThread.delete(threadId);
-    });
-    return proximo;
-  };
-
   const bufferBaloes = criarBufferBaloesWhatsapp(async turno => {
     console.log(`[Noto Harness Studio] Turno recebido (${turno.thread_id}): ${turno.mensagens_acumuladas.length} balão(ões)`);
-    await enfileirarPorThread(turno.thread_id, async () => {
-      await executarHarnessFluxo(turno, {
-        ...depsFluxo,
-        checkpointer,
-        canalEvolution: obterCanal(turno.tenant_id)
-      });
+    // Sem fila serial: mensagens da mesma conversa rodam em paralelo; as
+    // dependências entre turnos são resolvidas pelo Planner (estado_trabalho).
+    await executarHarnessFluxo(turno, {
+      ...depsFluxo,
+      checkpointer,
+      canalEvolution: obterCanal(turno.tenant_id)
     });
   });
 

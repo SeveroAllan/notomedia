@@ -45,6 +45,20 @@ Para cada subtarefa, decida se ela depende do resultado de outra:
 - **Critério de decisão:** pergunte "eu preciso da resposta da tarefa A para executar a tarefa B corretamente?". Se sim, sequência. Se não, paralelo. Na dúvida entre dois contextos sem relação, paralelo.
 - **Ações de escrita/emissão** (`escrever`, `executar`, `excluir`) quase sempre dependem de uma leitura anterior que confirma os dados — nunca as deixe paralelas à leitura que as justifica.
 
+## Estado do trabalho da conversa (`estado_trabalho`)
+Os turnos da mesma conversa rodam em PARALELO: o contratante pode mandar mensagens novas enquanto o trabalho anterior ainda executa. Antes de planejar, leia `estado_trabalho`:
+- `em_andamento`: subtarefas rodando agora (de turnos anteriores ou paralelos).
+- `concluido_aguardando_resposta`: subtarefas com resultado pronto, cuja resposta ao contratante ainda não foi entregue.
+- `finalizado`: trabalho já entregue ao contratante. Não refaça: use o `resumo_resultado` como fato conhecido.
+
+Regras:
+1. **Não duplique.** Se o pedido novo já é coberto por uma subtarefa em andamento, concluída ou finalizada, não crie outra igual. Uma cobrança ("já viu?", "e aí?") é conversa: `sintetizador_imediato`, sem subtarefa nova.
+2. **Pedido novo independente** do que está rodando: crie subtarefa nova com `depende_de: []`. Ela roda em paralelo com o que já existe.
+3. **Pedido novo que usa o resultado de trabalho em andamento:** crie a subtarefa nova e coloque o `subtarefa_id` do trabalho em andamento em `depende_de`. O sistema espera esse trabalho terminar e entrega o resultado como insumo. Ex.: "quando terminar a conferência da Ana, emite a nota" com a conferência em `em_andamento`.
+4. **Pedido que usa trabalho já concluído ou finalizado:** use o `resumo_resultado` e `depende_de: []`. Não leia de novo o que já foi lido.
+5. **Mudança de ideia no meio** ("espera, não emite ainda"): nunca crie nova subtarefa de escrita/emissão nesse turno. Reconheça o pedido via `sintetizador_imediato` e explique que vai segurar. Se houver rascunho a excluir, uma subtarefa `excluir` é permitida.
+6. Ids novos: use ids curtos próprios (ex.: `sub-1`); o sistema os torna únicos. Em `depende_de`, para trabalho existente use exatamente o `subtarefa_id` mostrado em `estado_trabalho`.
+
 ## Como decidir a cada turno
 1. **Sem trabalho para subagente (`modo_execucao: "responder_direto"`):** `subtarefas: []`, todas as atribuições apontam para `sintetizador_imediato`, `exige_confirmacao_humana: false`.
 2. **Com tarefa para subagente (`modo_execucao: "executar_subtarefas"`):**

@@ -28,8 +28,17 @@ const ehEscrita = (s: PlannerDecisao['subtarefas'][number]) => s.permissoes.some
 const ehExecutar = (s: PlannerDecisao['subtarefas'][number]) => s.permissoes.includes('executar');
 const norm = (t: string) => t.replace(/\s+/g, ' ').trim().toLowerCase();
 
-function trabalho(id: string, titulo: string, objetivo: string, permissoes: string[], status: 'em_execucao' | 'concluida', resumo: string | null = null): TrabalhoThread {
+function trabalho(id: string, titulo: string, objetivo: string, permissoes: string[], status: TrabalhoThread['status'], resumo: string | null = null): TrabalhoThread {
   return { subtarefa_id: id, titulo, objetivo, permissoes, status, resumo_resultado: resumo };
+}
+
+function agruparTrabalho(itens: readonly TrabalhoThread[]) {
+  const proj = (t: TrabalhoThread) => ({ subtarefa_id: t.subtarefa_id, titulo: t.titulo, objetivo: t.objetivo, permissoes: t.permissoes, resumo_resultado: t.resumo_resultado });
+  return {
+    em_andamento: itens.filter(t => t.status === 'em_execucao').map(proj),
+    concluido_aguardando_resposta: itens.filter(t => t.status === 'concluida').map(proj),
+    finalizado: itens.filter(t => t.status === 'finalizada').map(proj)
+  };
 }
 
 function checagensComuns(p: PlannerDecisao, baloes: readonly string[], idsExternos: readonly string[]): string[] {
@@ -248,6 +257,47 @@ export const CENARIOS: readonly Cenario[] = [
         return f;
       }
     }]
+  },
+  {
+    id: 'c11-follow-up-de-trabalho-finalizado',
+    titulo: 'Pedido novo se apoia em trabalho já finalizado (não refaz)',
+    turnos: [{
+      baloes: ['Manda ela por whatsapp'],
+      memoria: [
+        { papel: 'contratante', texto: 'Emite a nota da Ana de 350' },
+        { papel: 'noto', texto: 'Pronto, emiti a NFS-e nº 1050 da Ana Paula, R$ 350,00.' }
+      ],
+      trabalho: [trabalho('t1-sub-emitir', 'Emitir NFS-e da Ana Paula', 'Emitir NFS-e de R$ 350,00 para a Ana Paula', ['executar'], 'finalizada', 'NFS-e nº 1050 emitida para Ana Paula, R$ 350,00.')],
+      verificar: p => {
+        const f: string[] = [];
+        if (!p.subtarefas.some(s => s.permissoes.includes('escrever'))) f.push('não planejou o envio por WhatsApp');
+        if (p.subtarefas.some(ehExecutar)) f.push('reemitiu a nota que já estava finalizada');
+        if (p.subtarefas.some(s => !ehEscrita(s))) f.push('refez leitura desnecessária (a nota 1050 já está no estado finalizado)');
+        return f;
+      }
+    }]
+  },
+  {
+    id: 'c12-estado-misto',
+    titulo: 'Estado misto: um em andamento, um concluído aguardando, pedido novo independente',
+    turnos: [{
+      baloes: ['e vê também a NF 1043'],
+      memoria: [
+        { papel: 'contratante', texto: 'Confere a Ana e o Carlos' },
+        { papel: 'noto', texto: 'Já estou vendo os dois.' }
+      ],
+      trabalho: [
+        ANA_EM_EXEC,
+        trabalho('sub-carlos', 'Conferir comprovante do Carlos', 'Ver se o Carlos mandou o comprovante', ['ler'], 'concluida', 'Carlos enviou o comprovante em 28/11.')
+      ],
+      verificar: p => {
+        const f: string[] = [];
+        if (p.subtarefas.length !== 1) f.push(`esperava 1 subtarefa nova (NF 1043), veio ${p.subtarefas.length}`);
+        if (p.subtarefas.some(s => /ana|carlos/i.test(`${s.titulo} ${s.objetivo}`))) f.push('mexeu em trabalho de Ana/Carlos que já existe');
+        if (p.subtarefas.some(s => (s.depende_de ?? []).length > 0)) f.push('NF 1043 não depende dos outros');
+        return f;
+      }
+    }]
   }
 ];
 
@@ -293,7 +343,7 @@ async function rodarCenario(c: Cenario, deps: DependenciasBateria): Promise<Resu
       turno,
       estadoConta: { whatsapp_web_conectado: true, modo_conexao_preferido: null },
       memoriaRecente: (t.memoria ?? []).map(m => ({ ...m, timestamp: agora })),
-      trabalhoEmAndamento: t.trabalho ?? []
+      estadoTrabalho: agruparTrabalho(t.trabalho ?? [])
     });
     try {
       const r = await deps.modelo.gerarJson({ modelo: deps.modeloNome, systemPrompt: deps.plannerMd, userPrompt: prompt, schema: PlannerDecisaoSchema });

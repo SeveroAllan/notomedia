@@ -24,6 +24,7 @@ import {
 import { lerArquivosDaEtapa } from './leitor-arquivos-etapa.js';
 import { executarHarnessFluxo, type DependenciasExecutarHarness } from '../fluxos/executar-harness-fluxo.js';
 import type { TurnoEntrada } from '../regras/harness-schemas.js';
+import { CENARIOS, rodarBateriaPlanner, type ResultadoCenarioBateria } from '../avaliacao/bateria-planner.js';
 
 export interface DependenciasRotasHarnessStudio {
   readonly checkpointer: CheckpointerHarness;
@@ -56,6 +57,11 @@ function lerBodyJson(req: http.IncomingMessage): Promise<Record<string, unknown>
     req.on('error', reject);
   });
 }
+
+let estadoBateria: { rodando: boolean; iniciado_em?: string; finalizado_em?: string; erro?: string; resultados: ResultadoCenarioBateria[] } = {
+  rodando: false,
+  resultados: []
+};
 
 export function criarManipuladorRotasHarnessStudio(deps: DependenciasRotasHarnessStudio) {
   const htmlPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'studio', 'studio-harness.html');
@@ -94,6 +100,43 @@ export function criarManipuladorRotasHarnessStudio(deps: DependenciasRotasHarnes
       const grafo = GrafoCustomizadoSchema.parse(body['grafo']);
       const salvo = repoGrafo.salvar(grafo, motivo);
       responderJson(res, 200, { ok: true, ...salvo });
+      return true;
+    }
+
+    if (metodo === 'GET' && url.pathname === '/api/harness/bateria/cenarios') {
+      responderJson(res, 200, { ok: true, cenarios: CENARIOS.map(c => ({ id: c.id, titulo: c.titulo, turnos: c.turnos.length })) });
+      return true;
+    }
+
+    if (metodo === 'GET' && url.pathname === '/api/harness/bateria/resultado') {
+      responderJson(res, 200, { ok: true, ...estadoBateria });
+      return true;
+    }
+
+    if (metodo === 'POST' && url.pathname === '/api/harness/bateria/planner') {
+      if (estadoBateria.rodando) {
+        responderJson(res, 409, { ok: false, erro: 'Bateria já em execução.' });
+        return true;
+      }
+      const body = await lerBodyJson(req);
+      const ids = Array.isArray(body['cenarios']) ? (body['cenarios'] as unknown[]).map(String) : [];
+      estadoBateria = { rodando: true, iniciado_em: new Date().toISOString(), resultados: [] };
+      void rodarBateriaPlanner(
+        {
+          modelo: deps.depsFluxo.modelo,
+          plannerMd: deps.depsFluxo.prompts.plannerMd,
+          modeloNome: deps.depsFluxo.modeloPlannerExecutor ?? 'nvidia/nemotron-3-ultra-550b-a55b',
+          checkpointer: deps.checkpointer
+        },
+        ids
+      )
+        .then(resultados => {
+          estadoBateria = { rodando: false, iniciado_em: estadoBateria.iniciado_em, finalizado_em: new Date().toISOString(), resultados };
+        })
+        .catch(erro => {
+          estadoBateria = { rodando: false, iniciado_em: estadoBateria.iniciado_em, erro: String(erro), resultados: [] };
+        });
+      responderJson(res, 202, { ok: true, iniciado: true, consulte: '/api/harness/bateria/resultado' });
       return true;
     }
 

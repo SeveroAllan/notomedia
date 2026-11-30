@@ -553,7 +553,7 @@ describe('executar-harness-fluxo', () => {
           workflow_spec: { subtarefa_id: string };
           resultados_dependencias: unknown[];
         };
-        if (corpo.workflow_spec.subtarefa_id === 'sub-c') {
+        if (corpo.workflow_spec.subtarefa_id.endsWith('sub-c')) {
           depsRecebidasPorC = corpo.resultados_dependencias;
         }
         emVoo--;
@@ -603,10 +603,123 @@ describe('executar-harness-fluxo', () => {
     assert.ok(maxEmVoo >= 2, `esperava concorrência >= 2, veio ${maxEmVoo}`);
     // sub-c só valida depois de sub-a (sequência por dependência)
     assert.ok(
-      ordemValidacao.indexOf('sub-c') > ordemValidacao.indexOf('sub-a'),
+      ordemValidacao.indexOf('t1-sub-c') > ordemValidacao.indexOf('t1-sub-a'),
       `ordem inesperada: ${ordemValidacao.join(',')}`
     );
     // sub-c recebeu o resultado validado de sub-a no contexto
-    assert.equal((depsRecebidasPorC as { subtarefa_id: string }[])[0]?.subtarefa_id, 'sub-a');
+    assert.equal((depsRecebidasPorC as { subtarefa_id: string }[])[0]?.subtarefa_id, 't1-sub-a');
+  });
+
+  it('turno novo depende de trabalho em andamento de outro turno da mesma conversa (sem fila serial)', async () => {
+    const inicios: Record<string, number> = {};
+    const fins: Record<string, number> = {};
+    let depsDeX: unknown[] = [];
+    let estadoVistoNoTurno2: unknown = null;
+    const sub = (id: string, deps: string[]) => ({
+      id,
+      titulo: id,
+      papel: 'p',
+      objetivo: `obj ${id}`,
+      permissoes: ['ler'],
+      tools_solicitadas: [],
+      resultado_esperado: 'r',
+      rubrica: [{ id: 'R1', criterio: 'c', obrigatorio: true, evidencia_exigida: 'texto_calculado', como_verificar: 'v' }],
+      depende_de: deps,
+      max_tentativas: 1
+    });
+    const plano = (texto: string, subs: ReturnType<typeof sub>[]) => ({
+      analise_pedido: 'a',
+      estrategia: 'e',
+      exige_confirmacao_humana: false,
+      atribuicoes: [
+        {
+          id: 'atr',
+          mensagens_referentes: [texto],
+          tipo: 'demanda_servico_com_acao',
+          destino: 'subagente',
+          orientacao_natural: 'o',
+          subtarefa_id: subs[0]!.id
+        }
+      ],
+      subtarefas: subs
+    });
+    const modelo: PortaModeloJson = {
+      async gerarJson(req) {
+        if (req.systemPrompt === 'planner md') {
+          const corpo = JSON.parse(req.userPrompt) as { pedido_consolidado: string; estado_trabalho: unknown };
+          if (corpo.pedido_consolidado === 'primeiro') {
+            return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse(plano('primeiro', [sub('sub-a', [])])) };
+          }
+          estadoVistoNoTurno2 = corpo.estado_trabalho;
+          return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse(plano('segundo', [sub('sub-x', ['t1-sub-a'])])) };
+        }
+        if (req.systemPrompt === 'validador md') {
+          const corpo = JSON.parse(req.userPrompt) as { entrega_subagente: { subtarefa_id: string } };
+          return {
+            tokensEntrada: 1,
+            tokensSaida: 1,
+            dados: req.schema.parse({
+              subtarefa_id: corpo.entrega_subagente.subtarefa_id,
+              confianca: 'alta',
+              avaliacao_rubrica: [{ rubric_id: 'R1', passou: true, valido_na_fonte: true, motivo: 'ok' }],
+              itens_aprovados_ids: [],
+              rubrics_aprovadas_ids: ['R1'],
+              lacunas: [],
+              instrucao_follow_up: null
+            })
+          };
+        }
+        if (req.systemPrompt === 'sintetizador md') {
+          return {
+            tokensEntrada: 1,
+            tokensSaida: 1,
+            dados: req.schema.parse({ mensagem_whatsapp: 'ok', aguardando_confirmacao_hitl: false, idempotency_key: 'k' })
+          };
+        }
+        const corpo = JSON.parse(req.userPrompt) as { workflow_spec: { subtarefa_id: string }; resultados_dependencias: unknown[] };
+        const id = corpo.workflow_spec.subtarefa_id;
+        inicios[id] = Date.now();
+        if (id === 't1-sub-a') await new Promise(r => setTimeout(r, 120));
+        if (id === 't2-sub-x') depsDeX = corpo.resultados_dependencias;
+        fins[id] = Date.now();
+        return {
+          tokensEntrada: 1,
+          tokensSaida: 1,
+          dados: req.schema.parse({
+            subtarefa_id: id,
+            tentativa_atual: 1,
+            status: 'concluido',
+            resumo_execucao: `Feito ${id}`,
+            achados: [],
+            evidencias: [],
+            autochecagem_rubrica: [{ rubric_id: 'R1', atendido: true }]
+          })
+        };
+      }
+    };
+    const checkpointer = new CheckpointerHarness();
+    const base = { thread_id: 'th-par', tenant_id: 'clinica-1', remetente_whatsapp: '5511999990000' };
+    const deps = { modelo, checkpointer, fontes: criarFontesDominioEmMemoria(), prompts: PROMPTS_TESTE };
+    const turno = (texto: string, id: string) => ({
+      ...base,
+      mensagens_acumuladas: [{ message_id: id, timestamp: '2026-11-28T20:00:00Z', texto, tipo: 'texto' as const }],
+      texto_consolidado: texto
+    });
+    const p1 = executarHarnessFluxo(turno('primeiro', 'm1'), deps);
+    await new Promise(r => setTimeout(r, 40));
+    const p2 = executarHarnessFluxo(turno('segundo', 'm2'), deps);
+    const [r1, r2] = await Promise.all([p1, p2]);
+
+    assert.equal(r1.ok, true);
+    assert.equal(r2.ok, true);
+    // turno 2 viu o trabalho do turno 1 em andamento no estado do Planner
+    const emAndamento = (estadoVistoNoTurno2 as { em_andamento: { subtarefa_id: string }[] }).em_andamento;
+    assert.equal(emAndamento[0]?.subtarefa_id, 't1-sub-a');
+    // e esperou o resultado dele antes de iniciar (dependência entre turnos)
+    assert.ok(inicios['t2-sub-x']! >= fins['t1-sub-a']!, 'sub-x iniciou antes de sub-a terminar');
+    assert.equal((depsDeX as { subtarefa_id: string }[])[0]?.subtarefa_id, 't1-sub-a');
+    // fila não é serial: o turno 2 começou o planner enquanto o 1 ainda rodava
+    const estado = checkpointer.obterEstadoTrabalho('th-par');
+    assert.equal(estado.finalizado.length, 2);
   });
 });

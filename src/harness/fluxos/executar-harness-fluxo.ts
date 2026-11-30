@@ -169,9 +169,10 @@ export async function executarHarnessFluxo(
   }
   const estadoConta = checkpointer.obterOuCriar(threadId).estado_conta;
 
-  const trabalhoEmAndamento = checkpointer.obterTrabalho(threadId);
+  const estadoTrabalho = checkpointer.obterEstadoTrabalho(threadId);
+  checkpointer.registrarMensagemMemoria(threadId, 'contratante', turno.texto_consolidado);
   const montarPromptPlanner = (baloesFaltantes: string[]) =>
-    montarPromptPlannerJson({ turno, estadoConta, memoriaRecente, trabalhoEmAndamento, baloesFaltantes });
+    montarPromptPlannerJson({ turno, estadoConta, memoriaRecente, estadoTrabalho, baloesFaltantes });
 
   const tPlanner = Date.now();
   let respPlanner = await modelo.gerarJson({
@@ -234,6 +235,22 @@ export async function executarHarnessFluxo(
     dados_estruturados: planner as unknown as Record<string, unknown>
   });
 
+  // Ids únicos na conversa: várias rodadas (e turnos em paralelo) coexistem.
+  const prefixoTurno = `t${checkpointer.proximoTurno(threadId)}`;
+  const renomear = new Map<string, string>(planner.subtarefas.map(sub => [sub.id, `${prefixoTurno}-${sub.id}`]));
+  planner = {
+    ...planner,
+    subtarefas: planner.subtarefas.map(sub => ({
+      ...sub,
+      id: renomear.get(sub.id)!,
+      depende_de: (sub.depende_de ?? []).map(d => renomear.get(d) ?? d)
+    })),
+    atribuicoes: (planner.atribuicoes ?? []).map(a => ({
+      ...a,
+      subtarefa_id: a.subtarefa_id ? (renomear.get(a.subtarefa_id) ?? a.subtarefa_id) : a.subtarefa_id
+    }))
+  };
+  const resolvedores = new Map<string, (r: unknown) => void>();
   checkpointer.registrarTrabalho(
     threadId,
     planner.subtarefas.map(sub => ({
@@ -245,6 +262,13 @@ export async function executarHarnessFluxo(
       resumo_resultado: null
     }))
   );
+  for (const sub of planner.subtarefas) {
+    checkpointer.registrarPromessaTrabalho(
+      threadId,
+      sub.id,
+      new Promise<unknown>(res => resolvedores.set(sub.id, res))
+    );
+  }
 
   const baseIdempotency = `${threadId}:${turno.mensagens_acumuladas.at(-1)?.message_id ?? Date.now()}`;
   if (!respostaDireta && atribuicoesImediatas.length > 0) {
@@ -427,43 +451,70 @@ export async function executarHarnessFluxo(
    * declarada pelo Planner (sequencial defensivo).
    */
   const resultadosPorSubtarefa = new Map<string, ResultadoSubtarefa>();
+  const concluir = (resultado: ResultadoSubtarefa): void => {
+    resultadosPorSubtarefa.set(resultado.subtarefaId, resultado);
+    checkpointer.marcarTrabalho(threadId, [resultado.subtarefaId], 'concluida', {
+      [resultado.subtarefaId]: `${resultado.aprovado ? 'Aprovado' : 'Reprovado'}: ${resultado.resumo}`.slice(0, 500)
+    });
+    resolvedores.get(resultado.subtarefaId)?.(resultado);
+  };
   if (!respostaDireta) {
-    const idsConhecidos = new Set(planner.subtarefas.map(s => s.id));
-    const pendentes = new Map<string, SubtarefaPlanejada>(
-      planner.subtarefas.map(s => [
-        s.id,
-        { ...s, depende_de: (s.depende_de ?? []).filter(d => idsConhecidos.has(d) && d !== s.id) }
-      ])
-    );
+    try {
+      const idsConhecidos = new Set(planner.subtarefas.map(s => s.id));
+      // Dependências de trabalho de OUTROS turnos da mesma conversa (em paralelo):
+      // espera a promessa e entrega o resultado como insumo.
+      const externasPorSub = new Map<string, string[]>(
+        planner.subtarefas.map(s => [
+          s.id,
+          (s.depende_de ?? []).filter(d => !idsConhecidos.has(d) && Boolean(checkpointer.obterPromessaTrabalho(threadId, d)))
+        ])
+      );
+      const executarComExternas = async (s: SubtarefaPlanejada, internas: ResultadoSubtarefa[]) => {
+        const externas = (
+          await Promise.all(
+            (externasPorSub.get(s.id) ?? []).map(d => checkpointer.obterPromessaTrabalho(threadId, d))
+          )
+        ).filter((r): r is ResultadoSubtarefa => Boolean(r));
+        return executarSubtarefa(s, [...externas, ...internas]);
+      };
+      const pendentes = new Map<string, SubtarefaPlanejada>(
+        planner.subtarefas.map(s => [
+          s.id,
+          { ...s, depende_de: (s.depende_de ?? []).filter(d => idsConhecidos.has(d) && d !== s.id) }
+        ])
+      );
 
-    while (pendentes.size > 0) {
-      const prontas = [...pendentes.values()].filter(s =>
-        (s.depende_de ?? []).every(d => resultadosPorSubtarefa.has(d))
-      );
-      if (prontas.length === 0) {
-        // Ciclo de dependências: roda o restante na ordem declarada.
-        for (const restante of pendentes.values()) {
-          const depsResolvidas = (restante.depende_de ?? [])
-            .map(d => resultadosPorSubtarefa.get(d))
-            .filter((r): r is ResultadoSubtarefa => Boolean(r));
-          const resultado = await executarSubtarefa(restante, depsResolvidas);
-          resultadosPorSubtarefa.set(restante.id, resultado);
-          pendentes.delete(restante.id);
+      while (pendentes.size > 0) {
+        const prontas = [...pendentes.values()].filter(s =>
+          (s.depende_de ?? []).every(d => resultadosPorSubtarefa.has(d))
+        );
+        if (prontas.length === 0) {
+          // Ciclo de dependências: roda o restante na ordem declarada.
+          for (const restante of pendentes.values()) {
+            const depsResolvidas = (restante.depende_de ?? [])
+              .map(d => resultadosPorSubtarefa.get(d))
+              .filter((r): r is ResultadoSubtarefa => Boolean(r));
+            concluir(await executarComExternas(restante, depsResolvidas));
+            pendentes.delete(restante.id);
+          }
+          break;
         }
-        break;
+        const resultadosOnda = await Promise.all(
+          prontas.map(s => {
+            const depsResolvidas = (s.depende_de ?? [])
+              .map(d => resultadosPorSubtarefa.get(d))
+              .filter((r): r is ResultadoSubtarefa => Boolean(r));
+            return executarComExternas(s, depsResolvidas);
+          })
+        );
+        for (const resultado of resultadosOnda) {
+          concluir(resultado);
+          pendentes.delete(resultado.subtarefaId);
+        }
       }
-      const resultadosOnda = await Promise.all(
-        prontas.map(s => {
-          const depsResolvidas = (s.depende_de ?? [])
-            .map(d => resultadosPorSubtarefa.get(d))
-            .filter((r): r is ResultadoSubtarefa => Boolean(r));
-          return executarSubtarefa(s, depsResolvidas);
-        })
-      );
-      for (const resultado of resultadosOnda) {
-        resultadosPorSubtarefa.set(resultado.subtarefaId, resultado);
-        pendentes.delete(resultado.subtarefaId);
-      }
+    } finally {
+      // Nunca deixa outro turno esperando para sempre por trabalho que falhou.
+      for (const res of resolvedores.values()) res(undefined);
     }
   }
 
@@ -530,8 +581,7 @@ export async function executarHarnessFluxo(
     });
   }
 
-  checkpointer.concluirTrabalho(threadId, planner.subtarefas.map(sub => sub.id));
-  checkpointer.registrarMensagemMemoria(threadId, 'contratante', turno.texto_consolidado);
+  checkpointer.marcarTrabalho(threadId, planner.subtarefas.map(sub => sub.id), 'finalizada');
   checkpointer.registrarMensagemMemoria(threadId, 'noto', respostaFinal.mensagem_whatsapp);
 
   checkpointer.atualizarVisual(threadId, {

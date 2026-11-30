@@ -29,7 +29,7 @@ export interface TrabalhoThread {
   readonly titulo: string;
   readonly objetivo: string;
   readonly permissoes: readonly string[];
-  readonly status: 'em_execucao' | 'concluida';
+  readonly status: 'em_execucao' | 'concluida' | 'finalizada';
   readonly resumo_resultado: string | null;
 }
 
@@ -85,22 +85,58 @@ export class CheckpointerHarness {
     return estado.memoria_recente.slice(-limite);
   }
 
-  obterTrabalho(threadId: string): TrabalhoThread[] {
-    return [...this.obterOuCriar(threadId).trabalho].slice(-12);
+  private readonly promessasTrabalho = new Map<string, Promise<unknown>>();
+  private readonly contadorTurnos = new Map<string, number>();
+
+  proximoTurno(threadId: string): number {
+    const n = (this.contadorTurnos.get(threadId) ?? 0) + 1;
+    this.contadorTurnos.set(threadId, n);
+    return n;
+  }
+
+  registrarPromessaTrabalho(threadId: string, subtarefaId: string, promessa: Promise<unknown>): void {
+    this.promessasTrabalho.set(`${threadId}|${subtarefaId}`, promessa);
+  }
+
+  obterPromessaTrabalho(threadId: string, subtarefaId: string): Promise<unknown> | undefined {
+    return this.promessasTrabalho.get(`${threadId}|${subtarefaId}`);
+  }
+
+  /** Estado completo do trabalho da conversa, agrupado para o Planner. */
+  obterEstadoTrabalho(threadId: string): {
+    em_andamento: Array<Record<string, unknown>>;
+    concluido_aguardando_resposta: Array<Record<string, unknown>>;
+    finalizado: Array<Record<string, unknown>>;
+  } {
+    const itens = this.obterOuCriar(threadId).trabalho;
+    const proj = (t: TrabalhoThread) => ({
+      subtarefa_id: t.subtarefa_id,
+      titulo: t.titulo,
+      objetivo: t.objetivo,
+      permissoes: t.permissoes,
+      resumo_resultado: t.resumo_resultado
+    });
+    return {
+      em_andamento: itens.filter(t => t.status === 'em_execucao').map(proj),
+      concluido_aguardando_resposta: itens.filter(t => t.status === 'concluida').map(proj),
+      finalizado: itens.filter(t => t.status === 'finalizada').slice(-8).map(proj)
+    };
   }
 
   registrarTrabalho(threadId: string, itens: TrabalhoThread[]): void {
     const estado = this.obterOuCriar(threadId);
     estado.trabalho.push(...itens);
+    this.emitir(threadId, estado);
   }
 
-  concluirTrabalho(threadId: string, ids: readonly string[], resumoPorId: Record<string, string> = {}): void {
+  marcarTrabalho(threadId: string, ids: readonly string[], status: 'concluida' | 'finalizada', resumoPorId: Record<string, string> = {}): void {
     const estado = this.obterOuCriar(threadId);
     estado.trabalho = estado.trabalho.map(t =>
-      ids.includes(t.subtarefa_id) && t.status === 'em_execucao'
-        ? { ...t, status: 'concluida' as const, resumo_resultado: resumoPorId[t.subtarefa_id] ?? null }
+      ids.includes(t.subtarefa_id)
+        ? { ...t, status, resumo_resultado: resumoPorId[t.subtarefa_id] ?? t.resumo_resultado }
         : t
     );
+    this.emitir(threadId, estado);
   }
 
   registrarMensagemMemoria(threadId: string, papel: 'contratante' | 'noto', texto: string): void {

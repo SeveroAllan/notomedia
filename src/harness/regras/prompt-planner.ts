@@ -9,7 +9,7 @@ export interface EntradaPromptPlanner {
   readonly turno: TurnoEntrada;
   readonly estadoConta: unknown;
   readonly memoriaRecente: unknown;
-  readonly trabalhoEmAndamento: unknown;
+  readonly estadoTrabalho: unknown;
   readonly baloesFaltantes?: readonly string[];
   readonly agoraIso?: string;
 }
@@ -28,7 +28,7 @@ export function montarPromptPlannerJson(e: EntradaPromptPlanner): string {
       }
     ],
     memoria_recente: e.memoriaRecente,
-    trabalho_em_andamento: e.trabalhoEmAndamento,
+    estado_trabalho: e.estadoTrabalho,
     pedido_consolidado: e.turno.texto_consolidado,
     ...(faltantes.length > 0
       ? {
