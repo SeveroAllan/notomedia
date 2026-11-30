@@ -11,6 +11,7 @@ import {
   MODELO_NVIDIA_ULTRA,
   URL_BASE_NVIDIA_NIM
 } from '../regras/harness-config.js';
+import { registrarTelemetria } from './telemetria-harness.js';
 import { extrairJsonLimpoResposta } from '../regras/harness-schemas.js';
 
 export interface RequisicaoModeloJson<T> {
@@ -47,11 +48,6 @@ function calcularBackoffComJitterMs(tentativa: number): number {
   const base = 400 * Math.pow(2, tentativa - 1);
   const jitter = Math.floor(Math.random() * 250);
   return base + jitter;
-}
-
-/** Telemetria por chamada (tempo, tokens, 429). Ligada com HARNESS_LOG_LATENCIA=1; uma linha JSON no stdout. */
-function registrarChamada(dados: Record<string, unknown>): void {
-  if (process.env['HARNESS_LOG_LATENCIA'] === '1') console.log(`[nvidia] ${JSON.stringify(dados)}`);
 }
 
 export function criarClienteNvidiaUltra(cfg: ConfigClienteNvidia): PortaModeloJson {
@@ -129,7 +125,7 @@ export function criarClienteNvidiaUltra(cfg: ConfigClienteNvidia): PortaModeloJs
           const texto = json.choices?.[0]?.message?.content ?? '';
           const bruto = extrairJsonLimpoResposta(texto);
           const dados = req.schema.parse(bruto);
-          registrarChamada({
+          registrarTelemetria('nvidia', {
             modelo: req.modelo,
             maximo: raciocinioMaximo,
             total_s: (Date.now() - inicioMs) / 1000,

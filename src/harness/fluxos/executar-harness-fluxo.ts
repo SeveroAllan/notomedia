@@ -13,6 +13,7 @@
 
 import { montarContextoContaParaSintetizador, montarContextoUsuarioParaPlanner } from '../regras/contexto-usuario.js';
 import { feedbackParaPrompt, planejarComValidacao } from '../regras/validador-plano.js';
+import { registrarTelemetria } from '../io/telemetria-harness.js';
 import { sinalizarInicioResposta } from '../io/sinais-resposta.js';
 import { montarPromptPlannerJson } from '../regras/prompt-planner.js';
 import {
@@ -180,6 +181,7 @@ export async function executarHarnessFluxo(
       return PlannerDecisaoSchema.parse(r.dados);
     }
   });
+  registrarTelemetria('planner', { tentativas: planejado.tentativas, plano_seguro: planejado.plano_seguro, erros_por_tentativa: planejado.errosPorTentativa, duracao_s: (Date.now() - tPlanner) / 1000 });
   let planner = planejado.plano;
 
   // Silêncio total até aqui. O plano pronto é a transição para o sintetizador: lido, reação e digitando.
