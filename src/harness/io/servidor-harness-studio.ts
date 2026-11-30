@@ -38,7 +38,7 @@ export async function iniciarServidorHarnessStudio(porta = Number(process.env['H
 
   const chaveUltra = process.env['NVIDIA_API_KEY_ULTRA'] || process.env['NVIDIA_API_KEY'] || '';
   const chaveSecundaria = process.env['NVIDIA_API_KEY'] || chaveUltra;
-  const checkpointer = new CheckpointerHarness();
+  const checkpointer = new CheckpointerHarness('.dev-local-dados/studio-checkpoint.json');
   const instanciaPadrao =
     process.env['HARNESS_EVOLUTION_INSTANCE'] ||
     process.env['EVOLUTION_OFFICIAL_INSTANCE_NAME'] ||

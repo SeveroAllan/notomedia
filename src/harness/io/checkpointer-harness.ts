@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 /**
  * Checkpointer e barramento de eventos em tempo real para o Studio. Persiste
  * snapshots por `thread_id`, histórico sequencial de decisões no painel
@@ -73,6 +75,25 @@ export class CheckpointerHarness {
   private readonly threads = new Map<string, EstadoThreadStudio>();
   private readonly emitter = new EventEmitter();
 
+  constructor(private readonly arquivo?: string) {
+    if (arquivo && fs.existsSync(arquivo)) {
+      const estados = JSON.parse(fs.readFileSync(arquivo, 'utf8')) as EstadoThreadStudio[];
+      for (const estado of estados) {
+        // Promessas não sobrevivem ao processo. Trabalho interrompido não é conclusão.
+        if (estado.trabalho.some(t => t.status !== 'finalizada')) {
+          estado.memoria_recente.push({ papel: 'noto', texto: 'O trabalho foi interrompido pelo reinício, sem confirmação de conclusão. É preciso verificar antes de retomar.', timestamp: new Date().toISOString() });
+          estado.trabalho = estado.trabalho.filter(t => t.status === 'finalizada');
+        }
+        this.threads.set(estado.thread_id, estado);
+      }
+    }
+  }
+  private salvar(): void {
+    if (!this.arquivo) return;
+    fs.mkdirSync(path.dirname(this.arquivo), { recursive: true });
+    fs.writeFileSync(this.arquivo + '.tmp', JSON.stringify([...this.threads.values()]), { mode: 0o600 });
+    fs.renameSync(this.arquivo + '.tmp', this.arquivo);
+  }
   obterOuCriar(threadId: string): EstadoThreadStudio {
     const existente = this.threads.get(threadId);
     if (existente) return existente;
@@ -205,6 +226,7 @@ export class CheckpointerHarness {
     if (estado.memoria_recente.length > 20) {
       estado.memoria_recente.splice(0, estado.memoria_recente.length - 20);
     }
+    this.salvar();
   }
 
   listarThreads(): Array<{ thread_id: string; atualizado_em: string; total_etapas: number; pendentes_hitl: number }> {
@@ -263,6 +285,7 @@ export class CheckpointerHarness {
 
   private emitir(threadId: string, estado: EstadoThreadStudio): void {
     (estado as { atualizado_em: string }).atualizado_em = new Date().toISOString();
+    this.salvar();
     this.emitter.emit(`thread:${threadId}`, estado);
   }
 }

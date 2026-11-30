@@ -4,7 +4,7 @@
  */
 
 import type { MensagemMemoriaRecente } from '../io/checkpointer-harness.js';
-import { ehPreambuloCurto } from './preambulo.js';
+import { temSaudacao } from './conversa-natural.js';
 
 export const JANELA_SAUDACAO_REPETIDA_MS = 15 * 60 * 1000;
 
@@ -14,11 +14,11 @@ export function saudacaoJaRespondida(params: {
   agora: Date;
   janelaMs?: number;
 }): boolean {
-  if (!ehPreambuloCurto(params.textoTurno)) return false;
+  if (!temSaudacao(params.textoTurno)) return false;
   const janela = params.janelaMs ?? JANELA_SAUDACAO_REPETIDA_MS;
   const idxResposta = params.memoria.findLastIndex(
     m => m.papel === 'noto' && params.agora.getTime() - Date.parse(m.timestamp) <= janela
   );
   if (idxResposta < 0) return false;
-  return params.memoria.slice(0, idxResposta).some(m => m.papel === 'contratante' && ehPreambuloCurto(m.texto));
+  return params.memoria.slice(0, idxResposta).some(m => m.papel === 'contratante' && temSaudacao(m.texto));
 }

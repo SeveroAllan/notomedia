@@ -1,3 +1,4 @@
+import { ajustarAbertura } from '../regras/conversa-natural.js';
 import type { PortaConexaoHarness, ResultadoConexaoHarness } from '../io/conexao-whatsapp-harness.js';
 import { modoConexaoSolicitado } from '../regras/intencao-conexao.js';
 import { TOOLS_EXECUTAVEIS_HARNESS } from '../regras/capacidades-runtime.js';
@@ -339,6 +340,7 @@ export async function executarHarnessFluxo(
       }),
       schema: RespostaFinalSchema
     });
+    respAck.dados.mensagem_whatsapp = ajustarAbertura({ texto: respAck.dados.mensagem_whatsapp, pedido: turno.texto_consolidado, memoria: checkpointer.obterOuCriar(threadId).memoria_recente });
     if (deps.canalEvolution) {
       await deps.canalEvolution.enviarTexto({
         telefone: turno.remetente_whatsapp,
@@ -631,7 +633,8 @@ export async function executarHarnessFluxo(
     }),
     schema: RespostaFinalSchema
   });
-  const respostaFinal = respSint.dados;
+  const respostaFinal = { ...respSint.dados, mensagem_whatsapp: ajustarAbertura({ texto: respSint.dados.mensagem_whatsapp,
+    pedido: turno.texto_consolidado, memoria: checkpointer.obterOuCriar(threadId).memoria_recente }) };
 
   if (deps.canalEvolution) {
     if (conexaoWhatsapp?.status === 'codigo' && conexaoWhatsapp.codigo) {
