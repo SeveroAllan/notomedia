@@ -66,6 +66,19 @@ export const CENARIOS: readonly Cenario[] = [
     }]
   },
   {
+    id: 'c21-quero-contratar',
+    titulo: 'Quero contratar: classifica como contratacao, responde direto, sem subtarefa',
+    turnos: [{
+      baloes: ['Oi, quero contratar o Noto'],
+      verificar: p => {
+        const f: string[] = [];
+        if (p.classificacao_assunto !== 'contratacao') f.push(`classificação ${p.classificacao_assunto}, esperava contratacao`);
+        if (p.subtarefas.length !== 0) f.push(`virou ${p.subtarefas.length} subtarefa(s)`);
+        return f;
+      }
+    }]
+  },
+  {
     id: 'c18-saudacao-sozinha',
     titulo: 'Saudação sozinha: responder_direto, sem subtarefa',
     turnos: [{

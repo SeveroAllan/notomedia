@@ -151,6 +151,17 @@ export class CheckpointerHarness {
   }
 
   /** Trabalho ainda sem resposta final ao contratante (em execução ou concluído e não entregue). */
+  private readonly contaAguardandoConfirmacao = new Set<string>();
+
+  aguardandoConfirmacaoConta(threadId: string): boolean {
+    return this.contaAguardandoConfirmacao.has(threadId);
+  }
+
+  definirAguardandoConfirmacaoConta(threadId: string, aguardando: boolean): void {
+    if (aguardando) this.contaAguardandoConfirmacao.add(threadId);
+    else this.contaAguardandoConfirmacao.delete(threadId);
+  }
+
   private readonly recebidasNaoLidas = new Map<string, MensagemRecebidaRef[]>();
 
   registrarRecebida(threadId: string, ref: MensagemRecebidaRef): void {

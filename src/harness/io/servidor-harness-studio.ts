@@ -20,6 +20,7 @@ import { criarClienteNvidiaUltra } from './cliente-nvidia-ultra.js';
 import { criarAdaptadorEvolutionDocker } from './adaptador-evolution-docker.js';
 import { criarBufferBaloesWhatsapp } from './buffer-baloes-whatsapp.js';
 import { carregarPromptsHarness } from './carregar-prompts-harness.js';
+import { criarContaEmMemoria } from './porta-conta-harness.js';
 import { criarFontesDominioEmMemoria } from './repositorio-historico-wpp.js';
 import { criarManipuladorRotasHarnessStudio } from './rotas-harness-studio.js';
 import { executarHarnessFluxo } from '../fluxos/executar-harness-fluxo.js';
@@ -69,6 +70,7 @@ export async function iniciarServidorHarnessStudio(porta = Number(process.env['H
   const depsFluxo = {
     modelo,
     fontes,
+    contaHarness: criarContaEmMemoria(),
     prompts,
     opcoesGuardrails: { telefonesAllowlist },
     modeloPlannerExecutor: MODELO_NVIDIA_ULTRA,

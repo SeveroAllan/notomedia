@@ -16,6 +16,8 @@ import { montarContextoContaParaSintetizador, montarContextoUsuarioParaPlanner }
 import { feedbackParaPrompt, planejarComValidacao } from '../regras/validador-plano.js';
 import { registrarTelemetria } from '../io/telemetria-harness.js';
 import { sinalizarInicioResposta, unirMensagens } from '../io/sinais-resposta.js';
+import type { PortaContaHarness } from '../io/porta-conta-harness.js';
+import { decidirAcaoConta, ehAfirmacao } from '../regras/confirmacao-conta.js';
 import { skillOnboardingSeNecessaria } from '../regras/skill-onboarding.js';
 import { escolherReacao } from '../regras/reacao-mensagem.js';
 import { saudacaoJaRespondida } from '../regras/saudacao-repetida.js';
@@ -72,6 +74,7 @@ export interface DependenciasExecutarHarness {
   readonly prompts: PromptsHarness;
   readonly canalEvolution?: PortaCanalEvolution;
   readonly cacheWpp?: RepositorioHistoricoWppCache;
+  readonly contaHarness?: PortaContaHarness;
   readonly opcoesGuardrails?: OpcoesGuardrailEntrada;
   readonly whatsappWebConectadoPadrao?: boolean;
   readonly modeloPlannerExecutor?: string;
@@ -103,6 +106,38 @@ function extrairAlvoContato(texto: string, subtarefa: SubtarefaPlanejada): strin
   // Sem nome identificável, retorna vazio: a coleta simplesmente não abre
   // conversa nenhuma. Nunca inventar um contato padrão.
   return matchNome?.[1] ?? '';
+}
+
+/** Cria a conta só depois de perguntar e o contratante confirmar; o modelo só recebe o resultado. */
+export async function resolverContaContratante(p: {
+  deps: DependenciasExecutarHarness;
+  threadId: string;
+  turno: TurnoEntrada;
+  classificacao: PlannerDecisao['classificacao_assunto'];
+}): Promise<'perguntar_confirmacao' | 'criada' | null> {
+  const { deps, threadId, turno } = p;
+  if (!deps.contaHarness) return null;
+  const existente = await deps.contaHarness.buscarPorTelefone(turno.remetente_whatsapp);
+  const acao = decidirAcaoConta({
+    classificacao: p.classificacao,
+    textoTurno: turno.texto_consolidado,
+    contaExiste: existente !== null,
+    aguardandoConfirmacao: deps.checkpointer.aguardandoConfirmacaoConta(threadId)
+  });
+  if (acao === 'perguntar_confirmacao') {
+    deps.checkpointer.definirAguardandoConfirmacaoConta(threadId, true);
+    return 'perguntar_confirmacao';
+  }
+  if (acao === 'criar') {
+    await deps.contaHarness.criarContaParaContratante({ telefone: turno.remetente_whatsapp });
+    deps.checkpointer.definirAguardandoConfirmacaoConta(threadId, false);
+    return 'criada';
+  }
+  // qualquer outra resposta cancela a pergunta pendente
+  if (deps.checkpointer.aguardandoConfirmacaoConta(threadId) && !ehAfirmacao(turno.texto_consolidado) && p.classificacao !== 'contratacao') {
+    deps.checkpointer.definirAguardandoConfirmacaoConta(threadId, false);
+  }
+  return null;
 }
 
 export async function executarHarnessFluxo(
@@ -201,6 +236,8 @@ export async function executarHarnessFluxo(
     mensagens: unirMensagens(refsTurno, checkpointer.retirarRecebidasNaoLidas(threadId)),
     reacao: emojiReacao && refsTurno.at(-1) ? { mensagem: refsTurno.at(-1)!, emoji: emojiReacao } : null
   });
+
+  const resultadoConta = await resolverContaContratante({ deps, threadId, turno, classificacao: planner.classificacao_assunto });
 
   const respostaDireta = planner.modo_execucao === 'responder_direto' || planner.subtarefas.length === 0;
   const atribuicoesImediatas = (planner.atribuicoes ?? []).filter(a => a.destino === 'sintetizador_imediato');
@@ -548,6 +585,7 @@ export async function executarHarnessFluxo(
       pedido_original: turno.texto_consolidado,
       pendencias_sem_satisfacao: pendenciasSemSatisfacao,
       saudacao_ja_respondida: saudacaoRepetida,
+      conta_contratante: resultadoConta,
       skill_onboarding: skillOnboardingSeNecessaria({ classificacao: planner.classificacao_assunto, conta: contextoConta, skillMd: prompts.skillOnboardingMd }),
       memoria_recente: memoriaRecente,
       contexto_conta: contextoConta,

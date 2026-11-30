@@ -85,6 +85,7 @@ export const PlannerDecisaoSchema = z.object({
       'fiscal_operacional',
       'onboarding_conexao_wpp',
       'saudacao_ou_confirmacao',
+      'contratacao',
       'fora_de_escopo_pessoal'
     ])
     .default('fiscal_operacional'),
