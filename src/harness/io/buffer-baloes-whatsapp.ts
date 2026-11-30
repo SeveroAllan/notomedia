@@ -19,6 +19,7 @@ export interface BalaoRecebido {
   readonly tenantId: string;
   readonly remetenteWhatsapp: string;
   readonly messageId: string;
+  readonly remoteJid?: string;
   readonly timestamp: string;
   readonly texto: string;
   readonly tipo?: 'texto' | 'audio_transcrito' | 'imagem';
@@ -110,6 +111,7 @@ export function criarBufferBaloesWhatsapp(
       remetente_whatsapp: lote.remetenteWhatsapp,
       mensagens_acumuladas: ordenadas.map(m => ({
         message_id: m.messageId,
+        remote_jid: m.remoteJid,
         timestamp: m.timestamp,
         texto: m.texto,
         tipo: m.tipo ?? 'texto'

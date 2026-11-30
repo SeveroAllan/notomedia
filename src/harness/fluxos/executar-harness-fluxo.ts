@@ -186,7 +186,7 @@ export async function executarHarnessFluxo(
   await sinalizarInicioResposta({
     canal: deps.canalEvolution,
     telefone: turno.remetente_whatsapp,
-    messageIds: turno.mensagens_acumuladas.map(m => m.message_id)
+    mensagens: turno.mensagens_acumuladas.map(m => ({ id: m.message_id, remoteJid: m.remote_jid }))
   });
 
   const respostaDireta = planner.modo_execucao === 'responder_direto' || planner.subtarefas.length === 0;

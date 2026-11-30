@@ -18,13 +18,19 @@ export interface InstanciaAbertaEvolution {
   readonly profileName: string | null;
 }
 
+/** Mensagem recebida do contratante; `remoteJid` real do webhook (pode ser @lid), com o telefone como alternativa. */
+export interface MensagemRecebidaRef {
+  readonly id: string;
+  readonly remoteJid?: string;
+}
+
 export interface PortaCanalEvolution {
   /** "Digitando" por `duracaoMs`. Melhor esforço. */
   sinalizarDigitando?(params: { telefone: string; duracaoMs: number }): Promise<void>;
   /** Reage à mensagem recebida do contratante. Melhor esforço. */
-  reagir?(params: { telefone: string; messageId: string; emoji: string }): Promise<void>;
+  reagir?(params: { telefone: string; mensagem: MensagemRecebidaRef; emoji: string }): Promise<void>;
   /** Marca como lido as mensagens recebidas do contratante. Melhor esforço. */
-  marcarComoLido?(params: { telefone: string; messageIds: string[] }): Promise<void>;
+  marcarComoLido?(params: { telefone: string; mensagens: MensagemRecebidaRef[] }): Promise<void>;
   enviarTexto(params: {
     telefone: string;
     texto: string;
@@ -78,7 +84,7 @@ export function extrairBalaoWebhookEvolution(body: unknown, tenantIdPadrao = 'lo
 
   const tsSec = Number(data['messageTimestamp'] || 0);
   const timestamp = tsSec > 0 ? new Date(tsSec * 1000).toISOString() : new Date().toISOString();
-  return { tenantId: tenantIdPadrao, remetenteWhatsapp: telefone, messageId, timestamp, texto, tipo: 'texto' };
+  return { tenantId: tenantIdPadrao, remetenteWhatsapp: telefone, messageId, remoteJid: String(key['remoteJid'] || '') || undefined, timestamp, texto, tipo: 'texto' };
 }
 
 export function extrairPresencaWebhookEvolution(
@@ -195,18 +201,17 @@ export function criarAdaptadorEvolutionDocker(cfg: ConfigEvolutionDocker = {}): 
       await postarEvolution(`/chat/sendPresence/${encodeURIComponent(instancia)}`, { number: telefone, presence: 'composing', delay: duracaoMs });
     },
 
-    async reagir({ telefone, messageId, emoji }) {
+    async reagir({ telefone, mensagem, emoji }) {
       await postarEvolution(`/message/sendReaction/${encodeURIComponent(instancia)}`, {
-        key: { remoteJid: `${telefone}@s.whatsapp.net`, fromMe: false, id: messageId },
+        key: { remoteJid: mensagem.remoteJid || `${telefone}@s.whatsapp.net`, fromMe: false, id: mensagem.id },
         reaction: emoji
       });
     },
 
-    async marcarComoLido({ telefone, messageIds }) {
-      if (messageIds.length === 0) return;
-      const remoteJid = `${telefone}@s.whatsapp.net`;
+    async marcarComoLido({ telefone, mensagens }) {
+      if (mensagens.length === 0) return;
       await postarEvolution(`/chat/markMessageAsRead/${encodeURIComponent(instancia)}`, {
-        readMessages: messageIds.map(id => ({ remoteJid, fromMe: false, id }))
+        readMessages: mensagens.map(m => ({ remoteJid: m.remoteJid || `${telefone}@s.whatsapp.net`, fromMe: false, id: m.id }))
       });
     },
 

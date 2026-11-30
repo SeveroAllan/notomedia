@@ -19,7 +19,9 @@ export const MensagemAcumuladaSchema = z.object({
   message_id: z.string().min(1),
   timestamp: z.string().min(1),
   texto: z.string(),
-  tipo: z.enum(['texto', 'audio_transcrito', 'imagem']).default('texto')
+  tipo: z.enum(['texto', 'audio_transcrito', 'imagem']).default('texto'),
+  /** JID real do chat no WhatsApp (pode ser @lid). Usado para lido e reação. */
+  remote_jid: z.string().optional()
 });
 
 export const TurnoEntradaSchema = z.object({
