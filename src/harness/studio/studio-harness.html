@@ -119,8 +119,27 @@
       min-height: 0;
     }
     @media (max-width: 720px) {
-      main { grid-template-columns: 1fr; grid-template-rows: 48% 52%; }
+      main { grid-template-columns: 1fr; grid-template-rows: minmax(240px, 42%) 1fr; }
       .graph-pane { border-right: 0; border-bottom: 1px solid var(--line); }
+
+      /* Toque: alvos maiores e textos legíveis sem zoom */
+      header { padding: 8px 10px; gap: 8px; }
+      header .controls { width: 100%; }
+      button, select { min-height: 36px; }
+      input, select, textarea { font-size: 16px; }
+      .graph-toolbar { flex-wrap: wrap; row-gap: 6px; }
+      .graph-hint { display: none; }
+
+      /* Barra de execução empilhada e sempre visível */
+      .prompt-bar { flex-direction: column; gap: 6px; }
+      .prompt-bar input { width: 100%; font-size: 16px; }
+      .prompt-bar button { width: 100%; }
+
+      .timeline-controls { flex-wrap: wrap; row-gap: 6px; }
+
+      /* Popups e modais nunca passam da tela */
+      .hover-popup { width: auto; max-width: calc(100vw - 24px); left: 12px !important; right: 12px; }
+      .modal-box { width: calc(100vw - 24px); }
     }
     .graph-pane {
       position: relative;
