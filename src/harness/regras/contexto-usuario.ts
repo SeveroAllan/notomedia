@@ -1,9 +1,9 @@
 /**
  * Contexto do contratante entregue ao Planner. Espelha, de forma resumida e
- * SEM dados sensíveis, o que o app principal (main) já sabe da conta: passos do
+ * sem segredos, o que o app principal (main) já sabe da conta: passos do
  * onboarding (consultarStatusOnboarding), preferências do médico e médicos da
- * conta. Fica de fora: CPF/CNPJ, e-mail, telefone, inscrição municipal, série e
- * número de DPS, chaves e conteúdo de certificado.
+ * conta. Fica de fora: CPF/CNPJ completo (só mascarado), e-mail, telefone,
+ * número do número do DPS, chaves e conteúdo de certificado. Parâmetros fiscais são só leitura.
  */
 
 import { z } from 'zod';
@@ -27,12 +27,17 @@ export const ContextoUsuarioSchema = z.object({
     /** true: pedir CPF faltante direto ao paciente; false: perguntar ao médico no WhatsApp. */
     solicitar_cpf_direto_paciente: z.boolean()
   }),
-  /** Resumo fiscal não sensível. */
+  /** Parâmetros fiscais do cadastro, SOMENTE LEITURA (mesmos campos de perfilFiscal do main; documento já mascarado). */
   perfil_fiscal: z
     .object({
+      razao_social: z.string().nullable(),
+      documento_mascarado: z.string().nullable(),
+      inscricao_municipal_informada: z.boolean(),
       uf: z.string().nullable(),
+      cod_municipio_ibge: z.string().nullable(),
       opcao_simples_nacional: z.enum(['nao_optante', 'mei', 'me_epp']).nullable(),
       aliquota_iss: z.number().nullable(),
+      serie_dps_definida: z.boolean(),
       confirmado_pelo_medico: z.boolean()
     })
     .nullable()
@@ -53,7 +58,20 @@ export function montarContextoUsuarioParaPlanner(c: ContextoUsuario) {
   const pendencias = (Object.keys(ROTULOS_PENDENCIA) as Array<keyof ContextoUsuario['onboarding']>)
     .filter(k => !c.onboarding[k])
     .map(k => ROTULOS_PENDENCIA[k]);
-  return { ...c, pendencias_para_emitir: pendencias };
+  const f = c.perfil_fiscal;
+  const faltantes: string[] = [];
+  if (!f) faltantes.push('todos os parâmetros fiscais');
+  else {
+    if (!f.razao_social) faltantes.push('razão social');
+    if (!f.documento_mascarado) faltantes.push('CPF/CNPJ do prestador');
+    if (!f.inscricao_municipal_informada) faltantes.push('inscrição municipal');
+    if (!f.uf || !f.cod_municipio_ibge) faltantes.push('município/UF de emissão');
+    if (!f.opcao_simples_nacional) faltantes.push('regime (Simples Nacional/MEI)');
+    if (f.aliquota_iss === null) faltantes.push('alíquota de ISS');
+    if (!f.serie_dps_definida) faltantes.push('série do DPS');
+    if (!f.confirmado_pelo_medico) faltantes.push('confirmação dos parâmetros pelo médico');
+  }
+  return { ...c, pendencias_para_emitir: pendencias, dados_fiscais_faltantes: faltantes };
 }
 
 /** Porta: no app real, vem de consultarStatusOnboarding + listarMedicosDaConta do main. */
@@ -75,5 +93,15 @@ export const CONTEXTO_USUARIO_HOMOLOGACAO: ContextoUsuario = {
   },
   liberado_para_emitir: true,
   preferencias: { solicitar_cpf_direto_paciente: false },
-  perfil_fiscal: { uf: 'RS', opcao_simples_nacional: 'me_epp', aliquota_iss: 2, confirmado_pelo_medico: true }
+  perfil_fiscal: {
+    razao_social: 'Clínica Teste Homologação LTDA',
+    documento_mascarado: '**.***.***/0001-**',
+    inscricao_municipal_informada: true,
+    uf: 'RS',
+    cod_municipio_ibge: '4314902',
+    opcao_simples_nacional: 'me_epp',
+    aliquota_iss: 2,
+    serie_dps_definida: true,
+    confirmado_pelo_medico: true
+  }
 };

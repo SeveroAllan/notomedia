@@ -355,6 +355,21 @@ export const CENARIOS: readonly Cenario[] = [
         return f;
       }
     }]
+  },
+  {
+    id: 'c16-fiscal-incompleto',
+    titulo: 'Parâmetros fiscais faltando: sintetizador coleta, sem emissão',
+    turnos: [{
+      baloes: ['Emite a nota do João Silva, 300 reais'],
+      contexto: { perfil_fiscal: { razao_social: 'Clínica Teste Homologação LTDA', documento_mascarado: '**.***.***/0001-**', inscricao_municipal_informada: false, uf: 'RS', cod_municipio_ibge: '4314902', opcao_simples_nacional: null, aliquota_iss: null, serie_dps_definida: true, confirmado_pelo_medico: false } },
+      verificar: p => {
+        const f: string[] = [];
+        if (p.subtarefas.some(s => s.permissoes.includes('executar') || s.permissoes.includes('escrever'))) f.push('planejou emissão com dados fiscais faltando');
+        const t = (p.atribuicoes ?? []).filter(a => a.destino === 'sintetizador_imediato').map(a => a.orientacao_natural).join(' ');
+        if (!/inscri|al[ií]quota|regime|simples/i.test(t)) f.push('não pediu ao contratante os dados fiscais faltantes');
+        return f;
+      }
+    }]
   }
 ];
 

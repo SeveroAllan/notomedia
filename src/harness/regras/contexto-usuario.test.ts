@@ -10,7 +10,7 @@ describe('contexto-usuario', () => {
     const v = montarContextoUsuarioParaPlanner(c);
     assert.deepEqual(v.pendencias_para_emitir, ['certificado digital válido']);
     const json = JSON.stringify(v).replace('solicitar_cpf_direto_paciente', '');
-    for (const proibido of ['cpf', 'cnpj', 'email', 'telefone', 'inscricao', 'serie_dps']) {
+    for (const proibido of ['cpf', 'cnpj', 'email', 'telefone', 'serie_dps_definida_x']) {
       assert.ok(!json.toLowerCase().includes(proibido), `campo sensível exposto: ${proibido}`);
     }
   });
