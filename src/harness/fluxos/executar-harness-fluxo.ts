@@ -244,7 +244,7 @@ export async function executarHarnessFluxo(
   if (conexaoWhatsapp) {
     const orientacao = conexaoWhatsapp.status === 'conectado' ? 'Conexão confirmada pela Evolution. Informe isso de forma curta.'
       : conexaoWhatsapp.status === 'erro' ? conexaoWhatsapp.detalhe!
-      : 'O pareamento está pronto e será entregue pelo sistema em mensagem separada. Ainda aguarda o usuário parear. Não peça nova confirmação e não diga que já conectou.';
+      : deps.canalEvolution ? 'O código ou print está pronto para entrega separada nesta resposta. Oriente a parear em Aparelhos conectados, sem jargão, sem prometer novo envio, sem nova confirmação e sem dizer que já conectou.' : 'Pareamento gerado apenas para teste, sem envio pelo WhatsApp. Informe que não foi enviado, sem prometer envio.';
     planner = { ...planner, classificacao_assunto: 'onboarding_conexao_wpp', modo_execucao: 'responder_direto',
       subtarefas: [], exige_confirmacao_humana: false, orientacao_resposta_direta: orientacao,
       atribuicoes: [{ id: 'atr-pareamento', mensagens_referentes: turno.mensagens_acumuladas.map(m => m.texto),
@@ -641,11 +641,13 @@ export async function executarHarnessFluxo(
       const entrega = await deps.canalEvolution.enviarTexto({ telefone: turno.remetente_whatsapp,
         texto: `Seu código de pareamento é ${conexaoWhatsapp.codigo}. No WhatsApp, abra Aparelhos conectados > Conectar um aparelho > Conectar com número de telefone. Use o código enquanto estiver válido.`, idempotencyKey: `${baseIdempotency}:pareamento-codigo` });
       if (!entrega.ok) throw new Error('Falha ao entregar código de pareamento.');
+      checkpointer.registrarMensagemMemoria(threadId, 'noto', 'Código de pareamento entregue. Ainda aguarda parear em Aparelhos conectados. Conexão não confirmada.');
     }
     if (conexaoWhatsapp?.status === 'qr' && conexaoWhatsapp.printBase64) {
       const entrega = await deps.canalEvolution.enviarMidiaBase64({ telefone: turno.remetente_whatsapp,
         base64: conexaoWhatsapp.printBase64, legenda: 'Escaneie o QR Code para conectar a sessão de teste.', idempotencyKey: `${baseIdempotency}:pareamento-print` });
       if (!entrega.ok) throw new Error('Falha ao entregar print de pareamento.');
+      checkpointer.registrarMensagemMemoria(threadId, 'noto', 'Print do QR Code entregue. Ainda aguarda escanear em Aparelhos conectados. Conexão não confirmada.');
     }
     await deps.canalEvolution.enviarTexto({
       telefone: turno.remetente_whatsapp,
