@@ -75,6 +75,7 @@ import {
   RepositorioHistoricoWppCache,
   type PortaFontesDominioHarness
 } from '../io/repositorio-historico-wpp.js';
+import { montarChecklistCadastro } from '../regras/assuntos-abertos.js';
 
 export interface DependenciasExecutarHarness {
   readonly modelo: PortaModeloJson;
@@ -241,6 +242,9 @@ export async function executarHarnessFluxo(
   };
   const capacidadesTextChat: CapacidadesRuntime = deps.capacidadesRuntime ?? CAPACIDADES_RUNTIME_HARNESS;
   const pendenciasSemSatisfacao = pendenciasSemSatisfacaoHa({ trabalho: checkpointer.obterTrabalhoAberto(threadId), memoria: memoriaRecente, agora: new Date() });
+  const contaContratanteExiste: boolean | 'desconhecido' = deps.contaHarness
+    ? (await deps.contaHarness.buscarPorTelefone(turno.remetente_whatsapp).catch(() => null)) !== null
+    : 'desconhecido';
   const montarContextoComumAtual = (conexao: ResultadoConexaoHarness | null = null) => montarContextoComumHarness({
     turno,
     capacidades: capacidadesTextChat,
@@ -253,6 +257,8 @@ export async function executarHarnessFluxo(
     versaoContexto: checkpointer.versaoContexto(threadId),
     pedidosSemResposta: checkpointer.obterPedidosSemResposta(threadId),
     ofertasPendentes: checkpointer.obterOfertas(threadId),
+    assuntosAbertos: checkpointer.obterAssuntos(threadId),
+    checklistCadastro: montarChecklistCadastro(checkpointer.obterOuCriar(threadId).contexto_usuario, contaContratanteExiste),
     conexaoWhatsapp: conexao ? { status: conexao.status, detalhe: conexao.status === 'erro' ? conexao.detalhe : null } : null
   });
   const contextoComumPlanner = montarContextoComumAtual();
@@ -394,6 +400,7 @@ export async function executarHarnessFluxo(
     reacao: emojiReacao && refsTurno.at(-1) ? { mensagem: refsTurno.at(-1)!, emoji: emojiReacao } : null
   });
 
+  checkpointer.aplicarOperacoesAssuntos(threadId, planner.operacoes_assuntos ?? []);
   const resultadoConta = await resolverContaContratante({ deps, threadId, turno, classificacao: planner.classificacao_assunto, interpretacao });
 
   if (!capacidadesTextChat.fontes_dominio.real_disponivel && planner.classificacao_assunto === 'fiscal_operacional' && planner.subtarefas.length === 0) {

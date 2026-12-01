@@ -53,24 +53,29 @@ const ROTULOS_PENDENCIA: Record<keyof ContextoUsuario['onboarding'], string> = {
   whatsapp_conectado: 'WhatsApp do médico conectado'
 };
 
+/** Dados fiscais do cadastro: o que já consta e o que falta. Fonte única para o Planner e para o checklist de cadastro. */
+export function statusDadosFiscais(c: ContextoUsuario): { coletados: string[]; faltantes: string[] } {
+  const f = c.perfil_fiscal;
+  if (!f) return { coletados: [], faltantes: ['todos os parâmetros fiscais'] };
+  const itens: Array<[string, boolean]> = [
+    ['razão social', Boolean(f.razao_social)],
+    ['CPF/CNPJ do prestador', Boolean(f.documento_mascarado)],
+    ['inscrição municipal', f.inscricao_municipal_informada],
+    ['município/UF de emissão', Boolean(f.uf && f.cod_municipio_ibge)],
+    ['regime (Simples Nacional/MEI)', Boolean(f.opcao_simples_nacional)],
+    ['alíquota de ISS', f.aliquota_iss !== null],
+    ['série do DPS', f.serie_dps_definida],
+    ['confirmação dos parâmetros pelo médico', f.confirmado_pelo_medico]
+  ];
+  return { coletados: itens.filter(i => i[1]).map(i => i[0]), faltantes: itens.filter(i => !i[1]).map(i => i[0]) };
+}
+
 /** Visão para o Planner: contexto + pendências calculadas (sem o Planner ter de deduzir). */
 export function montarContextoUsuarioParaPlanner(c: ContextoUsuario) {
   const pendencias = (Object.keys(ROTULOS_PENDENCIA) as Array<keyof ContextoUsuario['onboarding']>)
     .filter(k => !c.onboarding[k])
     .map(k => ROTULOS_PENDENCIA[k]);
-  const f = c.perfil_fiscal;
-  const faltantes: string[] = [];
-  if (!f) faltantes.push('todos os parâmetros fiscais');
-  else {
-    if (!f.razao_social) faltantes.push('razão social');
-    if (!f.documento_mascarado) faltantes.push('CPF/CNPJ do prestador');
-    if (!f.inscricao_municipal_informada) faltantes.push('inscrição municipal');
-    if (!f.uf || !f.cod_municipio_ibge) faltantes.push('município/UF de emissão');
-    if (!f.opcao_simples_nacional) faltantes.push('regime (Simples Nacional/MEI)');
-    if (f.aliquota_iss === null) faltantes.push('alíquota de ISS');
-    if (!f.serie_dps_definida) faltantes.push('série do DPS');
-    if (!f.confirmado_pelo_medico) faltantes.push('confirmação dos parâmetros pelo médico');
-  }
+  const { faltantes } = statusDadosFiscais(c);
   return { ...c, pendencias_para_emitir: pendencias, dados_fiscais_faltantes: faltantes };
 }
 

@@ -7,6 +7,7 @@
 
 import { z } from 'zod';
 import type { NoHarnessId } from './topologia-harness.js';
+import { OperacaoAssuntoSchema } from './assuntos-abertos.js';
 
 export const NivelPermissaoSchema = z.enum(['ler', 'escrever', 'executar', 'excluir']);
 
@@ -137,6 +138,8 @@ export const PlannerDecisaoSchema = z.object({
   modo_execucao: z.enum(['responder_direto', 'executar_subtarefas']).default('executar_subtarefas'),
   orientacao_resposta_direta: z.string().nullable().optional(),
   entrega_text_chat: EntregaTextChatSchema.default({}),
+  /** Operações propostas sobre assuntos_abertos; o código as aplica de forma determinística. */
+  operacoes_assuntos: z.array(OperacaoAssuntoSchema).default([]),
   estrategia: z.string().min(1),
   exige_confirmacao_humana: BooleanoNvidiaSchema,
   atribuicoes: z.array(BlocoIntencaoSchema).default([]),

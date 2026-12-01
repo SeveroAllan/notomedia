@@ -14,6 +14,7 @@ import { CATALOGO_TOOLS_HARNESS } from './harness-config.js';
 import { montarContextoContaParaTextChat, type ContextoUsuario } from './contexto-usuario.js';
 import type { TurnoEntrada } from './harness-schemas.js';
 import type { EstadoContaThread, EstadoTrabalhoConversa, ItemTrabalhoVisivel, MensagemMemoriaRecente } from '../io/checkpointer-harness.js';
+import type { AssuntoAberto, montarChecklistCadastro } from './assuntos-abertos.js';
 
 export const REGISTRO_SKILLS_HARNESS = [
   {
@@ -66,6 +67,8 @@ export interface EntradaContextoComumHarness {
   readonly ofertasPendentes?: readonly { id: string; acao: string; estado: string; criada_em: string }[];
   readonly pedidosSemResposta?: readonly { id: string; pedido: string; descartado_em: string }[];
   readonly agoraIso?: string;
+  readonly assuntosAbertos?: readonly AssuntoAberto[];
+  readonly checklistCadastro?: ReturnType<typeof montarChecklistCadastro>;
   readonly conexaoWhatsapp?: { status: string; detalhe?: string | null } | null;
 }
 
@@ -163,6 +166,8 @@ export function montarContextoComumHarness(e: EntradaContextoComumHarness) {
     mensagens_em_buffer: e.mensagensEmBuffer,
     pendencias_sem_satisfacao: e.pendenciasSemSatisfacao,
     pedidos_sem_resposta: e.pedidosSemResposta ?? [],
+    assuntos_abertos: (e.assuntosAbertos ?? []).filter(a => a.estado !== 'concluido'),
+    checklist_cadastro: e.checklistCadastro ?? null,
     ofertas_pendentes: (e.ofertasPendentes ?? []).map(o => ({ id: o.id, acao: o.acao, estado: o.estado, criada_em: o.criada_em })),
     conexao_whatsapp: e.conexaoWhatsapp ?? null
   };

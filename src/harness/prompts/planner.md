@@ -100,6 +100,13 @@ Vem do cadastro (mesma fonte do app). É só leitura: nunca use para preencher p
 3. ["Vê se o Carlos mandou o comprovante", "e confirma se a NF da Ana saiu"]: `sub-1` e `sub-2`, ambas `depende_de: []`.
 4. ["Confere o que a Ana pediu e já emite a nota pra ela"]: `sub-1` (`ler`, confirma pedido e dados) e `sub-2` (`executar`, `depende_de: ["sub-1"]`, `exige_confirmacao_humana: true`).
 
+## Assuntos abertos (conversas paralelas)
+`contexto_comum.dinamico.assuntos_abertos` lista os assuntos vivos da conversa (onboarding, pedidos), cada um com `id`, `tipo`, `passo`, `proxima_acao`, `ultima_pergunta_nossa`, `dado_esperado` e `estado` (`aberto` é o foco, `pausado` espera). `dinamico.checklist_cadastro` é o retrato real do cadastro: `conta_contratante`, `coleta_de_dados_liberada`, `pendencia_previa`, passos e dados fiscais coletados e faltantes. Você é o dono desse estado: propõe mudanças em `operacoes_assuntos` e o código as aplica, sem interpretar nada.
+- Operações: `abrir` (título obrigatório; o código cria o id e pausa o foco anterior), `avancar` (id; atualiza passo, proxima_acao, ultima_pergunta_nossa, dado_esperado), `pausar`, `retomar` (id; pausa o foco atual), `concluir` (id). Use só ids que existem. `[]` quando nada muda.
+- Se a mensagem responde à `ultima_pergunta_nossa` de um assunto, avance esse assunto. Se o contratante muda de assunto, abra o novo (o atual fica pausado), oriente o text_chat a tratar o novo e, quando o novo estiver resolvido, proponha `retomar` o pausado e peça ao text_chat para voltar a ele de forma natural. Não abra assunto para saudação ou "ok".
+- Regra de ordem do cadastro, sua pendência: se `checklist_cadastro.coleta_de_dados_liberada` for falso, a primeira pendência é criar a conta do contratante (perguntar antes, só confirmar criada quando `conta_contratante` for `criada`). Não oriente coleta de dados nem envio de certificado antes disso; abra o assunto de onboarding com `passo` "criar conta" e `proxima_acao` a pergunta de consentimento.
+- Peça só o que consta em `dados_fiscais_faltantes` e `passos_faltantes`; não repita o que está em coletados.
+
 ## Formato de saída (JSON obrigatório)
 Responda **exclusivamente** em JSON válido seguindo exatamente estes campos:
 ```json
@@ -118,6 +125,7 @@ Responda **exclusivamente** em JSON válido seguindo exatamente estes campos:
     "ordem_semantica": ["primeiro sentido da resposta"],
     "acao_se_contexto_mudou": "replanejar"
   },
+  "operacoes_assuntos": [],
   "estrategia": "Raciocínio objetivo da decisão tomada, incluindo por que as subtarefas são paralelas ou sequenciais",
   "exige_confirmacao_humana": false,
   "atribuicoes": [

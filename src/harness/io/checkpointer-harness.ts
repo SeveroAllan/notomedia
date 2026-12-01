@@ -13,6 +13,7 @@ import type { EstadoVisualFluxo } from '../regras/construir-estado-studio.js';
 import { construirNosStudio } from '../regras/construir-estado-studio.js';
 import { CONTEXTO_USUARIO_HOMOLOGACAO, type ContextoUsuario } from '../regras/contexto-usuario.js';
 import type { StudioNode, StudioPainelEtapa } from '../regras/harness-schemas.js';
+import { aplicarOperacoesAssuntos, type AssuntoAberto, type OperacaoAssunto, type ResultadoOperacoesAssuntos } from '../regras/assuntos-abertos.js';
 
 export interface InterruptHitlPendente {
   readonly interrupt_id: string;
@@ -75,6 +76,8 @@ export interface PedidoSemResposta {
 export interface EstadoThreadStudio {
   pedidos_sem_resposta?: PedidoSemResposta[];
   ofertas_pendentes?: OfertaPendente[];
+  /** Assuntos paralelos da conversa (onboarding, pedidos), mantidos pelo código a partir das operações do Planner. */
+  assuntos_abertos?: AssuntoAberto[];
   /** Comprovante real: o sistema entregou instruções/código de pareamento neste momento. Só é gravado após envio bem-sucedido. */
   ultimo_pareamento_entregue?: { em: string; status: string };
   readonly thread_id: string;
@@ -275,6 +278,13 @@ export class CheckpointerHarness {
     estado.ofertas_pendentes = [...lista, nova].slice(-10);
     this.salvar();
     return nova;
+  }
+  obterAssuntos(threadId: string): readonly AssuntoAberto[] { return this.threads.get(threadId)?.assuntos_abertos ?? []; }
+  aplicarOperacoesAssuntos(threadId: string, ops: readonly OperacaoAssunto[]): ResultadoOperacoesAssuntos {
+    const estado = this.obterOuCriar(threadId);
+    const r = aplicarOperacoesAssuntos(estado.assuntos_abertos ?? [], ops, new Date().toISOString(), () => `as-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`);
+    if (ops.length > 0) { estado.assuntos_abertos = r.lista; this.salvar(); }
+    return r;
   }
   obterOfertas(threadId: string): readonly OfertaPendente[] { return this.threads.get(threadId)?.ofertas_pendentes ?? []; }
   registrarEntregaPareamento(threadId: string, status: string): void {
