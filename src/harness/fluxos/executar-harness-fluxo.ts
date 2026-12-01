@@ -97,6 +97,8 @@ export interface ResultadoExecutarHarness {
   readonly interrompidoPorContexto?: boolean;
   /** Bloqueio total da porta de saída sem atuação de turno irmão: pede UMA retomada automática (quem chama agenda; turno de retomada não agenda outra). */
   readonly retomadaPorta?: boolean;
+  /** Envio parcial sem cobertura comprovada do pedido: o pedido ficou pendente no checkpoint e nenhuma baixa foi dada. Sem retomada automática. */
+  readonly coberturaIncompleta?: boolean;
   readonly planner?: PlannerDecisao;
   readonly aprovadoNaRubrica?: boolean;
   readonly resposta?: RespostaFinal;
@@ -798,6 +800,7 @@ export async function executarHarnessFluxo(
   let payloadTextChat: Record<string, unknown> = {};
   let pareamentoEntreguePeloSistema = false;
   let retomadaPorta = false;
+  let coberturaIncompleta = false;
   for (let tentativa = 0; ; tentativa += 1) {
   versaoAntesTextChat = versaoEfetiva();
   const contratanteAntes = checkpointer.versaoContratante(threadId);
@@ -884,10 +887,14 @@ export async function executarHarnessFluxo(
     const verificacao = await verificarFalaDeSaida({ ...argsPorta, baloes: respostaFinal.baloes_whatsapp.map(b => b.texto) });
     let reparada = false;
     let motivosDescarte = verificacao.descartados;
+    // Cobertura do pedido: envio parcial não prova que o pedido foi respondido. Só descarte
+    // 'indevido' dispensa resposta; faltante necessário não resolvido mantém o pedido em aberto.
+    let faltaRespostaNecessaria = false;
     if (verificacao.erro) {
       respostaFinal.baloes_whatsapp = [];
       respostaFinal.ofertas_feitas = [];
     } else if (verificacao.descartados.length > 0) {
+      faltaRespostaNecessaria = verificacao.descartados.some(d => d.natureza === 'resposta_necessaria');
       const aprovadosOriginais = verificacao.baloesAprovados.map(i => respostaFinal.baloes_whatsapp[i]);
       try {
         const respReparo = await modelo.gerarJson({
@@ -910,6 +917,10 @@ export async function executarHarnessFluxo(
           respostaFinal.baloes_whatsapp = [...aprovadosOriginais, ...verificacaoReparo.baloesAprovados.map(i => falaReparo.baloes_whatsapp[i])];
           respostaFinal.ofertas_feitas = falaReparo.ofertas_feitas ?? [];
           reparada = true;
+          // Conjunto reparado: cobertura só se nenhum faltante necessário ficou sem reposição aprovada.
+          const faltantesOriginais = verificacao.descartados.some(d => d.natureza === 'resposta_necessaria');
+          const faltantesDoReparo = verificacaoReparo.descartados.some(d => d.natureza === 'resposta_necessaria');
+          faltaRespostaNecessaria = faltantesDoReparo || (faltantesOriginais && verificacaoReparo.baloesAprovados.length === 0);
           // Auditoria completa: descartes da fala original E do reparo (índices do reparo deslocados).
           motivosDescarte = [...verificacao.descartados, ...verificacaoReparo.descartados.map(d => ({ ...d, indice: d.indice + aprovadosOriginais.length }))];
         }
@@ -917,6 +928,15 @@ export async function executarHarnessFluxo(
         // Reparo falhou: ficam só os aprovados originais; ofertas podem ter morrido com os balões descartados.
         respostaFinal.baloes_whatsapp = aprovadosOriginais;
         respostaFinal.ofertas_feitas = [];
+      }
+    }
+    if (respostaFinal.baloes_whatsapp.length > 0 && faltaRespostaNecessaria) {
+      // Envio parcial sem cobertura comprovada: o que sai é entregue, mas o pedido segue pendente
+      // (durável no checkpoint, visível ao planner do próximo turno). Sem retomada automática:
+      // repetir agora reenviaria o que já foi dito. Turno irmão que falou já respondeu: sem pendência fantasma.
+      if (versaoEfetiva() === versaoInicioTurno) {
+        checkpointer.registrarPedidoSemResposta(threadId, turno.mensagens_acumuladas.at(-1)?.message_id ?? `${threadId}:${versaoEfetiva()}`, turno.texto_consolidado);
+        coberturaIncompleta = true;
       }
     }
     if (respostaFinal.baloes_whatsapp.length === 0) {
@@ -945,6 +965,7 @@ export async function executarHarnessFluxo(
         reparada,
         baloes_enviados: respostaFinal.baloes_whatsapp.length,
         retomada_porta_agendada: retomadaPorta,
+        cobertura_incompleta_pedido_pendente: coberturaIncompleta,
         erro: verificacao.erro ?? null
       }
     });
@@ -1006,7 +1027,8 @@ export async function executarHarnessFluxo(
   checkpointer.marcarTrabalho(threadId, planner.subtarefas.map(sub => sub.id), 'finalizada');
   for (const balao of respostaFinal.baloes_whatsapp) registrarFalaPropria(balao.texto);
   // Baixa só do que o planner declarou tratado e que existe; envio parcial/falho lança antes e preserva tudo.
-  checkpointer.baixarPedidosSemResposta(threadId, planner.entrega_text_chat.pedidos_tratados ?? []);
+  // Sem cobertura comprovada (envio parcial com faltante necessário), não dá baixa: preserva pendências.
+  if (!coberturaIncompleta) checkpointer.baixarPedidosSemResposta(threadId, planner.entrega_text_chat.pedidos_tratados ?? []);
   // Oferta só fica pendente se o planner a previu e a fala entregue realmente a fez.
   // Ação executada neste turno não vira oferta: oferecer e executar a mesma ação num turno são contraditórios.
   const acoesPrevistas = new Set((planner.entrega_text_chat.ofertas ?? []).map(o => o.acao));
@@ -1039,6 +1061,7 @@ export async function executarHarnessFluxo(
     ok: true,
     aguardandoHitl: exigeHitl,
     retomadaPorta: retomadaPorta || undefined,
+    coberturaIncompleta: coberturaIncompleta || undefined,
     planner,
     aprovadoNaRubrica: aprovadoGeral,
     resposta: respostaFinal

@@ -25,7 +25,7 @@ const turno = (id: string) => ({
 const PLANNER = {
   analise_pedido: 'x', classificacao_assunto: 'saudacao_ou_confirmacao', modo_execucao: 'responder_direto', orientacao_resposta_direta: 'curto',
   interpretacao: { conexao: 'nenhuma' },
-  entrega_text_chat: { fatos_autorizados: ['x'], ordem_semantica: ['a'], ofertas: [{ acao: 'conectar_whatsapp_web' }] },
+  entrega_text_chat: { fatos_autorizados: ['x'], ordem_semantica: ['a'], ofertas: [{ acao: 'conectar_whatsapp_web' }], pedidos_tratados: ['old'] },
   estrategia: 's', exige_confirmacao_humana: false, subtarefas: []
 };
 
@@ -78,7 +78,7 @@ describe('porta de saída no fluxo', () => {
     const m: PortaModeloJson = { async gerarJson(req) {
       if (req.systemPrompt === 'planner md') return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse(PLANNER) };
       if (req.systemPrompt === PORTA_SAIDA_PROMPT) {
-        return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ decisoes: ['enviar', 'descartar'], motivos: ['ok', 'oferta fora do contrato'] }) };
+        return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ decisoes: ['enviar', 'descartar'], motivos: ['ok', 'oferta fora do contrato'], naturezas: ['enviar', 'indevido'] }) };
       }
       if (JSON.parse(req.userPrompt).feedback_porta_saida) throw new Error('text_chat indisponível');
       return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({
@@ -211,5 +211,62 @@ describe('porta de saída no fluxo', () => {
     const ck3 = new CheckpointerHarness(arq);
     assert.equal(ck3.listarRetomadasPortaPendentes().length, 0);
     assert.equal(ck3.obterPedidosSemResposta('th-porta').length, 1); // pedido segue durável
+  });
+
+  describe('cobertura do pedido em envio parcial', () => {
+    const modeloReparoFalha = (naturezas: string[]): PortaModeloJson => ({ async gerarJson(req) {
+      if (req.systemPrompt === 'planner md') return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse(PLANNER) };
+      if (req.systemPrompt === PORTA_SAIDA_PROMPT) return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ decisoes: ['enviar', 'descartar'], motivos: ['ok', 'x'], naturezas }) };
+      if (JSON.parse(req.userPrompt).feedback_porta_saida) throw new Error('text_chat indisponível');
+      return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ baloes_whatsapp: [{ texto: 'a', papel: 'contexto' }, { texto: 'b', papel: 'contexto' }], aguardando_confirmacao_hitl: false, idempotency_key: 'k', ofertas_feitas: [] }) };
+    } });
+    const comPendenciaAntiga = () => { const ck = new CheckpointerHarness(); ck.registrarPedidoSemResposta('th-porta', 'old', 'pedido antigo'); return ck; };
+
+    it('reparo falho com resposta necessária descartada: pedido atual e antigo ficam pendentes, sem retomada automática', async () => {
+      const ck = comPendenciaAntiga();
+      const { enviadas, res } = await rodar(ck, 'c1', modeloReparoFalha(['enviar', 'resposta_necessaria']));
+      assert.deepEqual(enviadas, ['a']);
+      assert.deepEqual(ck.obterPedidosSemResposta('th-porta').map(p => p.id).sort(), ['c1', 'old']);
+      assert.equal(res.coberturaIncompleta, true);
+      assert.equal(res.retomadaPorta, undefined);
+      assert.equal(ck.obterOuCriar('th-porta').etapas.find(e => e.node_id === 'porta_saida')?.dados_estruturados?.cobertura_incompleta_pedido_pendente, true);
+    });
+
+    it('descarte parcial só de trecho indevido: nada pendente e a baixa do pedido tratado acontece', async () => {
+      const ck = comPendenciaAntiga();
+      const { enviadas, res } = await rodar(ck, 'c2', modeloReparoFalha(['enviar', 'indevido']));
+      assert.deepEqual(enviadas, ['a']);
+      assert.equal(ck.obterPedidosSemResposta('th-porta').length, 0);
+      assert.equal(res.coberturaIncompleta, undefined);
+    });
+
+    it('natureza ausente é tratada como resposta necessária (cobertura não comprovada, sem baixa)', async () => {
+      const ck = comPendenciaAntiga();
+      const { res } = await rodar(ck, 'c3', modeloReparoFalha([]));
+      assert.equal(res.coberturaIncompleta, true);
+      assert.ok(ck.obterPedidosSemResposta('th-porta').some(p => p.id === 'old'));
+    });
+
+    it('conjunto reparado e aprovado cobre o pedido: sem pendência e com baixa', async () => {
+      const ck = comPendenciaAntiga();
+      const m = modeloBase((req, n) => n === 1
+        ? { dados: { decisoes: ['enviar', 'descartar'], motivos: ['ok', 'x'], naturezas: ['enviar', 'resposta_necessaria'] } }
+        : { dados: { decisoes: ['enviar'], motivos: ['ok'], naturezas: ['enviar'] } });
+      const { enviadas, res } = await rodar(ck, 'c4', m);
+      assert.deepEqual(enviadas, ['a', 'reparado']);
+      assert.equal(ck.obterPedidosSemResposta('th-porta').length, 0);
+      assert.equal(res.coberturaIncompleta, undefined);
+    });
+
+    it('reparo que ainda deixa resposta necessária descartada: pedido pendente, sem baixa', async () => {
+      const ck = comPendenciaAntiga();
+      const m = modeloBase((req, n) => n === 1
+        ? { dados: { decisoes: ['enviar', 'descartar'], motivos: ['ok', 'x'], naturezas: ['enviar', 'resposta_necessaria'] } }
+        : { dados: { decisoes: ['descartar'], motivos: ['x'], naturezas: ['resposta_necessaria'] } });
+      const { enviadas, res } = await rodar(ck, 'c5', m);
+      assert.deepEqual(enviadas, ['a']);
+      assert.equal(res.coberturaIncompleta, true);
+      assert.deepEqual(ck.obterPedidosSemResposta('th-porta').map(p => p.id).sort(), ['c5', 'old']);
+    });
   });
 });

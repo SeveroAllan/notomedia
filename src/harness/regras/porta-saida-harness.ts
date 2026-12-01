@@ -24,15 +24,19 @@ Descarte um balão quando ele, pelo sentido:
 
 Mantenha o balão quando ele responde à mensagem atual com base autorizada, sem repetir sem necessidade. Cópia exata de valores_para_copiar é permitida e esperada quando o contrato os traz. Quando a mensagem atual só reconhece algo ou sinaliza disponibilidade, um acuso curto está certo; balão que reabre assunto velho sem chamado não está.
 
-Responda apenas o JSON pedido: decisoes é um array de strings 'enviar'/'descartar' com EXATAMENTE um item por balão, na mesma ordem dos balões recebidos; motivos é um array de strings na mesma ordem (motivo curto do descarte; string vazia quando enviar).`;
+Responda apenas o JSON pedido: decisoes é um array de strings 'enviar'/'descartar' com EXATAMENTE um item por balão, na mesma ordem dos balões recebidos; motivos é um array de strings na mesma ordem (motivo curto do descarte; string vazia quando enviar). naturezas é um array na mesma ordem: para cada balão descartado, 'indevido' quando o trecho NÃO devia ser dito (invenção, repetição, oferta fora de contrato) e a mensagem do usuário segue respondida sem ele; 'resposta_necessaria' quando o balão carregava algo que o usuário precisava receber para ter o pedido respondido (a resposta, o resultado, a pergunta do contrato) e o descarte deixa essa parte sem resposta. Para balão enviado use 'enviar'. Na dúvida sobre se o pedido continua respondido, use 'resposta_necessaria'.`;
 
 export const PortaSaidaSaidaSchema = z.object({
   /** Uma decisão por balão, na mesma ordem do snapshot. Tamanho precisa ser exato. */
   decisoes: z.array(z.enum(['enviar', 'descartar'])),
-  motivos: z.array(z.string().max(240)).default([])
+  motivos: z.array(z.string().max(240)).default([]),
+  /** Natureza de cada descarte (alinhada por posição). Ausente ou inválida = 'resposta_necessaria' (conservador: sem cobertura comprovada). */
+  naturezas: z.array(z.string().max(40)).default([])
 });
 
-export interface DecisaoPortaSaida { indice: number; decisao: 'enviar' | 'descartar'; motivo: string }
+export type NaturezaDescarte = 'indevido' | 'resposta_necessaria';
+
+export interface DecisaoPortaSaida { indice: number; decisao: 'enviar' | 'descartar'; motivo: string; natureza: NaturezaDescarte }
 export interface ResultadoPortaSaida {
   /** Índices dos balões aprovados, na ordem original. Aplicação é estrutural, por índice. */
   baloesAprovados: number[];
@@ -82,7 +86,11 @@ export async function verificarFalaDeSaida(opts: {
       return { baloesAprovados: [], descartados: [], erro: `Decisões inválidas: ${saida.decisoes.length} decisão(ões) para ${opts.baloes.length} balão(ões).` };
     }
     const descartados = saida.decisoes
-      .map((decisao, indice) => ({ indice, decisao, motivo: saida.motivos[indice] ?? '' }))
+      .map((decisao, indice) => ({
+        indice, decisao, motivo: saida.motivos[indice] ?? '',
+        // Só 'indevido' explícito dispensa resposta; qualquer outra coisa mantém o pedido em aberto.
+        natureza: (saida.naturezas[indice] === 'indevido' ? 'indevido' : 'resposta_necessaria') as NaturezaDescarte
+      }))
       .filter(d => d.decisao === 'descartar');
     const descartar = new Set(descartados.map(d => d.indice));
     return {
