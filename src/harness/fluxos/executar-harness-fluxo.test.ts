@@ -770,13 +770,15 @@ describe('executar-harness-fluxo', () => {
     assert.equal(estado.finalizado.length, 2);
   });
 
-  it('descarta resposta direta se o contexto muda durante o text_chat', async () => {
+  it('descarta resposta direta se o contexto muda durante o text_chat e o próximo planner recebe o pedido pendente', async () => {
     const checkpointer = new CheckpointerHarness();
     const enviadas: string[] = [];
     const entradasTextChat: Array<Record<string, unknown>> = [];
+    const entradasPlanner: string[] = [];
     const modelo: PortaModeloJson = {
       async gerarJson(req) {
         if (req.systemPrompt === 'planner md') {
+          entradasPlanner.push(req.userPrompt);
           return {
             tokensEntrada: 1,
             tokensSaida: 1,
@@ -845,6 +847,13 @@ describe('executar-harness-fluxo', () => {
     assert.equal(enviadas.length, 0);
     const estado = checkpointer.obterOuCriar('th-stale');
     assert.equal(estado.visual.statusPorNo.text_chat, 'interrupted');
+    assert.deepEqual(checkpointer.obterPedidosSemResposta('th-stale').map(p => p.pedido), ['pergunta']);
+    // O turno seguinte (da mensagem nova) recebe o pedido descartado no contexto comum.
+    const deps2 = { modelo, checkpointer: new CheckpointerHarness(), fontes: criarFontesDominioEmMemoria(), prompts: PROMPTS_TESTE };
+    deps2.checkpointer.registrarPedidoSemResposta('th-stale', 'pergunta');
+    await executarHarnessFluxo({ thread_id: 'th-stale', tenant_id: 'clinica-1', remetente_whatsapp: '5551993904763', mensagens_acumuladas: [{ message_id: 'm2', timestamp: '2026-11-28T15:02:00Z', texto: 'mudou o assunto', tipo: 'texto' }], texto_consolidado: 'mudou o assunto' }, deps2).catch(() => undefined);
+    const plano2 = JSON.parse(entradasPlanner.at(-1)!.split('\n')[0]!) as { contexto_comum: { dinamico: { pedidos_sem_resposta: Array<{ pedido: string }> } } };
+    assert.deepEqual(plano2.contexto_comum.dinamico.pedidos_sem_resposta.map(p => p.pedido), ['pergunta']);
     const entrada = entradasTextChat[0]!;
     const comum = entrada.contexto_comum as {
       estavel: { usuario_atual: { remetente_whatsapp: string } };

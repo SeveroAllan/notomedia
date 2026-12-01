@@ -219,6 +219,7 @@ export async function executarHarnessFluxo(
     pendenciasSemSatisfacao,
     mensagensEmBuffer: checkpointer.obterMensagensEmBuffer(threadId),
     versaoContexto: checkpointer.versaoContexto(threadId),
+    pedidosSemResposta: checkpointer.obterPedidosSemResposta(threadId),
     conexaoWhatsapp: conexao ? { status: conexao.status, detalhe: conexao.status === 'erro' ? conexao.detalhe : null } : null
   });
   const contextoComumPlanner = montarContextoComumAtual();
@@ -716,6 +717,7 @@ export async function executarHarnessFluxo(
     const acao = planner.entrega_text_chat.acao_se_contexto_mudou;
     // Nas duas ações a fala é descartada: `descartar_fala` porque só a forma ficou
     // obsoleta; `replanejar` porque a decisão pertence ao próximo planejamento.
+    checkpointer.registrarPedidoSemResposta(threadId, turno.texto_consolidado);
     checkpointer.atualizarVisual(threadId, { statusPorNo: { text_chat: 'interrupted', end: 'interrupted' } });
     checkpointer.registrarEtapa(threadId, {
       turno: 1,

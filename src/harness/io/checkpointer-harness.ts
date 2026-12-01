@@ -245,9 +245,21 @@ export class CheckpointerHarness {
     this.emitir(threadId, estado);
   }
 
+  private readonly pedidosSemResposta = new Map<string, Array<{ pedido: string; descartado_em: string }>>();
+
+  /** Pedido cuja fala foi descartada por mudança de contexto e ainda não foi respondido. Só em memória. */
+  registrarPedidoSemResposta(threadId: string, pedido: string): void {
+    const lista = this.pedidosSemResposta.get(threadId) ?? [];
+    this.pedidosSemResposta.set(threadId, [...lista, { pedido, descartado_em: new Date().toISOString() }].slice(-5));
+  }
+  obterPedidosSemResposta(threadId: string): ReadonlyArray<{ pedido: string; descartado_em: string }> {
+    return this.pedidosSemResposta.get(threadId) ?? [];
+  }
+
   registrarMensagemMemoria(threadId: string, papel: 'contratante' | 'noto', texto: string): void {
     const limpo = texto.trim();
     if (!limpo) return;
+    if (papel === 'noto') this.pedidosSemResposta.delete(threadId);
     const estado = this.obterOuCriar(threadId);
     if (papel === 'contratante') this.versoesContexto.set(threadId, this.versaoContexto(threadId) + 1);
     estado.memoria_recente.push({ papel, texto: limpo, timestamp: new Date().toISOString() });

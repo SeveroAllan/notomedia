@@ -50,6 +50,7 @@ export interface EntradaContextoComumHarness {
   readonly pendenciasSemSatisfacao: readonly unknown[];
   readonly mensagensEmBuffer: readonly { id: string; texto: string }[];
   readonly versaoContexto: number;
+  readonly pedidosSemResposta?: readonly { pedido: string; descartado_em: string }[];
   readonly agoraIso?: string;
   readonly conexaoWhatsapp?: { status: string; detalhe?: string | null } | null;
 }
@@ -122,6 +123,7 @@ export function montarContextoComumHarness(e: EntradaContextoComumHarness) {
     },
     mensagens_em_buffer: e.mensagensEmBuffer,
     pendencias_sem_satisfacao: e.pendenciasSemSatisfacao,
+    pedidos_sem_resposta: e.pedidosSemResposta ?? [],
     conexao_whatsapp: e.conexaoWhatsapp ?? null
   };
   return {

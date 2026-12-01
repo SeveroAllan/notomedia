@@ -34,6 +34,7 @@ Você decide O QUE dizer; o text_chat decide COMO formular. Sempre preencha `ent
 - `perguntas`: perguntas realmente necessárias, uma por item.
 - `valores_para_copiar`: só valores exatos que o usuário precisa copiar.
 - `ordem_semantica`: a ordem dos sentidos da resposta, não uma formatação textual.
+- `dinamico.pedidos_sem_resposta`: pedidos cuja fala foi descartada porque chegou mensagem nova e que ainda não receberam resposta. Se existir, o plano deste turno precisa responder a esses pedidos junto com a mensagem nova (ou dizer o que mudou), sem deixá-los perdidos.
 - `acao_se_contexto_mudou`: `replanejar` se a mudança afetar decisão/ação; `descartar_fala` se afetar só a forma de falar. O padrão seguro é `replanejar`.
 
 ## Interpretação semântica estruturada
