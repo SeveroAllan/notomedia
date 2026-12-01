@@ -62,10 +62,13 @@ export interface EstadoContaThread {
   modo_conexao_preferido: 'qr' | 'codigo' | null;
 }
 
+export interface OfertaPendente { id: string; acao: string; origem: 'planner_text_chat'; estado: 'aberta' | 'aceita' | 'recusada' | 'substituida'; criada_em: string; atualizada_em: string }
+
 export interface PedidoSemResposta { id: string; pedido: string; descartado_em: string }
 
 export interface EstadoThreadStudio {
   pedidos_sem_resposta?: PedidoSemResposta[];
+  ofertas_pendentes?: OfertaPendente[];
   readonly thread_id: string;
   readonly atualizado_em: string;
   visual: EstadoVisualFluxo;
@@ -255,6 +258,23 @@ export class CheckpointerHarness {
     this.emitir(threadId, estado);
   }
 
+  /** Registra oferta realmente entregue; oferta aberta anterior da mesma ação fica substituída. */
+  registrarOferta(threadId: string, acao: string): OfertaPendente {
+    const estado = this.obterOuCriar(threadId);
+    const agora = new Date().toISOString();
+    const lista = (estado.ofertas_pendentes ?? []).map(o => o.acao === acao && o.estado === 'aberta' ? { ...o, estado: 'substituida' as const, atualizada_em: agora } : o);
+    const nova: OfertaPendente = { id: `of-${Date.now().toString(36)}-${lista.length + 1}`, acao, origem: 'planner_text_chat', estado: 'aberta', criada_em: agora, atualizada_em: agora };
+    estado.ofertas_pendentes = [...lista, nova].slice(-10);
+    this.salvar();
+    return nova;
+  }
+  obterOfertas(threadId: string): readonly OfertaPendente[] { return this.threads.get(threadId)?.ofertas_pendentes ?? []; }
+  atualizarOferta(threadId: string, id: string, novo: OfertaPendente['estado']): void {
+    const estado = this.threads.get(threadId);
+    if (!estado?.ofertas_pendentes) return;
+    estado.ofertas_pendentes = estado.ofertas_pendentes.map(o => o.id === id ? { ...o, estado: novo, atualizada_em: new Date().toISOString() } : o);
+    this.salvar();
+  }
   /** Pedido cuja fala foi descartada por mudança de contexto. Persistido no checkpoint; baixa só por ID. */
   registrarPedidoSemResposta(threadId: string, id: string, pedido: string): void {
     const estado = this.obterOuCriar(threadId);

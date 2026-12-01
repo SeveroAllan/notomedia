@@ -234,6 +234,7 @@ export async function executarHarnessFluxo(
     mensagensEmBuffer: checkpointer.obterMensagensEmBuffer(threadId),
     versaoContexto: checkpointer.versaoContexto(threadId),
     pedidosSemResposta: checkpointer.obterPedidosSemResposta(threadId),
+    ofertasPendentes: checkpointer.obterOfertas(threadId),
     conexaoWhatsapp: conexao ? { status: conexao.status, detalhe: conexao.status === 'erro' ? conexao.detalhe : null } : null
   });
   const contextoComumPlanner = montarContextoComumAtual();
@@ -268,14 +269,18 @@ export async function executarHarnessFluxo(
   checkpointer.cancelarTrabalhos(threadId, interpretacao.trabalhos_cancelados_ids);
   const refsValidas = interpretacao.mensagens_confirmacao_ids.length > 0 && interpretacao.mensagens_confirmacao_ids.every(id => turno.mensagens_acumuladas.some(m => m.message_id === id));
   const conexaoConfirmada = ['confirmada_codigo', 'confirmada_qr'].includes(interpretacao.conexao);
-  // Pedido explícito novo de conectar não depende de oferta. Aceite de oferta precisa apontar a fala do Noto
-  // (id) que ainda existe na memória; a validade semântica da oferta no contexto atual é do planner.
-  const ofertaApontada = interpretacao.oferta_ref_id
-    ? checkpointer.obterOuCriar(threadId).memoria_recente.some(m => m.papel === 'noto' && m.id === interpretacao.oferta_ref_id)
-    : false;
-  const conexaoAutorizada = interpretacao.conexao_origem === 'pedido_explicito' || (interpretacao.conexao_origem === 'aceite_de_oferta' && ofertaApontada);
+  // Pedido explícito novo de conectar não depende de oferta. Aceite precisa apontar uma oferta ABERTA registrada
+  // (entregue de fato, com ação e estado); o planner decide semanticamente se ela ainda vale no contexto.
+  const ofertaAberta = interpretacao.oferta_ref_id
+    ? checkpointer.obterOfertas(threadId).find(o => o.id === interpretacao.oferta_ref_id && o.estado === 'aberta' && o.acao === 'conectar_whatsapp_web')
+    : undefined;
+  const conexaoAutorizada = interpretacao.conexao_origem === 'pedido_explicito' || (interpretacao.conexao_origem === 'aceite_de_oferta' && Boolean(ofertaAberta));
+  if (interpretacao.conexao === 'recusada') {
+    for (const o of checkpointer.obterOfertas(threadId)) if (o.estado === 'aberta' && o.acao === 'conectar_whatsapp_web') checkpointer.atualizarOferta(threadId, o.id, 'recusada');
+  }
   const conexaoAmbigua = Boolean(deps.conexaoHarness) && refsValidas && conexaoConfirmada && !conexaoAutorizada;
   if (deps.conexaoHarness && refsValidas && conexaoConfirmada && conexaoAutorizada) {
+    if (ofertaAberta) checkpointer.atualizarOferta(threadId, ofertaAberta.id, 'aceita');
     conexaoWhatsapp = await deps.conexaoHarness.iniciar(turno.remetente_whatsapp, interpretacao.conexao === 'confirmada_qr' ? 'qr' : 'codigo');
     if (conexaoWhatsapp.status === 'conectado') checkpointer.atualizarEstadoConta(threadId, { whatsapp_web_conectado: true });
   }
@@ -292,7 +297,8 @@ export async function executarHarnessFluxo(
         valores_para_copiar: [],
         ordem_semantica: ['informar o resultado atual da conexão'],
         acao_se_contexto_mudou: 'replanejar',
-        pedidos_tratados: []
+        pedidos_tratados: [],
+        ofertas: []
       },
       atribuicoes: [{ id: 'atr-pareamento', mensagens_referentes: turno.mensagens_acumuladas.map(m => m.texto),
         tipo: 'pre_requisito_conta', destino: 'text_chat_imediato', subtarefa_id: null, orientacao_natural: orientacao }] };
@@ -303,7 +309,7 @@ export async function executarHarnessFluxo(
     const orient = 'Não ficou claro se o contratante quer conectar o WhatsApp Web agora. Pergunte uma vez, sem iniciar nada.';
     planner = { ...planner, modo_execucao: 'responder_direto', subtarefas: [], exige_confirmacao_humana: false, orientacao_resposta_direta: orient,
       entrega_text_chat: { fatos_autorizados: [], proibido_afirmar: ['conexão iniciada', 'código enviado'], perguntas: ['Quer que eu gere o código para conectar o WhatsApp Web agora?'],
-        valores_para_copiar: [], ordem_semantica: ['esclarecer se quer conectar agora'], acao_se_contexto_mudou: 'replanejar', pedidos_tratados: [] } };
+        valores_para_copiar: [], ordem_semantica: ['esclarecer se quer conectar agora'], acao_se_contexto_mudou: 'replanejar', pedidos_tratados: [], ofertas: [{ acao: 'conectar_whatsapp_web' }] } };
   }
 
   // Silêncio total até aqui. O plano pronto é a transição para o text_chat: lido, reação e digitando.
@@ -332,7 +338,8 @@ export async function executarHarnessFluxo(
         valores_para_copiar: [],
         ordem_semantica: ['explicar a limitação real antes de redirecionar'],
         acao_se_contexto_mudou: 'replanejar',
-        pedidos_tratados: []
+        pedidos_tratados: [],
+        ofertas: []
       },
       atribuicoes: (planner.atribuicoes ?? []).map(a => a.destino === 'text_chat_imediato' ? { ...a, orientacao_natural: ORIENTACAO_FISCAL_SEM_FONTE_REAL } : a)
     };
@@ -754,7 +761,7 @@ export async function executarHarnessFluxo(
     schema: RespostaFinalSchema
   });
   respostaFinal = pareamentoEntreguePeloSistema
-    ? { baloes_whatsapp: [], aguardando_confirmacao_hitl: false, idempotency_key: idempotencyKey, mensagem_whatsapp: '' } as unknown as ReturnType<typeof RespostaFinalSchema.parse>
+    ? { baloes_whatsapp: [], aguardando_confirmacao_hitl: false, idempotency_key: idempotencyKey, mensagem_whatsapp: '', ofertas_feitas: [] } as unknown as ReturnType<typeof RespostaFinalSchema.parse>
     : RespostaFinalSchema.parse(respSint.dados);
 
   if (versaoEfetiva() === versaoAntesTextChat) break;
@@ -816,6 +823,9 @@ export async function executarHarnessFluxo(
   for (const balao of respostaFinal.baloes_whatsapp) registrarFalaPropria(balao.texto);
   // Baixa só do que o planner declarou tratado e que existe; envio parcial/falho lança antes e preserva tudo.
   checkpointer.baixarPedidosSemResposta(threadId, planner.entrega_text_chat.pedidos_tratados ?? []);
+  // Oferta só fica pendente se o planner a previu e a fala entregue realmente a fez.
+  const acoesPrevistas = new Set((planner.entrega_text_chat.ofertas ?? []).map(o => o.acao));
+  for (const acao of new Set(respostaFinal.ofertas_feitas ?? [])) if (acoesPrevistas.has(acao)) checkpointer.registrarOferta(threadId, acao);
 
   checkpointer.atualizarVisual(threadId, {
     statusPorNo: {

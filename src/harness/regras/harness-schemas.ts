@@ -92,11 +92,15 @@ export const InterpretacaoTurnoSchema = z.object({
   conexao: z.enum(['nenhuma', 'confirmada_codigo', 'confirmada_qr', 'recusada']).default('nenhuma'),
   mensagens_confirmacao_ids: z.array(z.string()).default([]),
   conexao_origem: z.enum(['nenhuma', 'pedido_explicito', 'aceite_de_oferta']).default('nenhuma'),
+  /** Id de uma oferta aberta em contexto_comum.dinamico.ofertas_pendentes que o aceite autoriza. */
   oferta_ref_id: z.string().nullable().default(null),
   resposta_pendente: z.string().nullable().default(null),
   trabalhos_cancelados_ids: z.array(z.string()).default([])
 });
 export type InterpretacaoTurno = z.infer<typeof InterpretacaoTurnoSchema>;
+
+export const ACOES_OFERECIVEIS = ['conectar_whatsapp_web'] as const;
+export const AcaoOferecivelSchema = z.enum(ACOES_OFERECIVEIS);
 
 export const EntregaTextChatSchema = z.object({
   fatos_autorizados: z.array(z.string()).default([]),
@@ -105,7 +109,9 @@ export const EntregaTextChatSchema = z.object({
   valores_para_copiar: z.array(z.string()).default([]),
   ordem_semantica: z.array(z.string()).default([]),
   acao_se_contexto_mudou: z.enum(['descartar_fala', 'replanejar']).default('replanejar'),
-  pedidos_tratados: z.array(z.string()).default([])
+  pedidos_tratados: z.array(z.string()).default([]),
+  /** Ações que a fala pode oferecer e que ficam registradas como oferta pendente se forem de fato entregues. */
+  ofertas: z.array(z.object({ acao: AcaoOferecivelSchema })).default([])
 });
 export type EntregaTextChat = z.infer<typeof EntregaTextChatSchema>;
 
@@ -226,7 +232,9 @@ export const RespostaFinalSchema = z
   .object({
     baloes_whatsapp: z.array(BalaoWhatsappSchema).min(1).max(8),
     aguardando_confirmacao_hitl: BooleanoNvidiaSchema,
-    idempotency_key: z.string().min(1)
+    idempotency_key: z.string().min(1),
+    /** Ações que a fala realmente ofereceu (subconjunto de entrega_text_chat.ofertas). */
+    ofertas_feitas: z.array(AcaoOferecivelSchema).default([])
   })
   .transform(resposta => ({
     ...resposta,

@@ -50,6 +50,7 @@ export interface EntradaContextoComumHarness {
   readonly pendenciasSemSatisfacao: readonly unknown[];
   readonly mensagensEmBuffer: readonly { id: string; texto: string }[];
   readonly versaoContexto: number;
+  readonly ofertasPendentes?: readonly { id: string; acao: string; estado: string; criada_em: string }[];
   readonly pedidosSemResposta?: readonly { id: string; pedido: string; descartado_em: string }[];
   readonly agoraIso?: string;
   readonly conexaoWhatsapp?: { status: string; detalhe?: string | null } | null;
@@ -109,7 +110,8 @@ export function montarContextoComumHarness(e: EntradaContextoComumHarness) {
     tools: registrarTools(),
     skills: REGISTRO_SKILLS_HARNESS,
     // Lista fechada do que pode ser oferecido ao usuário. Vazia = não oferecer nenhuma consulta/ação.
-    ofertas_permitidas: [...CAPACIDADES_RUNTIME_HARNESS.ofertas_ao_usuario]
+    ofertas_permitidas: [...CAPACIDADES_RUNTIME_HARNESS.ofertas_ao_usuario],
+    acoes_oferecer_estruturadas: ['conectar_whatsapp_web']
   };
   const ultimaMensagem = e.turno.mensagens_acumuladas.at(-1) ?? null;
   const dinamico = {
@@ -127,6 +129,7 @@ export function montarContextoComumHarness(e: EntradaContextoComumHarness) {
     mensagens_em_buffer: e.mensagensEmBuffer,
     pendencias_sem_satisfacao: e.pendenciasSemSatisfacao,
     pedidos_sem_resposta: e.pedidosSemResposta ?? [],
+    ofertas_pendentes: (e.ofertasPendentes ?? []).map(o => ({ id: o.id, acao: o.acao, estado: o.estado, criada_em: o.criada_em })),
     conexao_whatsapp: e.conexaoWhatsapp ?? null
   };
   return {

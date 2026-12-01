@@ -1,0 +1,83 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { executarHarnessFluxo } from './executar-harness-fluxo.js';
+import { CheckpointerHarness } from '../io/checkpointer-harness.js';
+import { criarFontesDominioEmMemoria } from '../io/repositorio-historico-wpp.js';
+import type { PortaModeloJson } from '../io/cliente-nvidia-ultra.js';
+import type { PromptsHarness } from '../io/carregar-prompts-harness.js';
+
+const PROMPTS: PromptsHarness = { plannerMd: 'planner md', validadorMd: 'v', text_chatMd: 'text_chat md', skillOnboardingMd: 's', skillTriagemWppMd: 'w' };
+const TEL = '5551993904763';
+
+function modelo(opts: { conexao?: string; origem?: string; ref?: string | null; ofertaPlanner?: boolean; ofertaFala?: boolean; id: string }): PortaModeloJson {
+  return {
+    async gerarJson(req) {
+      if (req.systemPrompt === 'planner md') {
+        return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({
+          analise_pedido: 'x', classificacao_assunto: 'saudacao_ou_confirmacao', modo_execucao: 'responder_direto', orientacao_resposta_direta: 'curto',
+          interpretacao: { conexao: opts.conexao ?? 'nenhuma', conexao_origem: opts.origem ?? 'nenhuma', oferta_ref_id: opts.ref ?? null, mensagens_confirmacao_ids: opts.conexao && opts.conexao !== 'nenhuma' ? [opts.id] : [] },
+          entrega_text_chat: { fatos_autorizados: ['x'], ordem_semantica: ['a'], ofertas: opts.ofertaPlanner ? [{ acao: 'conectar_whatsapp_web' }] : [] },
+          estrategia: 's', exige_confirmacao_humana: false, subtarefas: []
+        }) };
+      }
+      return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ baloes_whatsapp: [{ texto: 'fala', papel: 'contexto' }], aguardando_confirmacao_hitl: false, idempotency_key: 'k', ofertas_feitas: opts.ofertaFala ? ['conectar_whatsapp_web'] : [] }) };
+    }
+  };
+}
+function rodar(ck: CheckpointerHarness, id: string, m: PortaModeloJson) {
+  const iniciados: string[] = []; const falas: string[] = [];
+  const deps: any = { modelo: m, checkpointer: ck, fontes: criarFontesDominioEmMemoria(), prompts: PROMPTS,
+    conexaoHarness: { async iniciar(_t: string, modo: string) { iniciados.push(modo); return { status: 'codigo', codigo: 'ABCDEFGH' }; }, async consultar() { return false; } },
+    canalEvolution: { async enviarTexto(p: any) { falas.push(p.texto); return { ok: true }; }, async enviarMidiaBase64() { return { ok: true }; } } };
+  const p = executarHarnessFluxo({ thread_id: 'th-o', tenant_id: 't', remetente_whatsapp: TEL, mensagens_acumuladas: [{ message_id: id, timestamp: '2026-11-28T15:01:00Z', texto: 'x', tipo: 'texto' }], texto_consolidado: 'x' }, deps);
+  return p.then(() => ({ iniciados, falas }));
+}
+
+describe('ofertas pendentes e aceite de conexão', () => {
+  it('oferta só é registrada se o planner previu e a fala entregue a fez', async () => {
+    const ck = new CheckpointerHarness();
+    await rodar(ck, 'o1', modelo({ id: 'o1', ofertaPlanner: true, ofertaFala: false }));
+    assert.equal(ck.obterOfertas('th-o').length, 0);
+    await rodar(ck, 'o2', modelo({ id: 'o2', ofertaPlanner: false, ofertaFala: true }));
+    assert.equal(ck.obterOfertas('th-o').length, 0);
+    await rodar(ck, 'o3', modelo({ id: 'o3', ofertaPlanner: true, ofertaFala: true }));
+    assert.deepEqual(ck.obterOfertas('th-o').map(o => [o.acao, o.estado]), [['conectar_whatsapp_web', 'aberta']]);
+    await rodar(ck, 'o4', modelo({ id: 'o4', ofertaPlanner: true, ofertaFala: true }));
+    assert.deepEqual(ck.obterOfertas('th-o').map(o => o.estado), ['substituida', 'aberta']);
+  });
+
+  it('aceite sem oferta registrada não inicia pareamento e só esclarece', async () => {
+    const ck = new CheckpointerHarness();
+    const r = await rodar(ck, 'a1', modelo({ id: 'a1', conexao: 'confirmada_codigo', origem: 'aceite_de_oferta', ref: 'of-inexistente' }));
+    assert.deepEqual(r.iniciados, []);
+    assert.equal(r.falas.length, 1);
+  });
+
+  it('aceite apontando oferta aberta inicia e marca aceita; recusa fecha ofertas abertas', async () => {
+    const ck = new CheckpointerHarness();
+    await rodar(ck, 'b1', modelo({ id: 'b1', ofertaPlanner: true, ofertaFala: true }));
+    const id = ck.obterOfertas('th-o')[0]!.id;
+    const r = await rodar(ck, 'b2', modelo({ id: 'b2', conexao: 'confirmada_codigo', origem: 'aceite_de_oferta', ref: id }));
+    assert.deepEqual(r.iniciados, ['codigo']);
+    assert.equal(ck.obterOfertas('th-o')[0]!.estado, 'aceita');
+    const ck2 = new CheckpointerHarness();
+    await rodar(ck2, 'c1', modelo({ id: 'c1', ofertaPlanner: true, ofertaFala: true }));
+    const r2 = await rodar(ck2, 'c2', modelo({ id: 'c2', conexao: 'recusada' }));
+    assert.deepEqual(r2.iniciados, []);
+    assert.equal(ck2.obterOfertas('th-o')[0]!.estado, 'recusada');
+  });
+
+  it('pedido explícito novo inicia sem depender de oferta', async () => {
+    const ck = new CheckpointerHarness();
+    const r = await rodar(ck, 'd1', modelo({ id: 'd1', conexao: 'confirmada_codigo', origem: 'pedido_explicito' }));
+    assert.deepEqual(r.iniciados, ['codigo']);
+  });
+
+  it('oferta persiste no checkpoint após restart', async () => {
+    const fs = await import('node:fs'); const os = await import('node:os'); const path = await import('node:path');
+    const arq = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'of-')), 'c.json');
+    const ck = new CheckpointerHarness(arq);
+    await rodar(ck, 'e1', modelo({ id: 'e1', ofertaPlanner: true, ofertaFala: true }));
+    assert.equal(new CheckpointerHarness(arq).obterOfertas('th-o')[0]!.estado, 'aberta');
+  });
+});
