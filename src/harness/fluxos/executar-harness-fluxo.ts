@@ -916,17 +916,16 @@ export async function executarHarnessFluxo(
     // Cobertura do pedido: envio parcial não prova que o pedido foi respondido. Só descarte
     // 'indevido' dispensa resposta; faltante necessário não resolvido mantém o pedido em aberto.
     let faltaRespostaNecessaria = false;
-    let silencioPorRedundancia = false;
     if (verificacao.erro) {
       respostaFinal.baloes_whatsapp = [];
       respostaFinal.ofertas_feitas = [];
     } else if (verificacao.descartados.length > 0 && verificacao.descartados.every(d => d.natureza === 'redundante')) {
       // Tudo o que foi descartado só repetia o que o usuário já recebeu: nada a reescrever (reescrever
-      // só devolveria a repetição ou inventaria conteúdo). Os aprovados saem; sem aprovados, silêncio
-      // deliberado, sem pedido pendente e sem retomada.
+      // só devolveria a repetição ou inventaria conteúdo). Os aprovados saem. Se não sobrar nenhum,
+      // vale o descarte total: a porta nunca cala sozinha uma fala que o planner mandou dizer
+      // (silêncio é decisão do planner, responder=false); o pedido fica pendente com retomada limitada.
       respostaFinal.baloes_whatsapp = verificacao.baloesAprovados.map(i => respostaFinal.baloes_whatsapp[i]);
       respostaFinal.ofertas_feitas = [];
-      silencioPorRedundancia = respostaFinal.baloes_whatsapp.length === 0;
     } else if (verificacao.descartados.length > 0) {
       faltaRespostaNecessaria = verificacao.descartados.some(d => d.natureza === 'resposta_necessaria');
       const aprovadosOriginais = verificacao.baloesAprovados.map(i => respostaFinal.baloes_whatsapp[i]);
@@ -980,7 +979,7 @@ export async function executarHarnessFluxo(
     if (respostaFinal.baloes_whatsapp.length === 0) {
       // Turno irmão que falou/entregou durante este turno já respondeu: pendência aqui seria fantasma.
       const irmaoAtuou = versaoEfetiva() !== versaoInicioTurno;
-      if (!irmaoAtuou && !silencioPorRedundancia) {
+      if (!irmaoAtuou) {
         const pedidoId = turno.mensagens_acumuladas.at(-1)?.message_id ?? `${threadId}:${versaoEfetiva()}`;
         checkpointer.registrarPedidoSemResposta(threadId, pedidoId, turno.texto_consolidado);
         // Continuidade durável com próximo passo limitado: UMA retomada automática, marcada
@@ -1004,7 +1003,6 @@ export async function executarHarnessFluxo(
         baloes_enviados: respostaFinal.baloes_whatsapp.length,
         retomada_porta_agendada: retomadaPorta,
         cobertura_incompleta_pedido_pendente: coberturaIncompleta,
-        silencio_por_redundancia: silencioPorRedundancia,
         erro: verificacao.erro ?? null
       }
     });

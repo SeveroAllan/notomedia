@@ -120,17 +120,15 @@ describe('porta de saída: veredito redundante e avoid', () => {
     assert.equal(res.coberturaIncompleta, undefined);
   });
 
-  it('tudo redundante: silêncio deliberado, sem pedido pendente e sem retomada', async () => {
+  it('tudo redundante com planner responder=true: NÃO é silêncio; vale o descarte total (pendente + retomada)', async () => {
     const ck = new CheckpointerHarness();
     const c = { textChat: 0, reparos: [] as unknown[] };
     const m = modelo(PLANNER, () => ({ decisoes: ['descartar', 'descartar'], motivos: ['já dito', 'já dito'], naturezas: ['redundante', 'redundante'], ja_dito: ['a', 'b'] }), c);
     const { enviadas, res } = await rodar(ck, 'r2', m);
     assert.deepEqual(enviadas, []);
     assert.equal(c.reparos.length, 0);
-    assert.equal(ck.obterPedidosSemResposta(THREAD).length, 0);
-    assert.equal(res.retomadaPorta, undefined);
-    const etapa = ck.obterOuCriar(THREAD).etapas.find(e => e.node_id === 'porta_saida');
-    assert.equal(etapa?.dados_estruturados?.silencio_por_redundancia, true);
+    assert.equal(ck.obterPedidosSemResposta(THREAD).length, 1);
+    assert.equal(res.retomadaPorta, true);
   });
 
   it('mistura redundante + resposta_necessaria: reescreve com avoid (gist do já dito + balões aprovados)', async () => {
