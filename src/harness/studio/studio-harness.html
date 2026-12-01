@@ -648,6 +648,7 @@
       <select id="threadSelect"></select>
       <label style="font-size:12px;display:flex;align-items:center;gap:4px;" title="Segue sozinho a conversa que receber turno novo"><input type="checkbox" id="seguirRecente" checked> seguir mais recente</label>
       <button id="btnNovoThread">Novo Thread</button>
+      <button id="btnProativo" title="Seguimentos, memória, apagamento e onboarding (só contagens)">Proativo e memória</button>
       <button id="btnTema" title="Alternar tema claro/escuro">🌓 Tema</button>
       <button id="btnRecarregarStudio" style="font-weight:600;border-color:var(--accent);color:var(--accent);" title="Recarregar interface e atualizar dados">↻ Recarregar</button>
     </div>
@@ -695,6 +696,11 @@
   </main>
 
   <div class="hover-popup" id="hoverPopup"></div>
+
+  <aside class="drawer" id="painelProativo" style="z-index:61;">
+    <h3>Proativo e memória <button id="btnFecharProativo" style="float:right;">Fechar</button></h3>
+    <div id="proativoCorpo" style="line-height:1.5;">carregando...</div>
+  </aside>
 
   <aside class="drawer" id="drawer">
     <h3 id="drawerTitulo"></h3>
@@ -1478,6 +1484,27 @@
     } catch (_) {}
     btnTema?.addEventListener('click', alternarTema);
 
+    function linhaP(k, v) { return '<div><span style="color:#92a099;">' + k + '</span> ' + v + '</div>'; }
+    const jp = o => Object.entries(o || {}).map(([k, v]) => k + ' ' + v).join(' · ') || '-';
+    async function carregarProativo() {
+      const p = await fetch('/api/harness/proativo?thread=' + encodeURIComponent(threadAtual)).then(x => x.json());
+      if (p.erro) { document.getElementById('proativoCorpo').textContent = 'Sem dados ainda para este thread.'; return; }
+      const s = p.seguimentos, c = p.config, e = p.envios, o = p.onboarding;
+      document.getElementById('proativoCorpo').innerHTML =
+        '<b>Seguimentos</b>' + linhaP('por estado:', jp(s.por_estado)) + linhaP('natureza:', jp(s.por_natureza)) +
+        linhaP('disparos:', 'secos ' + s.disparados_secos + ' · reais ' + s.disparados_reais) + linhaP('próximo agendado:', s.proximo_agendado || '-') +
+        linhaP('devolvidos ao planner:', s.devolvidos_ao_planner.map(d => d.gatilho + ' (nota ' + (d.nota ?? '-') + ')').join(', ') || '-') +
+        '<br><b>Config (valores de teste)</b>' + linhaP('modo:', c.modo) + linhaP('janela:', c.janela + ' ' + c.fuso) + linhaP('frequência:', c.frequencia_min_minutos + ' min · teto ' + c.max_por_dia + '/dia · parar após ' + c.parar_apos_sem_resposta + ' sem resposta') +
+        linhaP('limiar discricionário:', c.limiar_discricionario) + linhaP('assunto parado após:', c.assunto_parado_horas + ' h') +
+        '<br><b>Envios</b>' + linhaP('total / hoje:', e.total + ' / ' + e.hoje) + linhaP('último:', e.ultimo || '-') + linhaP('sem resposta seguidos:', e.sem_resposta) +
+        '<br><b>Memória da pessoa</b> (só contagem)' + linhaP('total:', p.memoria.total) + linhaP('por tipo:', jp(p.memoria.por_tipo)) +
+        '<br><b>Apagamento</b>' + linhaP('aguardando confirmação:', p.apagamento.pendente ? 'sim' : 'não') + linhaP('apaga em:', p.apagamento.apagar_apos || '-') +
+        '<br><b>Onboarding</b>' + linhaP('WhatsApp Web conectado:', o.whatsapp_web_conectado ? 'sim' : 'não') + linhaP('modo de conexão:', o.modo_conexao_preferido || '-') + linhaP('identidade definida:', o.identidade_definida ? 'sim' : 'não');
+    }
+    let timerProativo = null;
+    document.getElementById('btnProativo').onclick = () => { document.getElementById('painelProativo').classList.add('aberto'); carregarProativo(); timerProativo = setInterval(carregarProativo, 4000); };
+    document.getElementById('btnFecharProativo').onclick = () => { document.getElementById('painelProativo').classList.remove('aberto'); clearInterval(timerProativo); };
+    if (location.hash === '#proativo') document.getElementById('btnProativo').click();
     carregarGrafo();
     atualizarStatusEvolution();
     carregarListaThreads();

@@ -4,6 +4,7 @@
  * e endpoint de webhook ligado ao container Evolution Docker.
  */
 
+import { montarPainelProativo } from '../regras/painel-proativo.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import type http from 'node:http';
@@ -176,6 +177,20 @@ export function criarManipuladorRotasHarnessStudio(deps: DependenciasRotasHarnes
           estadoBateria = { rodando: false, iniciado_em: estadoBateria.iniciado_em, erro: String(erro), resultados: [] };
         });
       responderJson(res, 202, { ok: true, iniciado: true, consulte: '/api/harness/bateria/resultado' });
+      return true;
+    }
+
+    if (metodo === 'GET' && url.pathname === '/api/harness/proativo') {
+      const id = url.searchParams.get('thread') ?? '';
+      const c = deps.checkpointer;
+      if (!c.listarThreads().some(t => t.thread_id === id)) { responderJson(res, 404, { erro: 'thread desconhecida' }); return true; }
+      const est = c.obterOuCriar(id);
+      responderJson(res, 200, montarPainelProativo({
+        thread_id: id, agora: new Date(), seguimentos: c.obterSeguimentos(id), config: c.obterConfigSeguimentos(id), envios: c.obterEnviosSeguimentos(id),
+        semResposta: c.obterSemRespostaSeguimentos(id), memoria: c.obterMemoria(id),
+        apagamento: { pendente: est.apagamento_pendente === true, apagar_apos: est.apagar_apos ?? null },
+        conta: { whatsapp_web_conectado: est.estado_conta.whatsapp_web_conectado, modo_conexao_preferido: est.estado_conta.modo_conexao_preferido, identidade_definida: Boolean(est.identidade_usuario) }
+      }));
       return true;
     }
 
