@@ -37,6 +37,8 @@ export interface ConfigClienteNvidia {
   readonly apiKeyPrincipal: string;
   readonly apiKeySecundaria?: string;
   readonly baseUrl?: string;
+  /** Opcional: modelos '@cf/...' vão ao Cloudflare Workers AI (endpoint OpenAI-compatível). Token só por ambiente/cofre. */
+  readonly cloudflare?: { readonly accountId: string; readonly apiToken: string };
 }
 
 function resolverChavePorModelo(modelo: string, cfg: ConfigClienteNvidia): string {
@@ -52,11 +54,18 @@ function calcularBackoffComJitterMs(tentativa: number): number {
 
 export function criarClienteNvidiaUltra(cfg: ConfigClienteNvidia): PortaModeloJson {
   const baseUrl = (cfg.baseUrl || URL_BASE_NVIDIA_NIM).replace(/\/+$/, '');
-  const endpoint = `${baseUrl}/chat/completions`;
+  const endpointNvidia = `${baseUrl}/chat/completions`;
 
   return {
     async gerarJson<T>(req: RequisicaoModeloJson<T>) {
-      const apiKey = resolverChavePorModelo(req.modelo, cfg);
+      const cf = req.modelo.startsWith('@cf/');
+      if (cf && (!cfg.cloudflare?.accountId || !cfg.cloudflare?.apiToken)) {
+        throw new Error(`Credencial Cloudflare ausente para o modelo ${req.modelo}.`);
+      }
+      const endpoint = cf
+        ? `https://api.cloudflare.com/client/v4/accounts/${cfg.cloudflare!.accountId}/ai/v1/chat/completions`
+        : endpointNvidia;
+      const apiKey = cf ? cfg.cloudflare!.apiToken.trim() : resolverChavePorModelo(req.modelo, cfg);
       if (!apiKey) {
         throw new Error(`Chave NVIDIA ausente para o modelo ${req.modelo}.`);
       }
@@ -90,7 +99,9 @@ export function criarClienteNvidiaUltra(cfg: ConfigClienteNvidia): PortaModeloJs
               temperature: req.temperature ?? 0.2,
               max_tokens: maxTokens,
               response_format: { type: 'json_object' },
-              ...(raciocinioMaximo
+              ...(cf
+                ? { reasoning_effort: raciocinioMaximo ? 'high' : raciocinioAtivo ? 'medium' : 'low' }
+                : raciocinioMaximo
                 ? { reasoning_effort: 'high', reasoning_budget: 32768 }
                 : raciocinioAtivo
                   ? { reasoning_effort: 'medium', reasoning_budget: 4096, chat_template_kwargs: { thinking: true } }

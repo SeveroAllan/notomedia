@@ -61,7 +61,10 @@ export async function iniciarServidorHarnessStudio(porta = Number(process.env['H
   const canalEvolution = obterCanal(instanciaPadrao);
   const modelo = criarClienteNvidiaUltra({
     apiKeyPrincipal: chaveUltra,
-    apiKeySecundaria: chaveSecundaria
+    apiKeySecundaria: chaveSecundaria,
+    ...(process.env['CLOUDFLARE_ACCOUNT_ID'] && process.env['CLOUDFLARE_API_TOKEN']
+      ? { cloudflare: { accountId: process.env['CLOUDFLARE_ACCOUNT_ID'], apiToken: process.env['CLOUDFLARE_API_TOKEN'] } }
+      : {})
   });
   const prompts = carregarPromptsHarness();
   const fontes = criarFontesDominioEmMemoria();
@@ -79,7 +82,8 @@ export async function iniciarServidorHarnessStudio(porta = Number(process.env['H
     prompts,
     opcoesGuardrails: { telefonesAllowlist },
     modeloPlannerExecutor: MODELO_NVIDIA_ULTRA,
-    modeloValidador: MODELO_VALIDADOR_PADRAO,
+    // Padrão inalterado (super-vl). HARNESS_MODELO_VALIDADOR só existe para teste explícito, ex.: @cf/openai/gpt-oss-20b.
+    modeloValidador: process.env['HARNESS_MODELO_VALIDADOR']?.trim() || MODELO_VALIDADOR_PADRAO,
     modeloTextChat: MODELO_TEXT_CHAT_PADRAO
   };
 
