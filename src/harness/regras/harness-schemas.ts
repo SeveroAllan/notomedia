@@ -96,6 +96,16 @@ export const InterpretacaoTurnoSchema = z.object({
 });
 export type InterpretacaoTurno = z.infer<typeof InterpretacaoTurnoSchema>;
 
+export const EntregaTextChatSchema = z.object({
+  fatos_autorizados: z.array(z.string()).default([]),
+  proibido_afirmar: z.array(z.string()).default([]),
+  perguntas: z.array(z.string()).default([]),
+  valores_para_copiar: z.array(z.string()).default([]),
+  ordem_semantica: z.array(z.string()).default([]),
+  acao_se_contexto_mudou: z.enum(['descartar_fala', 'replanejar']).default('replanejar')
+});
+export type EntregaTextChat = z.infer<typeof EntregaTextChatSchema>;
+
 export const PlannerDecisaoSchema = z.object({
   interpretacao: InterpretacaoTurnoSchema.default({}),
   orientacao_text_chat: z.string().nullable().default(null),
@@ -111,6 +121,7 @@ export const PlannerDecisaoSchema = z.object({
     .default('fiscal_operacional'),
   modo_execucao: z.enum(['responder_direto', 'executar_subtarefas']).default('executar_subtarefas'),
   orientacao_resposta_direta: z.string().nullable().optional(),
+  entrega_text_chat: EntregaTextChatSchema.default({}),
   estrategia: z.string().min(1),
   exige_confirmacao_humana: BooleanoNvidiaSchema,
   atribuicoes: z.array(BlocoIntencaoSchema).default([]),

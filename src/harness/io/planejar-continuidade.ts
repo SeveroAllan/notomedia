@@ -2,10 +2,12 @@
 import { z } from 'zod';
 import type { PortaModeloJson } from './cliente-nvidia-ultra.js';
 import { MODELO_NVIDIA_ULTRA } from '../regras/harness-config.js';
+import { EntregaTextChatSchema } from '../regras/harness-schemas.js';
 export const EncaminhamentoTextChatSchema = z.object({
   falar: z.boolean(),
   orientacao_text_chat: z.string(),
   fatos_autorizados: z.array(z.string()),
+  entrega_text_chat: EntregaTextChatSchema.default({}),
   resultados_utilizados_ids: z.array(z.string()),
   motivo_silencio: z.string().nullable()
 });

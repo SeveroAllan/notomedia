@@ -19,6 +19,7 @@ import { validarAncorasNaFonte } from '../regras/validar-ancoras-na-fonte.js';
 
 import { pendenciasSemSatisfacaoHa } from '../regras/pendencias-sem-satisfacao.js';
 import { montarContextoContaParaTextChat, montarContextoUsuarioParaPlanner } from '../regras/contexto-usuario.js';
+import { montarContextoComumHarness } from '../regras/contexto-comum-harness.js';
 import { feedbackParaPrompt, planejarComValidacao } from '../regras/validador-plano.js';
 import { registrarTelemetria } from '../io/telemetria-harness.js';
 import { sinalizarInicioResposta, unirMensagens } from '../io/sinais-resposta.js';
@@ -91,6 +92,7 @@ export interface ResultadoExecutarHarness {
   readonly ok: boolean;
   readonly bloqueadoPorGuardrail?: boolean;
   readonly aguardandoHitl?: boolean;
+  readonly interrompidoPorContexto?: boolean;
   readonly planner?: PlannerDecisao;
   readonly aprovadoNaRubrica?: boolean;
   readonly resposta?: RespostaFinal;
@@ -208,8 +210,20 @@ export async function executarHarnessFluxo(
   };
   const capacidadesTextChat = CAPACIDADES_RUNTIME_HARNESS;
   const pendenciasSemSatisfacao = pendenciasSemSatisfacaoHa({ trabalho: checkpointer.obterTrabalhoAberto(threadId), memoria: memoriaRecente, agora: new Date() });
+  const montarContextoComumAtual = (conexao: ResultadoConexaoHarness | null = null) => montarContextoComumHarness({
+    turno,
+    estadoConta: checkpointer.obterOuCriar(threadId).estado_conta,
+    contextoUsuario,
+    memoriaRecente: checkpointer.obterOuCriar(threadId).memoria_recente,
+    estadoTrabalho: checkpointer.obterEstadoTrabalho(threadId),
+    pendenciasSemSatisfacao,
+    mensagensEmBuffer: checkpointer.obterMensagensEmBuffer(threadId),
+    versaoContexto: checkpointer.versaoContexto(threadId),
+    conexaoWhatsapp: conexao ? { status: conexao.status, detalhe: conexao.status === 'erro' ? conexao.detalhe : null } : null
+  });
+  const contextoComumPlanner = montarContextoComumAtual();
   const montarPromptPlanner = (baloesFaltantes: string[]) =>
-    montarPromptPlannerJson({ turno, estadoConta, contextoUsuario, memoriaRecente, estadoTrabalho, baloesFaltantes, portasOnboarding: { conexao: !!deps.conexaoHarness, conta: !!deps.contaHarness, aguardando_confirmacao_conta: checkpointer.aguardandoConfirmacaoConta(threadId) } });
+    montarPromptPlannerJson({ turno, estadoConta, contextoUsuario, contextoComum: contextoComumPlanner, memoriaRecente, estadoTrabalho, baloesFaltantes, portasOnboarding: { conexao: !!deps.conexaoHarness, conta: !!deps.contaHarness, aguardando_confirmacao_conta: checkpointer.aguardandoConfirmacaoConta(threadId) } });
 
   let conexaoWhatsapp: ResultadoConexaoHarness | null = null;
   const tPlanner = Date.now();
@@ -248,6 +262,14 @@ export async function executarHarnessFluxo(
       : deps.canalEvolution ? 'O sistema entrega as instruções em um balão e o código/print em envio separado, nesta resposta. Responda só uma frase curta dizendo que o passo a passo e o código chegaram em mensagens separadas. Não repita instrução, não escreva código, não prometa novo envio, não peça nova confirmação e não diga que já conectou.' : 'Pareamento gerado apenas para teste, sem envio pelo WhatsApp. Informe que não foi enviado, sem prometer envio.';
     planner = { ...planner, classificacao_assunto: 'onboarding_conexao_wpp', modo_execucao: 'responder_direto',
       subtarefas: [], exige_confirmacao_humana: false, orientacao_resposta_direta: orientacao,
+      entrega_text_chat: {
+        fatos_autorizados: [orientacao],
+        proibido_afirmar: ['conexão concluída sem confirmação real', 'novo envio sem nova decisão do fluxo'],
+        perguntas: [],
+        valores_para_copiar: [],
+        ordem_semantica: ['informar o resultado atual da conexão'],
+        acao_se_contexto_mudou: 'replanejar'
+      },
       atribuicoes: [{ id: 'atr-pareamento', mensagens_referentes: turno.mensagens_acumuladas.map(m => m.texto),
         tipo: 'pre_requisito_conta', destino: 'text_chat_imediato', subtarefa_id: null, orientacao_natural: orientacao }] };
   }
@@ -271,6 +293,14 @@ export async function executarHarnessFluxo(
       ...planner,
       orientacao_text_chat: ORIENTACAO_FISCAL_SEM_FONTE_REAL,
       orientacao_resposta_direta: ORIENTACAO_FISCAL_SEM_FONTE_REAL,
+      entrega_text_chat: {
+        fatos_autorizados: [ORIENTACAO_FISCAL_SEM_FONTE_REAL],
+        proibido_afirmar: ['consulta de paciente disponível', 'consulta de notas por período disponível', 'dado fiscal visto em fonte real'],
+        perguntas: [],
+        valores_para_copiar: [],
+        ordem_semantica: ['explicar a limitação real antes de redirecionar'],
+        acao_se_contexto_mudou: 'replanejar'
+      },
       atribuicoes: (planner.atribuicoes ?? []).map(a => a.destino === 'text_chat_imediato' ? { ...a, orientacao_natural: ORIENTACAO_FISCAL_SEM_FONTE_REAL } : a)
     };
   }
@@ -340,9 +370,12 @@ export async function executarHarnessFluxo(
       const parteTextChat = abertura ? {
         falar: true,
         orientacao_text_chat: planner.orientacao_text_chat || planner.orientacao_resposta_direta || 'Converse com o contratante com base nas atribuições imediatas. Não invente conclusão.',
-        fatos_autorizados: [], resultados_utilizados_ids: [], motivo_silencio: null
+        fatos_autorizados: [],
+        entrega_text_chat: planner.entrega_text_chat,
+        resultados_utilizados_ids: [], motivo_silencio: null
       } : await planejarContinuidade({ modelo, plannerMd: prompts.plannerMd, contexto: {
         pedido_original: turno.texto_consolidado,
+        contexto_comum: montarContextoComumAtual(conexaoWhatsapp),
         memoria_recente: checkpointer.obterOuCriar(threadId).memoria_recente,
         trabalho_atual: checkpointer.obterEstadoTrabalho(threadId),
         mensagens_recebidas_ainda_no_buffer: checkpointer.obterMensagensEmBuffer(threadId),
@@ -360,9 +393,10 @@ export async function executarHarnessFluxo(
           fase: abertura ? 'imediato_paralelo' : 'continuidade_resultado',
           parte_text_chat: parteTextChat,
           atribuicoes_imediatas: abertura ? atribuicoesImediatas : [],
+          contexto_comum: montarContextoComumAtual(conexaoWhatsapp),
           memoria_recente: checkpointer.obterOuCriar(threadId).memoria_recente,
           contexto_conta: contextoConta,
-          estado_conta: estadoConta,
+          estado_conta: checkpointer.obterOuCriar(threadId).estado_conta,
           capacidades_runtime: capacidadesTextChat,
           aguardando_confirmacao_hitl: planner.exige_confirmacao_humana,
           idempotency_key: `${baseIdempotency}:${abertura ? 'abertura' : validos.map(x => x.subtarefaId).join('+') || 'cancelamento'}`
@@ -645,6 +679,7 @@ export async function executarHarnessFluxo(
 
   const tSint = Date.now();
   const idempotencyKey = `${baseIdempotency}:final`;
+  const versaoAntesTextChat = checkpointer.versaoContexto(threadId);
   const respSint = await modelo.gerarJson({
     modelo: modeloTextChat,
     systemPrompt: prompts.text_chatMd,
@@ -656,9 +691,11 @@ export async function executarHarnessFluxo(
       conta_contratante: resultadoConta,
       conexao_whatsapp: conexaoWhatsapp ? { ...conexaoWhatsapp, codigo: undefined, printBase64: undefined } : null,
       skill_onboarding: skillOnboardingSeNecessaria({ classificacao: planner.classificacao_assunto, conta: contextoConta, skillMd: prompts.skillOnboardingMd }),
+      contexto_comum: montarContextoComumAtual(conexaoWhatsapp),
+      entrega_text_chat: planner.entrega_text_chat,
       memoria_recente: checkpointer.obterOuCriar(threadId).memoria_recente,
       contexto_conta: contextoConta,
-      estado_conta: estadoConta,
+      estado_conta: checkpointer.obterOuCriar(threadId).estado_conta,
       capacidades_runtime: capacidadesTextChat,
       classificacao_assunto: planner.classificacao_assunto,
       modo_execucao: planner.modo_execucao,
@@ -674,6 +711,22 @@ export async function executarHarnessFluxo(
     schema: RespostaFinalSchema
   });
   const respostaFinal = RespostaFinalSchema.parse(respSint.dados);
+
+  if (checkpointer.versaoContexto(threadId) !== versaoAntesTextChat) {
+    const acao = planner.entrega_text_chat.acao_se_contexto_mudou;
+    if (acao === 'replanejar') {
+      checkpointer.atualizarVisual(threadId, { statusPorNo: { text_chat: 'interrupted', end: 'interrupted' } });
+      checkpointer.registrarEtapa(threadId, {
+        turno: 1,
+        node_id: 'text_chat',
+        titulo: 'Resposta descartada: contexto mudou durante a geração',
+        timestamp: new Date().toISOString(),
+        duracao_ms: Date.now() - tSint,
+        dados_estruturados: { versao_antes: versaoAntesTextChat, versao_depois: checkpointer.versaoContexto(threadId), resposta_descartada: respostaFinal }
+      });
+      return { ok: true, interrompidoPorContexto: true, planner, aprovadoNaRubrica: aprovadoGeral };
+    }
+  }
 
   let comprovantesPareamento: unknown[] = [];
   let comprovantesFala: unknown[] = [];

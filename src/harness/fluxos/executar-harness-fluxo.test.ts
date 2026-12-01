@@ -769,4 +769,91 @@ describe('executar-harness-fluxo', () => {
     const estado = checkpointer.obterEstadoTrabalho('th-par');
     assert.equal(estado.finalizado.length, 2);
   });
+
+  it('descarta resposta direta se o contexto muda durante o text_chat', async () => {
+    const checkpointer = new CheckpointerHarness();
+    const enviadas: string[] = [];
+    const entradasTextChat: Array<Record<string, unknown>> = [];
+    const modelo: PortaModeloJson = {
+      async gerarJson(req) {
+        if (req.systemPrompt === 'planner md') {
+          return {
+            tokensEntrada: 1,
+            tokensSaida: 1,
+            dados: req.schema.parse({
+              analise_pedido: 'Resposta direta.',
+              classificacao_assunto: 'fora_de_escopo_pessoal',
+              modo_execucao: 'responder_direto',
+              orientacao_resposta_direta: 'Responder em uma frase.',
+              entrega_text_chat: {
+                fatos_autorizados: ['resposta de teste'],
+                proibido_afirmar: ['consulta real disponível'],
+                perguntas: [],
+                valores_para_copiar: [],
+                ordem_semantica: ['responder a pergunta atual'],
+                acao_se_contexto_mudou: 'replanejar'
+              },
+              estrategia: 'Sem subagente.',
+              exige_confirmacao_humana: false,
+              subtarefas: []
+            })
+          };
+        }
+        if (req.systemPrompt === 'text_chat md') {
+          const entrada = JSON.parse(req.userPrompt) as Record<string, unknown>;
+          entradasTextChat.push(entrada);
+          // Simula o contratante mandando mensagem enquanto a resposta era gerada.
+          checkpointer.registrarMensagemMemoria('th-stale', 'contratante', 'mudou o assunto');
+          return {
+            tokensEntrada: 1,
+            tokensSaida: 1,
+            dados: req.schema.parse({
+              baloes_whatsapp: [{ texto: 'resposta obsoleta', papel: 'contexto' }],
+              aguardando_confirmacao_hitl: false,
+              idempotency_key: 'k-stale'
+            })
+          };
+        }
+        throw new Error(`prompt inesperado: ${req.systemPrompt}`);
+      }
+    };
+
+    const res = await executarHarnessFluxo(
+      {
+        thread_id: 'th-stale',
+        tenant_id: 'clinica-1',
+        remetente_whatsapp: '5551993904763',
+        mensagens_acumuladas: [{ message_id: 'm1', timestamp: '2026-11-28T15:01:00Z', texto: 'pergunta', tipo: 'texto' }],
+        texto_consolidado: 'pergunta'
+      },
+      {
+        modelo,
+        checkpointer,
+        fontes: criarFontesDominioEmMemoria(),
+        prompts: PROMPTS_TESTE,
+        canalEvolution: {
+          async enviarTexto({ texto }) {
+            enviadas.push(texto);
+            return { ok: true };
+          }
+        }
+      }
+    );
+
+    assert.equal(res.ok, true);
+    assert.equal(res.interrompidoPorContexto, true);
+    assert.equal(enviadas.length, 0);
+    const estado = checkpointer.obterOuCriar('th-stale');
+    assert.equal(estado.visual.statusPorNo.text_chat, 'interrupted');
+    const entrada = entradasTextChat[0]!;
+    const comum = entrada.contexto_comum as {
+      estavel: { usuario_atual: { remetente_whatsapp: string } };
+      dinamico: { estado_conta: { whatsapp_web_conectado: boolean } };
+      frescura: { versao_contexto: number };
+    };
+    assert.equal(comum.estavel.usuario_atual.remetente_whatsapp, '5551993904763');
+    assert.equal(comum.dinamico.estado_conta.whatsapp_web_conectado, false);
+    assert.equal(typeof comum.frescura.versao_contexto, 'number');
+    assert.deepEqual((entrada.entrega_text_chat as { proibido_afirmar: string[] }).proibido_afirmar, ['consulta real disponível']);
+  });
 });

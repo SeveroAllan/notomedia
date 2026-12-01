@@ -4,6 +4,7 @@
  */
 
 import { CAPACIDADES_RUNTIME_HARNESS } from './capacidades-runtime.js';
+import { REGISTRO_SKILLS_HARNESS } from './contexto-comum-harness.js';
 import type { TurnoEntrada } from './harness-schemas.js';
 
 export interface EntradaPromptPlanner {
@@ -15,6 +16,7 @@ export interface EntradaPromptPlanner {
   readonly baloesFaltantes?: readonly string[];
   readonly capacidadesRuntime?: unknown;
   readonly portasOnboarding?: unknown;
+  readonly contextoComum?: unknown;
   readonly agoraIso?: string;
 }
 
@@ -23,17 +25,20 @@ export function montarPromptPlannerJson(e: EntradaPromptPlanner): string {
   return JSON.stringify({
     capacidades_runtime: e.capacidadesRuntime ?? CAPACIDADES_RUNTIME_HARNESS,
     portas_onboarding: e.portasOnboarding ?? null,
+    contexto_comum: e.contextoComum ?? null,
     agora_iso: e.agoraIso ?? new Date().toISOString(),
     tenant_id: e.turno.tenant_id,
     mensagens_acumuladas: e.turno.mensagens_acumuladas,
     estado_conta: e.estadoConta,
     contexto_usuario: e.contextoUsuario ?? null,
-    skills_disponiveis: [
-      {
-        id: 'triagem-whatsapp-nf',
-        descricao: 'Uso interno de homologação simulada, sem oferta ao usuário: só pode exercitar subtarefa quando o próprio teste nomear paciente/contato. Não é fonte real, não lista pacientes nem notas por período.'
-      }
-    ],
+    skills_disponiveis: REGISTRO_SKILLS_HARNESS.map(skill => ({
+      id: skill.id,
+      finalidade: skill.finalidade,
+      quando_usar: skill.quando_usar,
+      consumidor: skill.consumidor,
+      fonte: skill.fonte,
+      descricao: skill.limites
+    })),
     memoria_recente: e.memoriaRecente,
     estado_trabalho: e.estadoTrabalho,
     pedido_consolidado: e.turno.texto_consolidado,
