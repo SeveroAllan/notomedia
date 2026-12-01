@@ -41,7 +41,7 @@ export const ARESTAS_HARNESS: readonly ArestaHarness[] = [
   { source: 'harness', target: 'subagent', tipo: 'normal', descricao: 'Subtarefa liberada com tools e permissões.' },
   { source: 'subagent', target: 'validador', tipo: 'normal', descricao: 'Achados com âncora vão à auditoria.' },
   { source: 'validador', target: 'subagent', tipo: 'retry', descricao: 'Rubric não fechada: nova tentativa.' },
-  { source: 'validador', target: 'planner', tipo: 'normal', descricao: 'Resultado validado volta ao planner, que planeja a continuidade.' },
+  { source: 'validador', target: 'text_chat', tipo: 'normal', descricao: 'Só resultado aprovado pelo validador vai bruto ao text_chat, sem nova chamada ao planner. A porta_saida é a trava.' },
   { source: 'text_chat', target: 'porta_saida', tipo: 'normal', descricao: 'Balões escritos vão à conferência antes do envio.' },
   { source: 'porta_saida', target: 'text_chat', tipo: 'retry', descricao: 'Balão descartado: uma reescrita com avoid e motivos.' },
   { source: 'porta_saida', target: 'end', tipo: 'normal', descricao: 'Balões aprovados enviados (ou nenhum balão sobrou).' },

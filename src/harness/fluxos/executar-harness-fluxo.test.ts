@@ -31,7 +31,7 @@ describe('executar-harness-fluxo', () => {
     const modeloFake: PortaModeloJson = {
       async gerarJson(req) {
         modelosChamados.push(req.modelo);
-        if (req.systemPrompt === 'planner md' && req.userPrompt.includes('"fase":"planejar_continuidade"')) {
+        if (req.systemPrompt === 'planner md' && req.userPrompt.includes('"fase":"planejar_continuidade"')) { throw new Error('planner não deve ser chamado na continuidade');
           const entrada = JSON.parse(req.userPrompt);
           return { tokensEntrada: 10, tokensSaida: 10, dados: req.schema.parse({ falar: true,
             orientacao_text_chat: 'Comunique o resultado validado sem repetir a abertura.', fatos_autorizados: [],
@@ -245,7 +245,7 @@ describe('executar-harness-fluxo', () => {
     const checkpointer = new CheckpointerHarness();
     const modeloDireto: PortaModeloJson = {
       async gerarJson(req) {
-        if (req.systemPrompt === 'planner md' && req.userPrompt.includes('"fase":"planejar_continuidade"')) {
+        if (req.systemPrompt === 'planner md' && req.userPrompt.includes('"fase":"planejar_continuidade"')) { throw new Error('planner não deve ser chamado na continuidade');
           const entrada = JSON.parse(req.userPrompt);
           return { tokensEntrada: 10, tokensSaida: 10, dados: req.schema.parse({ falar: true,
             orientacao_text_chat: 'Comunique o resultado validado sem repetir a abertura.', fatos_autorizados: [],
@@ -340,7 +340,7 @@ describe('executar-harness-fluxo', () => {
     const checkpointer = new CheckpointerHarness();
     const modeloParalelo: PortaModeloJson = {
       async gerarJson(req) {
-        if (req.systemPrompt === 'planner md' && req.userPrompt.includes('"fase":"planejar_continuidade"')) {
+        if (req.systemPrompt === 'planner md' && req.userPrompt.includes('"fase":"planejar_continuidade"')) { throw new Error('planner não deve ser chamado na continuidade');
           const entrada = JSON.parse(req.userPrompt);
           return { tokensEntrada: 10, tokensSaida: 10, dados: req.schema.parse({ falar: true,
             orientacao_text_chat: 'Comunique o resultado validado sem repetir a abertura.', fatos_autorizados: [],
@@ -537,7 +537,7 @@ describe('executar-harness-fluxo', () => {
 
     const modeloGrafo: PortaModeloJson = {
       async gerarJson(req) {
-        if (req.systemPrompt === 'planner md' && req.userPrompt.includes('"fase":"planejar_continuidade"')) {
+        if (req.systemPrompt === 'planner md' && req.userPrompt.includes('"fase":"planejar_continuidade"')) { throw new Error('planner não deve ser chamado na continuidade');
           const entrada = JSON.parse(req.userPrompt);
           return { tokensEntrada: 10, tokensSaida: 10, dados: req.schema.parse({ falar: true,
             orientacao_text_chat: 'Comunique o resultado validado sem repetir a abertura.', fatos_autorizados: [],
@@ -703,7 +703,7 @@ describe('executar-harness-fluxo', () => {
     });
     const modelo: PortaModeloJson = {
       async gerarJson(req) {
-        if (req.systemPrompt === 'planner md' && req.userPrompt.includes('"fase":"planejar_continuidade"')) {
+        if (req.systemPrompt === 'planner md' && req.userPrompt.includes('"fase":"planejar_continuidade"')) { throw new Error('planner não deve ser chamado na continuidade');
           const entrada = JSON.parse(req.userPrompt);
           return { tokensEntrada: 10, tokensSaida: 10, dados: req.schema.parse({ falar: true,
             orientacao_text_chat: 'Comunique o resultado validado sem repetir a abertura.', fatos_autorizados: [],

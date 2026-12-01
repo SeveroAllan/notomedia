@@ -1,4 +1,3 @@
-import { planejarContinuidade } from '../io/planejar-continuidade.js';
 import { ContinuidadeTextChat } from '../io/continuidade-text-chat.js';
 import { enviarBaloesWhatsapp } from '../io/enviar-baloes-whatsapp.js';
 import type { PortaConexaoHarness, ResultadoConexaoHarness } from '../io/conexao-whatsapp-harness.js';
@@ -41,6 +40,7 @@ import {
   ValidadorResultadoSchema,
   type AchadoNotaFiscal,
   type EntregaTextChat,
+  EntregaTextChatSchema,
   type EvidenciaAncora,
   type PlannerDecisao,
   type RespostaFinal,
@@ -481,26 +481,26 @@ export async function executarHarnessFluxo(
         fatos_autorizados: [],
         entrega_text_chat: planner.entrega_text_chat,
         resultados_utilizados_ids: [], motivo_silencio: null
-      } : await planejarContinuidade({ modelo, plannerMd: prompts.plannerMd, contexto: {
-        pedido_original: turno.texto_consolidado,
-        contexto_comum: montarContextoComumAtual(conexaoWhatsapp),
-        memoria_recente: checkpointer.obterOuCriar(threadId).memoria_recente,
-        trabalho_atual: checkpointer.obterEstadoTrabalho(threadId),
-        mensagens_recebidas_ainda_no_buffer: checkpointer.obterMensagensEmBuffer(threadId),
-        resultados: validos.map(x => ({ subtarefa_id: x.subtarefaId, aprovado: x.aprovado,
-          resumo: x.aprovado ? x.resumo : null, lacunas: x.ultimoValidador?.lacunas ?? [],
-          achados: [...x.estadoLoop.achadosAprovados.values()],
-          evidencias: [...x.estadoLoop.evidenciasAprovadas.values()] })),
-        resultados_cancelados_ids: resultados.filter(x => !validos.includes(x)).map(x => x.subtarefaId)
-      } });
-      if (!abertura) checkpointer.registrarEtapa(threadId, { turno: 1, node_id: 'planner', titulo: 'Planner: encaminhar continuidade ao text_chat', timestamp: new Date().toISOString(), duracao_ms: 0, dados_estruturados: parteTextChat });
-      if (!parteTextChat.resultados_utilizados_ids.every(id => validos.some(r => r.subtarefaId === id))) throw new Error('Planner de continuidade citou resultado inexistente ou cancelado.');
+      } : {
+        // Sem nova chamada ao planner: o text_chat recebe o resultado bruto que o validador aprovou.
+        // O que fica de fora é decidido pela porta de saída (semântica), não por regra de código.
+        falar: true,
+        orientacao_text_chat: 'Conte ao contratante o resultado validado abaixo, usando somente esses fatos. Leia a memória: não repita o que já foi dito. Resultado reprovado é lacuna, não fato concluído.',
+        fatos_autorizados: validos.filter(x => x.aprovado).map(x => x.resumo),
+        entrega_text_chat: EntregaTextChatSchema.parse({}),
+        resultados_utilizados_ids: validos.map(x => x.subtarefaId), motivo_silencio: null as string | null
+      };
+      const resultadosParaTextChat = validos.map(x => x.aprovado
+        ? { subtarefa_id: x.subtarefaId, aprovado: true, resumo: x.resumo,
+            achados: [...x.estadoLoop.achadosAprovados.values()], evidencias: [...x.estadoLoop.evidenciasAprovadas.values()] }
+        : { subtarefa_id: x.subtarefaId, aprovado: false, lacunas: x.ultimoValidador?.lacunas ?? [] });
       if (!parteTextChat.falar) return { silencio: true };
       contratoContinuidadeAtual = { orientacao: parteTextChat.orientacao_text_chat ?? null, contrato: parteTextChat.entrega_text_chat };
       const r = await modelo.gerarJson({ modelo: modeloTextChat, raciocinio: 'ativo', systemPrompt: prompts.text_chatMd,
         userPrompt: JSON.stringify({
           fase: abertura ? 'imediato_paralelo' : 'continuidade_resultado',
           parte_text_chat: parteTextChat,
+          resultados_validados: abertura ? [] : resultadosParaTextChat,
           atribuicoes_imediatas: abertura ? atribuicoesImediatas : [],
           contexto_comum: montarContextoComumAtual(conexaoWhatsapp),
           memoria_recente: checkpointer.obterOuCriar(threadId).memoria_recente,
@@ -531,7 +531,8 @@ export async function executarHarnessFluxo(
           mensagemUsuario: turno.texto_consolidado,
           orientacao: contratoContinuidadeAtual?.orientacao ?? planner.orientacao_text_chat ?? planner.orientacao_resposta_direta ?? null,
           contrato: contratoContinuidadeAtual?.contrato ?? planner.entrega_text_chat,
-          resultadosComprovados: resultados.filter(r => r.aprovado).map(r => r.resumo),
+          resultadosComprovados: resultados.filter(r => r.aprovado).map(r => JSON.stringify({
+            resumo: r.resumo, achados: [...r.estadoLoop.achadosAprovados.values()], evidencias: [...r.estadoLoop.evidenciasAprovadas.values()] })),
           capacidades: capacidadesTextChat,
           memoria: checkpointer.obterOuCriar(threadId).memoria_recente,
           baloes: fala.baloes_whatsapp.map(b => b.texto)
@@ -550,7 +551,12 @@ export async function executarHarnessFluxo(
           timestamp: new Date().toISOString(), duracao_ms: 0, dados_estruturados: { versao_antes: versaoNoEnvio, versao_depois: versaoEfetiva() } });
       }
       if (fala.baloes_whatsapp.length === 0) {
-        // Fail-closed sem pendência nova: o caminho final deste mesmo turno ainda entrega os resultados.
+        // Nada saiu (porta descartou tudo ou contexto mudou). Resultado validado nunca some em silêncio:
+        // com a versão do contexto igual, o pedido fica pendente no checkpoint (sem retomada automática).
+        if (!abertura && ids.length && versaoEfetiva() === versaoNoEnvio && fala.baloes_whatsapp.length === 0) {
+          checkpointer.registrarPedidoSemResposta(threadId, `${baseIdempotency}:${ids.join('+')}`, turno.texto_consolidado);
+          checkpointer.atualizarVisual(threadId, { statusPorNo: { pendente: 'done' } });
+        }
         if (ids.length) checkpointer.marcarTrabalho(threadId, ids, 'finalizada');
         return;
       }

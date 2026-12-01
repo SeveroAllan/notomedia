@@ -1,0 +1,49 @@
+{
+  "id": "2026-12-01-042454",
+  "criado_em": "2026-12-01T04:24:54.692Z",
+  "branch_destino": "feat/noto-harness-studio-standalone",
+  "base_commit": "522e13b0703a1a556749a7b9ec9f3a3c4ec7b322",
+  "mudancas": [
+    {
+      "tipo": "linha_removida",
+      "source": "validador",
+      "target": "planner",
+      "em": "2026-12-01T04:24:27.783Z",
+      "porque": "Não faz sentido o planner manda r para o validador o que foi decidio sobre o que responder pelo text_chat.",
+      "significa": "Se o porta_saida resolve o problema de não duplicidade de fala, de continuidade e etc, então o validador só está aumentando a latência."
+    }
+  ],
+  "topologia_proposta": {
+    "nos": [
+      "end",
+      "guardrails",
+      "harness",
+      "pendente",
+      "planner",
+      "porta_saida",
+      "silencio",
+      "start",
+      "subagent",
+      "text_chat",
+      "validador"
+    ],
+    "arestas": [
+      "guardrails->planner",
+      "harness->subagent",
+      "planner->harness",
+      "planner->silencio",
+      "planner->text_chat",
+      "porta_saida->end",
+      "porta_saida->pendente",
+      "porta_saida->text_chat",
+      "start->guardrails",
+      "subagent->validador",
+      "text_chat->porta_saida",
+      "validador->subagent"
+    ]
+  },
+  "avisos": [],
+  "status": "aplicado",
+  "aplicado_em": "2026-12-01T04:35:27.230Z",
+  "decisao_do_autor": "Opção 2 (01:33): remover validador->planner; o text_chat recebe o resultado bruto aprovado pelo validador, sem planejar_continuidade; a porta_saida semântica é a trava. Aplicado como validador->text_chat na topologia."
+}

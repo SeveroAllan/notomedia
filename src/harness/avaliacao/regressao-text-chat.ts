@@ -18,4 +18,4 @@ const r=await executarHarnessFluxo({thread_id:'regressao-text-chat',tenant_id:'h
 const etapas=checkpointer.obterOuCriar('regressao-text-chat').etapas;
 fs.writeFileSync('/tmp/regressao-text-chat-resultado.json',JSON.stringify({r,chamadas,etapas},null,2));
 console.log(JSON.stringify({ok:r.ok,aprovado:r.aprovadoNaRubrica,chamadas,falas:etapas.filter(e=>e.node_id==='text_chat').map(e=>e.dados_estruturados)}));
-assert.equal(r.ok,true);assert.ok(chamadas.includes('planner_continuidade'));assert.ok(etapas.some(e=>e.node_id==='text_chat'));console.log('PASSOU percurso real sem canal WhatsApp.');
+assert.equal(r.ok,true);assert.ok(!chamadas.includes('planner_continuidade'));assert.ok(etapas.some(e=>e.node_id==='text_chat'));console.log('PASSOU percurso real sem canal WhatsApp.');
