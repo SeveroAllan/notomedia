@@ -2,7 +2,7 @@ import { planejarContinuidade } from '../io/planejar-continuidade.js';
 import { ContinuidadeTextChat } from '../io/continuidade-text-chat.js';
 import { enviarBaloesWhatsapp } from '../io/enviar-baloes-whatsapp.js';
 import type { PortaConexaoHarness, ResultadoConexaoHarness } from '../io/conexao-whatsapp-harness.js';
-import { CAPACIDADES_RUNTIME_HARNESS, ORIENTACAO_FISCAL_SEM_FONTE_REAL, TOOLS_EXECUTAVEIS_HARNESS } from '../regras/capacidades-runtime.js';
+import { CAPACIDADES_RUNTIME_HARNESS, ORIENTACAO_FISCAL_SEM_FONTE_REAL, TOOLS_EXECUTAVEIS_HARNESS, type CapacidadesRuntime } from '../regras/capacidades-runtime.js';
 import { validarAncorasNaFonte } from '../regras/validar-ancoras-na-fonte.js';
 /**
  * Orquestrador principal do Harness: conecta Buffer → Guardrails → Planner
@@ -88,6 +88,8 @@ export interface DependenciasExecutarHarness {
   readonly modeloPlannerExecutor?: string;
   readonly modeloValidador?: string;
   readonly modeloTextChat?: string;
+  /** Capacidades por fonte (conversas/notas reais ou simuladas). Padrão: tudo simulado. */
+  readonly capacidadesRuntime?: CapacidadesRuntime;
 }
 
 export interface ResultadoExecutarHarness {
@@ -232,10 +234,11 @@ export async function executarHarnessFluxo(
       whatsapp_conectado: estadoConta.whatsapp_web_conectado
     }
   };
-  const capacidadesTextChat = CAPACIDADES_RUNTIME_HARNESS;
+  const capacidadesTextChat: CapacidadesRuntime = deps.capacidadesRuntime ?? CAPACIDADES_RUNTIME_HARNESS;
   const pendenciasSemSatisfacao = pendenciasSemSatisfacaoHa({ trabalho: checkpointer.obterTrabalhoAberto(threadId), memoria: memoriaRecente, agora: new Date() });
   const montarContextoComumAtual = (conexao: ResultadoConexaoHarness | null = null) => montarContextoComumHarness({
     turno,
+    capacidades: capacidadesTextChat,
     estadoConta: checkpointer.obterOuCriar(threadId).estado_conta,
     contextoUsuario,
     memoriaRecente: checkpointer.obterOuCriar(threadId).memoria_recente,
@@ -249,7 +252,7 @@ export async function executarHarnessFluxo(
   });
   const contextoComumPlanner = montarContextoComumAtual();
   const montarPromptPlanner = (baloesFaltantes: string[]) =>
-    montarPromptPlannerJson({ turno, estadoConta, contextoUsuario, contextoComum: contextoComumPlanner, memoriaRecente, estadoTrabalho, baloesFaltantes, portasOnboarding: { conexao: !!deps.conexaoHarness, conta: !!deps.contaHarness, aguardando_confirmacao_conta: checkpointer.aguardandoConfirmacaoConta(threadId) } });
+    montarPromptPlannerJson({ capacidadesRuntime: capacidadesTextChat, turno, estadoConta, contextoUsuario, contextoComum: contextoComumPlanner, memoriaRecente, estadoTrabalho, baloesFaltantes, portasOnboarding: { conexao: !!deps.conexaoHarness, conta: !!deps.contaHarness, aguardando_confirmacao_conta: checkpointer.aguardandoConfirmacaoConta(threadId) } });
 
   let conexaoWhatsapp: ResultadoConexaoHarness | null = null;
   const tPlanner = Date.now();
@@ -258,7 +261,7 @@ export async function executarHarnessFluxo(
     ...estadoTrabalho.concluido_aguardando_resposta.map(t => ({ ...t, pronto: true })),
     ...estadoTrabalho.finalizado.map(t => ({ ...t, pronto: true }))
   ].map(t => ({ subtarefa_id: t.subtarefa_id, permissoes: t.permissoes, titulo: t.titulo, objetivo: t.objetivo, pronto: t.pronto }));
-  const ctxValidacao = { mensagensIds: turno.mensagens_acumuladas.map(m => m.message_id), toolsExecutaveis: TOOLS_EXECUTAVEIS_HARNESS, baloes: turno.mensagens_acumuladas.map(m => m.texto), externos, contexto: contextoUsuario };
+  const ctxValidacao = { mensagensIds: turno.mensagens_acumuladas.map(m => m.message_id), toolsExecutaveis: TOOLS_EXECUTAVEIS_HARNESS, limiteRuntime: capacidadesTextChat.limite, baloes: turno.mensagens_acumuladas.map(m => m.texto), externos, contexto: contextoUsuario };
   // Validador determinístico: correção mecânica, rejeição com feedback e retry; plano seguro no limite.
   const planejado = await planejarComValidacao({
     ctx: ctxValidacao,
@@ -365,7 +368,7 @@ export async function executarHarnessFluxo(
 
   const resultadoConta = await resolverContaContratante({ deps, threadId, turno, classificacao: planner.classificacao_assunto, interpretacao });
 
-  if (!CAPACIDADES_RUNTIME_HARNESS.fontes_dominio.real_disponivel && planner.classificacao_assunto === 'fiscal_operacional' && planner.subtarefas.length === 0) {
+  if (!capacidadesTextChat.fontes_dominio.real_disponivel && planner.classificacao_assunto === 'fiscal_operacional' && planner.subtarefas.length === 0) {
     planner = {
       ...planner,
       orientacao_text_chat: ORIENTACAO_FISCAL_SEM_FONTE_REAL,

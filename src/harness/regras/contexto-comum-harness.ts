@@ -9,7 +9,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { CAPACIDADES_RUNTIME_HARNESS } from './capacidades-runtime.js';
+import { CAPACIDADES_RUNTIME_HARNESS, type CapacidadesRuntime } from './capacidades-runtime.js';
 import { CATALOGO_TOOLS_HARNESS } from './harness-config.js';
 import { montarContextoContaParaTextChat, type ContextoUsuario } from './contexto-usuario.js';
 import type { TurnoEntrada } from './harness-schemas.js';
@@ -36,12 +36,25 @@ export const REGISTRO_SKILLS_HARNESS = [
   }
 ] as const;
 
+/** Skills com a fonte declarada pelas capacidades em vigor, nunca um aviso global de simulação. */
+export function registrarSkills(cap: CapacidadesRuntime = CAPACIDADES_RUNTIME_HARNESS) {
+  const c = cap.fontes_dominio.conversas.fonte;
+  const n = cap.fontes_dominio.notas.fonte;
+  if (c === 'simulada' && n === 'simulada') return REGISTRO_SKILLS_HARNESS;
+  return REGISTRO_SKILLS_HARNESS.map(sk => sk.id !== 'triagem-whatsapp-nf' ? sk : {
+    ...sk,
+    fonte: `conversas: ${c}; notas: ${n}`,
+    limites: `Conversas ${c === 'real' ? 'reais, só de contato identificado e autorizado' : 'simuladas'}; notas ${n === 'real' ? 'reais' : 'simuladas'}. Não lista pacientes e não conta notas por período.`
+  });
+}
+
 interface ContextoUsuarioPlanner extends ContextoUsuario {
   readonly pendencias_para_emitir: readonly string[];
   readonly dados_fiscais_faltantes: readonly string[];
 }
 
 export interface EntradaContextoComumHarness {
+  readonly capacidades?: CapacidadesRuntime;
   readonly turno: TurnoEntrada;
   readonly estadoConta: EstadoContaThread;
   readonly contextoUsuario: ContextoUsuarioPlanner;
@@ -66,8 +79,8 @@ function compactarTrabalho(t: ItemTrabalhoVisivel) {
   };
 }
 
-function registrarTools() {
-  const escopos = new Map(CAPACIDADES_RUNTIME_HARNESS.tools_executaveis.map(t => [t.nome, t]));
+function registrarTools(cap: CapacidadesRuntime = CAPACIDADES_RUNTIME_HARNESS) {
+  const escopos = new Map(cap.tools_executaveis.map(t => [t.nome, t]));
   return CATALOGO_TOOLS_HARNESS.map(tool => {
     const escopo = escopos.get(tool.nome);
     return {
@@ -107,10 +120,10 @@ export function montarContextoComumHarness(e: EntradaContextoComumHarness) {
       permissoes_autorizacao: 'desconhecido_sem_fonte'
     },
     preferencias: e.contextoUsuario.preferencias,
-    tools: registrarTools(),
-    skills: REGISTRO_SKILLS_HARNESS,
+    tools: registrarTools(e.capacidades),
+    skills: registrarSkills(e.capacidades),
     // Lista fechada do que pode ser oferecido ao usuário. Vazia = não oferecer nenhuma consulta/ação.
-    ofertas_permitidas: [...CAPACIDADES_RUNTIME_HARNESS.ofertas_ao_usuario],
+    ofertas_permitidas: [...(e.capacidades ?? CAPACIDADES_RUNTIME_HARNESS).ofertas_ao_usuario],
     acoes_oferecer_estruturadas: ['conectar_whatsapp_web']
   };
   const ultimaMensagem = e.turno.mensagens_acumuladas.at(-1) ?? null;

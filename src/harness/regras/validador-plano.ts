@@ -27,6 +27,8 @@ export interface TrabalhoExterno {
 export interface ContextoValidacao {
   readonly mensagensIds?: readonly string[];
   readonly toolsExecutaveis?: readonly string[];
+  /** Texto de limite das capacidades em vigor (por fonte). Padrão: limite simulado. */
+  readonly limiteRuntime?: string;
   readonly baloes: readonly string[];
   /** Trabalho já existente na conversa (em andamento, concluído ou finalizado). */
   readonly externos: readonly TrabalhoExterno[];
@@ -76,10 +78,10 @@ export function corrigirPlano(p: PlannerDecisao, ctx: ContextoValidacao): Planne
   }))) {
     return {
       ...p, modo_execucao: 'responder_direto', exige_confirmacao_humana: false,
-      orientacao_resposta_direta: LIMITE_RUNTIME, subtarefas: [],
+      orientacao_resposta_direta: ctx.limiteRuntime ?? LIMITE_RUNTIME, subtarefas: [],
       atribuicoes: [{ id: 'atr-limite-runtime', mensagens_referentes: [...ctx.baloes],
         tipo: 'pre_requisito_conta', destino: 'text_chat_imediato',
-        orientacao_natural: LIMITE_RUNTIME, subtarefa_id: null }]
+        orientacao_natural: ctx.limiteRuntime ?? LIMITE_RUNTIME, subtarefa_id: null }]
     };
   }
   const semantica = InterpretacaoTurnoSchema.parse(p.interpretacao ?? {});

@@ -3,55 +3,87 @@ export const TOOLS_EXECUTAVEIS_HARNESS = [
   'abrir_conversa_wpp', 'extrair_historico_wpp', 'ler_janela_conversa', 'consultar_notas_paciente'
 ] as const;
 
-/** Escopo operacional real de cada porta, para o modelo não transformar uma consulta pontual em listagem inexistente. */
-export const FONTES_DOMINIO_HARNESS = {
-  modo: 'homologacao_simulada',
-  real_disponivel: false,
-  regra: 'As fontes de conversa e notas desta branch são simuladas. Elas podem exercitar o harness, mas não sustentam oferta, promessa ou resposta operacional como se houvesse fonte real.'
-} as const;
+const LIMITE_RUNTIME_SIMULADO = 'Esta versão de homologação só consulta dados de teste/simulados. Não existe fonte real de conversas ou notas nesta branch, nem ferramenta para listar ou contar notas por dia/período, nem para descobrir pacientes sem nome. Ferramentas ausentes desta lista não executam como subtarefas. Conexão, quando habilitada em portas_onboarding, é executada separadamente pelo sistema. Informe a limitação sem prometer envio, conclusão ou prazo, sem pedir nova confirmação para a mesma ação e sem oferecer uma consulta simulada ou mais estreita como se respondesse o pedido original.';
 
-export const ESCOPO_TOOLS_EXECUTAVEIS_HARNESS = [
-  {
-    nome: 'abrir_conversa_wpp',
-    cobre: 'localizar uma conversa por nome ou telefone informado',
-    requer: 'WhatsApp Web conectado e contato identificado',
-    fonte: 'simulada',
-    oferecer_ao_usuario: false,
-    nao_cobre: 'listar todas as conversas, descobrir pacientes ou ler por período'
-  },
-  {
-    nome: 'extrair_historico_wpp',
-    cobre: 'extrair o histórico da conversa já localizada',
-    requer: 'conversa aberta por nome ou telefone',
-    fonte: 'simulada',
-    oferecer_ao_usuario: false,
-    nao_cobre: 'listar conversas ou pacientes sem contato identificado'
-  },
-  {
-    nome: 'ler_janela_conversa',
-    cobre: 'relê um trecho do histórico já extraído',
-    requer: 'histórico em cache',
-    fonte: 'simulada',
-    oferecer_ao_usuario: false,
-    nao_cobre: 'buscar novas conversas ou dados fora do cache'
-  },
-  {
-    nome: 'consultar_notas_paciente',
-    cobre: 'consultar notas de um paciente nomeado',
-    requer: 'nome do paciente informado pelo contratante ou pelo contexto',
-    fonte: 'simulada',
-    oferecer_ao_usuario: false,
-    nao_cobre: 'listar todas as notas, contar notas por dia/período ou descobrir pacientes'
-  }
-] as const;
+export type FonteDominio = 'simulada' | 'real';
 
-export const LIMITE_RUNTIME = 'Esta versão de homologação só consulta dados de teste/simulados. Não existe fonte real de conversas ou notas nesta branch, nem ferramenta para listar ou contar notas por dia/período, nem para descobrir pacientes sem nome. Ferramentas ausentes desta lista não executam como subtarefas. Conexão, quando habilitada em portas_onboarding, é executada separadamente pelo sistema. Informe a limitação sem prometer envio, conclusão ou prazo, sem pedir nova confirmação para a mesma ação e sem oferecer uma consulta simulada ou mais estreita como se respondesse o pedido original.';
+export interface ConfigCapacidadesRuntime {
+  /** Leitura de conversas por adaptador real, escopado e verificado. Padrão: simulada. */
+  readonly conversas?: FonteDominio;
+  /** Notas: leitura real só com vínculo de tenant/médico e adaptador próprio. Padrão: simulada. */
+  readonly notas?: FonteDominio;
+}
 
+/**
+ * Capacidades por fonte. Emissão é sempre homologação, separada da leitura.
+ * Fonte real só aparece quando o adaptador foi ligado e verificado; o padrão é idêntico ao anterior (tudo simulado).
+ */
+export function montarCapacidadesRuntime(cfg: ConfigCapacidadesRuntime = {}) {
+  const conversas: FonteDominio = cfg.conversas ?? 'simulada';
+  const notas: FonteDominio = cfg.notas ?? 'simulada';
+  const tools = [
+    {
+      nome: 'abrir_conversa_wpp',
+      cobre: 'localizar uma conversa por nome ou telefone informado',
+      requer: 'WhatsApp Web conectado e contato identificado',
+      fonte: conversas,
+      oferecer_ao_usuario: false,
+      nao_cobre: 'listar todas as conversas, descobrir pacientes ou ler por período'
+    },
+    {
+      nome: 'extrair_historico_wpp',
+      cobre: 'extrair o histórico da conversa já localizada',
+      requer: 'conversa aberta por nome ou telefone',
+      fonte: conversas,
+      oferecer_ao_usuario: false,
+      nao_cobre: 'listar conversas ou pacientes sem contato identificado'
+    },
+    {
+      nome: 'ler_janela_conversa',
+      cobre: 'relê um trecho do histórico já extraído',
+      requer: 'histórico em cache',
+      fonte: conversas,
+      oferecer_ao_usuario: false,
+      nao_cobre: 'buscar novas conversas ou dados fora do cache'
+    },
+    {
+      nome: 'consultar_notas_paciente',
+      cobre: 'consultar notas de um paciente nomeado',
+      requer: 'nome do paciente informado pelo contratante ou pelo contexto',
+      fonte: notas,
+      oferecer_ao_usuario: false,
+      nao_cobre: 'listar todas as notas, contar notas por dia/período ou descobrir pacientes'
+    }
+  ] as const;
+  const algumaReal = conversas === 'real' || notas === 'real';
+  const partes: string[] = [];
+  partes.push(conversas === 'real'
+    ? 'Conversas: leitura real, só de contato identificado dentro do escopo autorizado.'
+    : 'Conversas: fonte simulada, sem leitura real.');
+  partes.push(notas === 'real' ? 'Notas: leitura real.' : 'Notas: fonte simulada, sem consulta real nem contagem por dia/período.');
+  partes.push('Agenda: sem fonte nesta versão.');
+  partes.push('Emissão de nota: somente em homologação, separada da leitura.');
+  const fontes = {
+    modo: algumaReal ? 'por_fonte' : 'homologacao_simulada',
+    real_disponivel: algumaReal,
+    conversas: { fonte: conversas },
+    notas: { fonte: notas },
+    agenda: { fonte: 'sem_fonte' },
+    emissao: 'homologacao',
+    regra: `${partes.join(' ')} Fonte simulada pode exercitar o harness, mas não sustenta oferta, promessa ou resposta operacional como se houvesse fonte real. Cada fonte vale só no que declara.`
+  } as const;
+  const limite = algumaReal
+    ? `${partes.join(' ')} Não existe ferramenta para listar ou contar notas por dia/período, nem para descobrir pacientes sem nome ou contato identificado. Ferramentas ausentes desta lista não executam como subtarefas. Conexão, quando habilitada em portas_onboarding, é executada separadamente pelo sistema. Informe o que a fonte não cobre sem prometer envio, conclusão ou prazo, sem pedir nova confirmação para a mesma ação e sem oferecer uma consulta simulada ou mais estreita como se respondesse o pedido original.`
+    : LIMITE_RUNTIME_SIMULADO;
+  return { fontes_dominio: fontes, tools_executaveis: tools, ofertas_ao_usuario: [] as string[], limite };
+}
+
+/** Escopo operacional real de cada porta (padrão simulado), para o modelo não transformar uma consulta pontual em listagem inexistente. */
+export const ESCOPO_TOOLS_EXECUTAVEIS_HARNESS = montarCapacidadesRuntime().tools_executaveis;
+export const FONTES_DOMINIO_HARNESS = montarCapacidadesRuntime().fontes_dominio;
+
+export const LIMITE_RUNTIME = LIMITE_RUNTIME_SIMULADO;
 export const ORIENTACAO_FISCAL_SEM_FONTE_REAL = 'Explique que esta versão de homologação não tem fonte real de conversas ou notas e que não é possível listar, contar ou consultar dados fiscais reais por período. Não ofereça consulta por paciente, verificação de outro paciente, consulta simulada, conexão ou pareamento como alternativa.';
 
-export const CAPACIDADES_RUNTIME_HARNESS = {
-  fontes_dominio: FONTES_DOMINIO_HARNESS,
-  tools_executaveis: ESCOPO_TOOLS_EXECUTAVEIS_HARNESS,
-  ofertas_ao_usuario: [] as string[],
-  limite: LIMITE_RUNTIME
-} as const;
+export const CAPACIDADES_RUNTIME_HARNESS = montarCapacidadesRuntime();
+export type CapacidadesRuntime = ReturnType<typeof montarCapacidadesRuntime>;
