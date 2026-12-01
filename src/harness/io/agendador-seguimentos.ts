@@ -14,6 +14,8 @@ export interface DepsAgendadorSeguimentos {
   readonly agora?: () => Date;
   /** Porta de decisão dos discricionários (ponto de troca: modelo hoje, classificador dedicado depois). Ausente ou com erro = NÃO chama. */
   readonly decidirDiscricionario?: PortaDecisaoSeguimento;
+  /** Operador: trata como 'real' mesmo com config seco (só vale com aoDisparar). O modelo nunca controla isso. */
+  readonly forcarReal?: boolean;
   /** Só usado com config.modo === 'real'. Devolve true se o envio saiu pela porta de saída. */
   readonly aoDisparar?: (s: Seguimento, threadId: string) => Promise<boolean>;
 }
@@ -51,7 +53,7 @@ export async function executarCicloSeguimentos(d: DepsAgendadorSeguimentos) {
     }
     if (disparar) {
       const dec2 = { disparar };
-      const real = cfg.modo === 'real' && d.aoDisparar !== undefined;
+      const real = (cfg.modo === 'real' || d.forcarReal === true) && d.aoDisparar !== undefined;
       const ok = real ? await d.aoDisparar!(dec2.disparar, t.thread_id).catch(() => false) : true;
       if (ok) {
         lista = lista.map(s => s.id === dec2.disparar.id ? { ...s, nota: dec2.disparar.nota, estado: 'disparado' as const, disparado_em: agora.toISOString(), seco: !real } : s);
