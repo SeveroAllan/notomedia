@@ -63,7 +63,12 @@ export const AjusteSeguimentosSchema = z.object({
   limiar_discricionario: z.number().nullable().default(null)
 });
 export type AjusteSeguimentos = z.infer<typeof AjusteSeguimentosSchema>;
-export const CONFIG_SEGUIMENTOS_PADRAO_TESTE: ConfigSeguimentos = ConfigSeguimentosSchema.parse({});
+/** Janela de TESTE aberta pelo operador (ex.: HARNESS_SEGUIMENTOS_JANELA_TESTE=00:00-23:59). Inválida = ignora e mantém 09:00-18:00. */
+function janelaDeTeste(env: NodeJS.ProcessEnv): Partial<ConfigSeguimentos> {
+  const m = /^(\d{2}:\d{2})-(\d{2}:\d{2})$/.exec(env['HARNESS_SEGUIMENTOS_JANELA_TESTE'] ?? '');
+  return m ? { janela_inicio: m[1]!, janela_fim: m[2]! } : {};
+}
+export const CONFIG_SEGUIMENTOS_PADRAO_TESTE: ConfigSeguimentos = ConfigSeguimentosSchema.parse(janelaDeTeste(process.env));
 
 /** Ajuste proposto pelo Planner só depois de acordo explícito do contratante; o código valida os limites e ignora o inválido. */
 export function aplicarAjusteConfig(atual: ConfigSeguimentos, ajuste: Record<string, unknown> | null | undefined): ConfigSeguimentos {

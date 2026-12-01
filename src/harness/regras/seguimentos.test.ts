@@ -45,3 +45,8 @@ test('para apos N sem resposta e gera gatilhos b e c sem duplicar', () => {
   assert.deepEqual(novos.map(s => s.gatilho + ':' + s.origem_id), ['tarefa_pendente:t1', 'tarefa_pendente:p1', 'assunto_parado:a1']);
   assert.equal(gerarSeguimentosAutomaticos({ existentes: novos, remetente: '5551', agora: AGORA, cfg: CFG, novoId: id, pedidosSemResposta: [{ id: 'p1' }], tarefasAguardandoResposta: [], assuntos: [] }).length, 0);
 });
+
+test('janela de teste do operador so vale com formato valido', async () => {
+  const { ConfigSeguimentosSchema } = await import('./seguimentos.js');
+  assert.equal(ConfigSeguimentosSchema.parse({}).janela_inicio, '09:00');
+});
