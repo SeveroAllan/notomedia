@@ -11,6 +11,7 @@ import { CheckpointerHarness } from '../io/checkpointer-harness.js';
 import { criarFontesDominioEmMemoria } from '../io/repositorio-historico-wpp.js';
 import type { PortaModeloJson } from '../io/cliente-nvidia-ultra.js';
 import type { PromptsHarness } from '../io/carregar-prompts-harness.js';
+import { PORTA_SAIDA_PROMPT } from '../regras/porta-saida-harness.js';
 
 const PROMPTS_TESTE: PromptsHarness = {
   plannerMd: 'planner md',
@@ -138,6 +139,10 @@ describe('executar-harness-fluxo', () => {
           };
         }
 
+        if (req.systemPrompt === PORTA_SAIDA_PROMPT) {
+          const baloes = ((JSON.parse(req.userPrompt).baloes_escritos ?? []) as { indice: number }[]);
+          return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ decisoes: baloes.map(b => ({ indice: b.indice, decisao: 'enviar' as const, motivo: 'ok' })) }) };
+        }
         if (req.systemPrompt === 'text_chat md') {
           return {
             tokensEntrada: 50,
@@ -407,6 +412,10 @@ describe('executar-harness-fluxo', () => {
             })
           };
         }
+        if (req.systemPrompt === PORTA_SAIDA_PROMPT) {
+          const baloes = ((JSON.parse(req.userPrompt).baloes_escritos ?? []) as { indice: number }[]);
+          return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ decisoes: baloes.map(b => ({ indice: b.indice, decisao: 'enviar' as const, motivo: 'ok' })) }) };
+        }
         if (req.systemPrompt === 'text_chat md') {
           const payload = JSON.parse(req.userPrompt) as { fase: string };
           return {
@@ -575,6 +584,10 @@ describe('executar-harness-fluxo', () => {
             })
           };
         }
+        if (req.systemPrompt === PORTA_SAIDA_PROMPT) {
+          const baloes = ((JSON.parse(req.userPrompt).baloes_escritos ?? []) as { indice: number }[]);
+          return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ decisoes: baloes.map(b => ({ indice: b.indice, decisao: 'enviar' as const, motivo: 'ok' })) }) };
+        }
         if (req.systemPrompt === 'text_chat md') {
           return {
             tokensEntrada: 30,
@@ -716,6 +729,10 @@ describe('executar-harness-fluxo', () => {
             })
           };
         }
+        if (req.systemPrompt === PORTA_SAIDA_PROMPT) {
+          const baloes = ((JSON.parse(req.userPrompt).baloes_escritos ?? []) as { indice: number }[]);
+          return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ decisoes: baloes.map(b => ({ indice: b.indice, decisao: 'enviar' as const, motivo: 'ok' })) }) };
+        }
         if (req.systemPrompt === 'text_chat md') {
           return {
             tokensEntrada: 1,
@@ -800,6 +817,10 @@ describe('executar-harness-fluxo', () => {
               subtarefas: []
             })
           };
+        }
+        if (req.systemPrompt === PORTA_SAIDA_PROMPT) {
+          const baloes = ((JSON.parse(req.userPrompt).baloes_escritos ?? []) as { indice: number }[]);
+          return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ decisoes: baloes.map(b => ({ indice: b.indice, decisao: 'enviar' as const, motivo: 'ok' })) }) };
         }
         if (req.systemPrompt === 'text_chat md') {
           const entrada = JSON.parse(req.userPrompt) as Record<string, unknown>;

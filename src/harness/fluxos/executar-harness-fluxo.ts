@@ -21,7 +21,7 @@ import { pendenciasSemSatisfacaoHa } from '../regras/pendencias-sem-satisfacao.j
 import { montarContextoContaParaTextChat, montarContextoUsuarioParaPlanner } from '../regras/contexto-usuario.js';
 import { montarContextoComumHarness, resumirContextoComumEnviado } from '../regras/contexto-comum-harness.js';
 import { feedbackParaPrompt, planejarComValidacao } from '../regras/validador-plano.js';
-import { filtrarContratoContraMemoria } from '../regras/filtro-memoria-harness.js';
+import { verificarFalaDeSaida } from '../regras/porta-saida-harness.js';
 import { registrarTelemetria } from '../io/telemetria-harness.js';
 import { sinalizarInicioResposta, unirMensagens } from '../io/sinais-resposta.js';
 import type { PortaContaHarness } from '../io/porta-conta-harness.js';
@@ -40,6 +40,7 @@ import {
   SubagentResultadoSchema,
   ValidadorResultadoSchema,
   type AchadoNotaFiscal,
+  type EntregaTextChat,
   type EvidenciaAncora,
   type PlannerDecisao,
   type RespostaFinal,
@@ -431,6 +432,9 @@ export async function executarHarnessFluxo(
   }
 
   const baseIdempotency = `${threadId}:${turno.mensagens_acumuladas.at(-1)?.message_id ?? Date.now()}`;
+  // Contrato da fala de continuidade em curso (abertura ou resultado): capturado no
+  // `gerar` e consumido pela porta de saída no `enviar`. A fila é serial.
+  let contratoContinuidadeAtual: { orientacao: string | null; contrato: EntregaTextChat } | null = null;
   const continuidade = new ContinuidadeTextChat<ResultadoSubtarefa>({
     fila: checkpointer.filaFalas, thread: threadId,
     versaoContexto: () => versaoEfetiva(),
@@ -458,6 +462,7 @@ export async function executarHarnessFluxo(
       if (!abertura) checkpointer.registrarEtapa(threadId, { turno: 1, node_id: 'planner', titulo: 'Planner: encaminhar continuidade ao text_chat', timestamp: new Date().toISOString(), duracao_ms: 0, dados_estruturados: parteTextChat });
       if (!parteTextChat.resultados_utilizados_ids.every(id => validos.some(r => r.subtarefaId === id))) throw new Error('Planner de continuidade citou resultado inexistente ou cancelado.');
       if (!parteTextChat.falar) return { silencio: true };
+      contratoContinuidadeAtual = { orientacao: parteTextChat.orientacao_text_chat ?? null, contrato: parteTextChat.entrega_text_chat };
       const r = await modelo.gerarJson({ modelo: modeloTextChat, raciocinio: 'ativo', systemPrompt: prompts.text_chatMd,
         userPrompt: JSON.stringify({
           fase: abertura ? 'imediato_paralelo' : 'continuidade_resultado',
@@ -481,6 +486,31 @@ export async function executarHarnessFluxo(
       const fala = RespostaFinalSchema.parse(raw);
       const ids = resultados.map(x => x.subtarefaId);
       const key = `${baseIdempotency}:${abertura ? 'abertura' : ids.join('+')}`;
+      // Porta de saída também na continuidade (descarte apenas, sem reparo: o reparo
+      // fica no caminho final, que é onde a resposta principal sai).
+      if (fala.baloes_whatsapp.length > 0) {
+        const verificacao = await verificarFalaDeSaida({
+          modelo, modeloTextChat,
+          mensagemUsuario: turno.texto_consolidado,
+          orientacao: contratoContinuidadeAtual?.orientacao ?? planner.orientacao_text_chat ?? planner.orientacao_resposta_direta ?? null,
+          contrato: contratoContinuidadeAtual?.contrato ?? planner.entrega_text_chat,
+          resultadosComprovados: resultados.filter(r => r.aprovado).map(r => r.resumo),
+          capacidades: capacidadesTextChat,
+          memoria: checkpointer.obterOuCriar(threadId).memoria_recente,
+          baloes: fala.baloes_whatsapp.map(b => b.texto)
+        });
+        fala.baloes_whatsapp = verificacao.erro ? [] : verificacao.baloesAprovados.map(i => fala.baloes_whatsapp[i]);
+        checkpointer.registrarEtapa(threadId, { turno: 1, node_id: 'porta_saida',
+          titulo: abertura ? 'Porta de saída: abertura' : 'Porta de saída: continuação',
+          timestamp: new Date().toISOString(), duracao_ms: 0,
+          dados_estruturados: { descartados: verificacao.descartados, baloes_enviados: fala.baloes_whatsapp.length, erro: verificacao.erro ?? null } });
+      }
+      if (fala.baloes_whatsapp.length === 0) {
+        // Fail-closed: nada sai; o pedido não se perde e o trabalho já terminou.
+        checkpointer.registrarPedidoSemResposta(threadId, turno.mensagens_acumuladas.at(-1)?.message_id ?? key, turno.texto_consolidado);
+        if (ids.length) checkpointer.marcarTrabalho(threadId, ids, 'finalizada');
+        return;
+      }
       const comprovantes = deps.canalEvolution
         ? await enviarBaloesWhatsapp({ canal: deps.canalEvolution, telefone: turno.remetente_whatsapp, baloes: fala.baloes_whatsapp, idempotencyBase: key })
         : [];
@@ -723,25 +753,6 @@ export async function executarHarnessFluxo(
     .filter(r => !r.aprovado)
     .flatMap(r => r.ultimoValidador?.lacunas ?? []);
 
-  // Filtro de repetição por memória curta: julgamento semântico (modelo), aplicação determinística
-  // (remoção por índice). Não roda quando o sistema entrega o pareamento sem fala do text_chat.
-  const pareamentoSeraEntreguePeloSistema = Boolean(deps.canalEvolution && conexaoWhatsapp
-    && ((conexaoWhatsapp.status === 'codigo' && conexaoWhatsapp.codigo) || (conexaoWhatsapp.status === 'qr' && conexaoWhatsapp.printBase64)));
-  if (!pareamentoSeraEntreguePeloSistema) {
-    const filtro = await filtrarContratoContraMemoria({
-      modelo, modeloTextChat, entrega: planner.entrega_text_chat,
-      memoria: checkpointer.obterOuCriar(threadId).memoria_recente, mensagemUsuario: turno.texto_consolidado
-    });
-    if (filtro.omitidos.length > 0 || filtro.erro) {
-      planner = { ...planner, entrega_text_chat: filtro.entrega };
-      checkpointer.registrarEtapa(threadId, {
-        turno: 1, node_id: 'text_chat', titulo: 'Filtro de memória curta',
-        timestamp: new Date().toISOString(), duracao_ms: 0,
-        dados_estruturados: { omitidos: filtro.omitidos, erro: filtro.erro ?? null }
-      });
-    }
-  }
-
   const exigeHitl = !respostaDireta && planner.exige_confirmacao_humana;
   if (exigeHitl) {
     checkpointer.registrarInterrupt(threadId, {
@@ -771,18 +782,15 @@ export async function executarHarnessFluxo(
   let versaoAntesTextChat = 0;
   let respSint: { dados: unknown };
   let respostaFinal: ReturnType<typeof RespostaFinalSchema.parse>;
+  let payloadTextChat: Record<string, unknown> = {};
+  let pareamentoEntreguePeloSistema = false;
   for (let tentativa = 0; ; tentativa += 1) {
   versaoAntesTextChat = versaoEfetiva();
   const contratanteAntes = checkpointer.versaoContratante(threadId);
   // Pareamento já entregue pelo sistema (instruções + código/QR em balões próprios): não há o que o text_chat acrescentar.
-  const pareamentoEntreguePeloSistema = Boolean(deps.canalEvolution && conexaoWhatsapp
+  pareamentoEntreguePeloSistema = Boolean(deps.canalEvolution && conexaoWhatsapp
     && ((conexaoWhatsapp.status === 'codigo' && conexaoWhatsapp.codigo) || (conexaoWhatsapp.status === 'qr' && conexaoWhatsapp.printBase64)));
-  respSint = pareamentoEntreguePeloSistema
-    ? { dados: { baloes_whatsapp: [], aguardando_confirmacao_hitl: false, idempotency_key: idempotencyKey } as unknown }
-    : await modelo.gerarJson({
-    modelo: modeloTextChat, raciocinio: 'ativo',
-    systemPrompt: prompts.text_chatMd,
-    userPrompt: JSON.stringify({
+  payloadTextChat = {
       fase: respostaDireta ? 'responder_direto' : 'resultado_final',
       pedido_original: turno.texto_consolidado,
       pendencias_sem_satisfacao: pendenciasSemSatisfacao,
@@ -806,7 +814,13 @@ export async function executarHarnessFluxo(
       lacunas_restantes: aprovadoGeral ? [] : lacunasGerais,
       aguardando_confirmacao_hitl: exigeHitl,
       idempotency_key: idempotencyKey
-    }),
+  };
+  respSint = pareamentoEntreguePeloSistema
+    ? { dados: { baloes_whatsapp: [], aguardando_confirmacao_hitl: false, idempotency_key: idempotencyKey } as unknown }
+    : await modelo.gerarJson({
+    modelo: modeloTextChat, raciocinio: 'ativo',
+    systemPrompt: prompts.text_chatMd,
+    userPrompt: JSON.stringify(payloadTextChat),
     schema: RespostaFinalSchema
   });
   respostaFinal = pareamentoEntreguePeloSistema
@@ -832,6 +846,82 @@ export async function executarHarnessFluxo(
     });
     return { ok: true, interrompidoPorContexto: true, planner, aprovadoNaRubrica: aprovadoGeral };
   }
+  }
+
+  // PORTA DE SAÍDA: julgamento semântico do que o text_chat REALMENTE escreveu,
+  // aplicado estruturalmente por índice, antes de qualquer envio. O verificador vê
+  // tudo o que a fala tinha de respeitar (contrato, orientação, resultados comprovados,
+  // capacidades, memória) — um julgador sem esse material piora a saída a cada rodada
+  // de reparo, então a reparação é UMA só, com contexto completo + motivos. Sem balões
+  // aprovados ou com erro do verificador, nada sai (fail-closed) e o pedido fica
+  // registrado para retomada; fail-open não é controle.
+  if (!pareamentoEntreguePeloSistema && respostaFinal.baloes_whatsapp.length > 0) {
+    const tPorta = Date.now();
+    const baloesGerados = respostaFinal.baloes_whatsapp.length;
+    const argsPorta = {
+      modelo, modeloTextChat,
+      mensagemUsuario: turno.texto_consolidado,
+      orientacao: planner.orientacao_text_chat ?? planner.orientacao_resposta_direta ?? null,
+      contrato: planner.entrega_text_chat,
+      resultadosComprovados: todosResultados.filter(r => r.aprovado).map(r => r.resumo),
+      capacidades: capacidadesTextChat,
+      memoria: checkpointer.obterOuCriar(threadId).memoria_recente
+    };
+    const verificacao = await verificarFalaDeSaida({ ...argsPorta, baloes: respostaFinal.baloes_whatsapp.map(b => b.texto) });
+    let reparada = false;
+    let motivosDescarte = verificacao.descartados;
+    if (verificacao.erro) {
+      respostaFinal.baloes_whatsapp = [];
+      respostaFinal.ofertas_feitas = [];
+    } else if (verificacao.descartados.length > 0) {
+      const aprovadosOriginais = verificacao.baloesAprovados.map(i => respostaFinal.baloes_whatsapp[i]);
+      try {
+        const respReparo = await modelo.gerarJson({
+          modelo: modeloTextChat, raciocinio: 'ativo', systemPrompt: prompts.text_chatMd,
+          userPrompt: JSON.stringify({
+            ...payloadTextChat,
+            feedback_porta_saida: {
+              descartados: verificacao.descartados,
+              instrucao: 'Reescreva apenas os balões descartados, corrigindo os motivos. Não repita os balões aprovados. Não inclua nada fora do contrato e dos resultados comprovados.'
+            }
+          }),
+          schema: RespostaFinalSchema
+        });
+        const falaReparo = RespostaFinalSchema.parse(respReparo.dados);
+        const verificacaoReparo = await verificarFalaDeSaida({ ...argsPorta, baloes: falaReparo.baloes_whatsapp.map(b => b.texto) });
+        if (verificacaoReparo.erro) {
+          respostaFinal.baloes_whatsapp = [];
+          respostaFinal.ofertas_feitas = [];
+          motivosDescarte = verificacaoReparo.descartados;
+        } else {
+          respostaFinal.baloes_whatsapp = [...aprovadosOriginais, ...verificacaoReparo.baloesAprovados.map(i => falaReparo.baloes_whatsapp[i])];
+          respostaFinal.ofertas_feitas = falaReparo.ofertas_feitas ?? [];
+          reparada = true;
+          motivosDescarte = verificacaoReparo.descartados;
+        }
+      } catch {
+        // Reparo falhou: ficam só os aprovados originais; ofertas podem ter morrido com os balões descartados.
+        respostaFinal.baloes_whatsapp = aprovadosOriginais;
+        respostaFinal.ofertas_feitas = [];
+      }
+    }
+    if (respostaFinal.baloes_whatsapp.length === 0) {
+      checkpointer.registrarPedidoSemResposta(threadId, turno.mensagens_acumuladas.at(-1)?.message_id ?? `${threadId}:${versaoEfetiva()}`, turno.texto_consolidado);
+    }
+    checkpointer.registrarEtapa(threadId, {
+      turno: 1,
+      node_id: 'porta_saida',
+      titulo: 'Porta de saída',
+      timestamp: new Date().toISOString(),
+      duracao_ms: Date.now() - tPorta,
+      dados_estruturados: {
+        baloes_gerados: baloesGerados,
+        descartados: motivosDescarte,
+        reparada,
+        baloes_enviados: respostaFinal.baloes_whatsapp.length,
+        erro: verificacao.erro ?? null
+      }
+    });
   }
 
   let comprovantesPareamento: unknown[] = [];

@@ -8,6 +8,7 @@ import { CheckpointerHarness } from '../io/checkpointer-harness.js';
 import { criarFontesDominioEmMemoria } from '../io/repositorio-historico-wpp.js';
 import type { PortaModeloJson } from '../io/cliente-nvidia-ultra.js';
 import type { PromptsHarness } from '../io/carregar-prompts-harness.js';
+import { PORTA_SAIDA_PROMPT } from '../regras/porta-saida-harness.js';
 
 const PROMPTS: PromptsHarness = { plannerMd: 'planner md', validadorMd: 'v', text_chatMd: 'text_chat md', skillOnboardingMd: 's', skillTriagemWppMd: 'w' };
 
@@ -21,6 +22,10 @@ function modelo(tratados: string[]): PortaModeloJson {
           entrega_text_chat: { fatos_autorizados: ['x'], proibido_afirmar: [], perguntas: [], valores_para_copiar: [], ordem_semantica: ['a'], acao_se_contexto_mudou: 'replanejar', pedidos_tratados: tratados },
           estrategia: 'Sem subagente.', exige_confirmacao_humana: false, subtarefas: []
         }) };
+      }
+      if (req.systemPrompt === PORTA_SAIDA_PROMPT) {
+        const baloes = ((JSON.parse(req.userPrompt).baloes_escritos ?? []) as { indice: number }[]);
+        return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ decisoes: baloes.map(b => ({ indice: b.indice, decisao: 'enviar' as const, motivo: 'ok' })) }) };
       }
       return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ baloes_whatsapp: [{ texto: 'a', papel: 'contexto' }, { texto: 'b', papel: 'contexto' }], aguardando_confirmacao_hitl: false, idempotency_key: 'k' }) };
     }
