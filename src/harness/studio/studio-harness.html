@@ -773,6 +773,8 @@
     
     function classificarTipoNo(id, label) {
       const s = (id + ' ' + label).toLowerCase();
+      if (/silencio|pendente/.test(s)) return 'k-estado';
+      if (/porta_saida/.test(s)) return 'k-llm';
       if (/start|gatilho|fim|end|concilia|parada|harness|codigo/.test(s)) return 'k-codigo';
       if (/planner|validador|text_chat|coletor|verificador|agente|subagente|redator|llm/.test(s)) return 'k-llm';
       if (/briefing|devolutiva|estado|banco|memoria/.test(s)) return 'k-estado';
@@ -856,7 +858,7 @@
         div.dataset.nodeId = no.id;
         const subModelo = no.id === 'planner' || no.id === 'executor' ? '<span class="modelo">ultra-550b</span>' :
                           no.id === 'validador' ? '<span class="modelo">super-vl</span>' :
-                          no.id === 'text_chat' ? '<span class="modelo">bolt-e4b</span>' : '';
+                          (no.id === 'text_chat' || no.id === 'porta_saida') ? '<span class="modelo">bolt-e4b</span>' : '';
         div.innerHTML = `<span class="node-name"></span>${subModelo}<span class="port-out bottom" title="Arraste para conectar linha"></span>`;
         div.querySelector('.node-name').textContent = no.label;
 

@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+import { NOS_HARNESS } from '../regras/topologia-harness.js';
 import { criarGrafoPadraoStudio, RepositorioGrafoStudio } from './repositorio-grafo-studio.js';
 
 describe('repositorio-grafo-studio', () => {
@@ -16,7 +17,7 @@ describe('repositorio-grafo-studio', () => {
     const repo = new RepositorioGrafoStudio(path.join(tmpDir, 'grafo.json'));
 
     const inicial = repo.carregar();
-    assert.equal(inicial.grafo.nodes.length, 8);
+    assert.equal(inicial.grafo.nodes.length, NOS_HARNESS.length);
 
     const modificado = criarGrafoPadraoStudio();
     modificado.nodes[2] = { ...modificado.nodes[2]!, label: 'cérebro' };
@@ -28,7 +29,9 @@ describe('repositorio-grafo-studio', () => {
     assert.ok(salvo.alteracao.resumo_mudancas.some(m => m.includes('cérebro')));
 
     const recarregado = repo.carregar();
-    assert.equal(recarregado.grafo.nodes.length, 9);
+    // Estrutura vem do código: nó custom fica, aresta custom e renomeação de nó do harness não.
+    assert.equal(recarregado.grafo.nodes.length, NOS_HARNESS.length + 1);
+    assert.equal(recarregado.grafo.edges.length, criarGrafoPadraoStudio().edges.length);
     assert.equal(recarregado.historico[0]?.motivo, 'Preciso transcrever áudios antes do Planner');
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });

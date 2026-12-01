@@ -6,6 +6,7 @@
  */
 
 import { z } from 'zod';
+import type { NoHarnessId } from './topologia-harness.js';
 
 export const NivelPermissaoSchema = z.enum(['ler', 'escrever', 'executar', 'excluir']);
 
@@ -262,15 +263,7 @@ export type ValidadorResultado = z.infer<typeof ValidadorResultadoSchema>;
 export type BalaoWhatsapp = z.infer<typeof BalaoWhatsappSchema>;
 export type RespostaFinal = z.infer<typeof RespostaFinalSchema>;
 
-export type StudioNodeId =
-  | 'start'
-  | 'guardrails'
-  | 'planner'
-  | 'harness'
-  | 'subagent'
-  | 'validador'
-  | 'text_chat'
-  | 'end';
+export type StudioNodeId = NoHarnessId;
 
 export type StudioNodeStatus = 'idle' | 'running' | 'done' | 'retry' | 'skipped' | 'interrupted' | 'error';
 

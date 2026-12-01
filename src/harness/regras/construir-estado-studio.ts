@@ -11,6 +11,7 @@ import type {
   StudioNodeId,
   StudioNodeStatus
 } from './harness-schemas.js';
+import { ARESTAS_HARNESS, NOS_HARNESS } from './topologia-harness.js';
 
 export interface EstadoVisualFluxo {
   readonly statusPorNo: Partial<Record<StudioNodeId, StudioNodeStatus>>;
@@ -22,16 +23,13 @@ export interface EstadoVisualFluxo {
   readonly totalRubrics?: number;
 }
 
-const TOPOLOGIA_BASE: Omit<StudioNode, 'status' | 'hover_popup'>[] = [
-  { id: 'start', label: 'start', subtitulo: 'Buffer WhatsApp', source_ids: [], target_ids: ['guardrails'] },
-  { id: 'guardrails', label: 'guardrails', subtitulo: 'PII + Auth', source_ids: ['start'], target_ids: ['planner'] },
-  { id: 'planner', label: 'planner', subtitulo: 'Metas + Rubric', source_ids: ['guardrails', 'validador'], target_ids: ['harness', 'text_chat'] },
-  { id: 'harness', label: 'harness', subtitulo: 'Permissões + Skill', source_ids: ['planner'], target_ids: ['subagent'] },
-  { id: 'subagent', label: 'subagent', subtitulo: 'Executor + Evidência', source_ids: ['harness', 'validador'], target_ids: ['validador'] },
-  { id: 'validador', label: 'validador', subtitulo: 'Auditoria Rubric', source_ids: ['subagent'], target_ids: ['subagent', 'planner'] },
-  { id: 'text_chat', label: 'text_chat', subtitulo: 'Resposta Evolution', source_ids: ['planner'], target_ids: ['end'] },
-  { id: 'end', label: 'end', subtitulo: 'Fim do Turno', source_ids: ['text_chat'], target_ids: [] }
-];
+const TOPOLOGIA_BASE: Omit<StudioNode, 'status' | 'hover_popup'>[] = NOS_HARNESS.map(no => ({
+  id: no.id,
+  label: no.label,
+  subtitulo: no.subtitulo,
+  source_ids: ARESTAS_HARNESS.filter(a => a.target === no.id).map(a => a.source),
+  target_ids: ARESTAS_HARNESS.filter(a => a.source === no.id).map(a => a.target)
+}));
 
 function montarHoverPopup(id: StudioNodeId, estado: EstadoVisualFluxo): StudioNode['hover_popup'] {
   if (id === 'start') {
@@ -104,8 +102,30 @@ function montarHoverPopup(id: StudioNodeId, estado: EstadoVisualFluxo): StudioNo
       ]
     };
   }
+  if (id === 'porta_saida') {
+    return {
+      resumo: 'Modelo confere o que o text_chat escreveu (sentido, contrato, memória) antes de qualquer envio; o código só corta por índice.',
+      itens_internos: [
+        { chave: 'Veredito por balão', valor: 'enviar / descartar (indevido, resposta_necessaria, redundante)' },
+        { chave: 'Reescrita', valor: 'Uma só, com motivos e lista avoid' },
+        { chave: 'Erro da porta', valor: 'Fail-closed: nada sai' }
+      ]
+    };
+  }
+  if (id === 'silencio') {
+    return {
+      resumo: 'O planner decidiu não falar neste turno (responder=false). Lido e reação sim; sem fala, sem digitando, sem pedido pendente.',
+      itens_internos: [{ chave: 'Quem decide', valor: 'Planner (modelo), não o código' }]
+    };
+  }
+  if (id === 'pendente') {
+    return {
+      resumo: 'Pedido do usuário sem resposta comprovada: fica registrado no checkpoint, com no máximo uma retomada automática.',
+      itens_internos: [{ chave: 'Retomada', valor: 'No máximo uma, durável no checkpoint' }]
+    };
+  }
   return {
-    resumo: 'Encerramento do turno com estado salvo no checkpointer.',
+    resumo: 'Encerramento com estado salvo no checkpointer.',
     itens_internos: [{ chave: 'Status', valor: 'Turno concluído' }]
   };
 }

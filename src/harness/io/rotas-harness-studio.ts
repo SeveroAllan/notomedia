@@ -80,7 +80,7 @@ export function criarManipuladorRotasHarnessStudio(deps: DependenciasRotasHarnes
     }
 
     if (metodo === 'GET' && url.pathname === '/api/harness/graph') {
-      responderJson(res, 200, repoGrafo.carregar());
+      responderJson(res, 200, { ...repoGrafo.carregar(), fonte: 'regras/topologia-harness.ts' });
       return true;
     }
 

@@ -173,7 +173,7 @@ export async function executarHarnessFluxo(
 
   checkpointer.atualizarVisual(threadId, {
     mensagensAcumuladas: turno.mensagens_acumuladas.length,
-    statusPorNo: { start: 'done', guardrails: 'running' }
+    statusPorNo: { start: 'done', guardrails: 'running', porta_saida: 'idle', silencio: 'idle', pendente: 'idle' }
   });
 
   const t0 = Date.now();
@@ -368,9 +368,9 @@ export async function executarHarnessFluxo(
         emojiSilencio && refsSilencio.at(-1) ? deps.canalEvolution.reagir?.({ telefone: turno.remetente_whatsapp, mensagem: refsSilencio.at(-1)!, emoji: emojiSilencio }) : undefined
       ]);
     }
-    checkpointer.atualizarVisual(threadId, { planner, statusPorNo: { planner: 'done', harness: 'skipped', subagent: 'skipped', validador: 'skipped', text_chat: 'skipped' } });
+    checkpointer.atualizarVisual(threadId, { planner, statusPorNo: { planner: 'done', harness: 'skipped', subagent: 'skipped', validador: 'skipped', text_chat: 'skipped', silencio: 'done', end: 'done' } });
     checkpointer.registrarEtapa(threadId, {
-      turno: 1, node_id: 'planner', titulo: 'Silêncio decidido pelo planner (sem fala)',
+      turno: 1, node_id: 'silencio', titulo: 'Silêncio decidido pelo planner (sem fala)',
       timestamp: new Date().toISOString(), duracao_ms: Date.now() - tPlanner,
       dados_estruturados: { responder: false, motivo_silencio: planner.motivo_silencio, reacao: interpretacao.reacao }
     });
@@ -525,6 +525,7 @@ export async function executarHarnessFluxo(
       // na entrada e depois da porta: turno irmão que fala nesse meio-tempo torna a fala obsoleta.
       const versaoNoEnvio = versaoEfetiva();
       if (fala.baloes_whatsapp.length > 0) {
+        checkpointer.atualizarVisual(threadId, { statusPorNo: { porta_saida: 'running' } });
         const verificacao = await verificarFalaDeSaida({
           modelo, modeloTextChat,
           mensagemUsuario: turno.texto_consolidado,
@@ -536,6 +537,7 @@ export async function executarHarnessFluxo(
           baloes: fala.baloes_whatsapp.map(b => b.texto)
         });
         fala.baloes_whatsapp = verificacao.erro ? [] : verificacao.baloesAprovados.map(i => fala.baloes_whatsapp[i]);
+        checkpointer.atualizarVisual(threadId, { statusPorNo: { porta_saida: 'done' } });
         checkpointer.registrarEtapa(threadId, { turno: 1, node_id: 'porta_saida',
           titulo: abertura ? 'Porta de saída: abertura' : 'Porta de saída: continuação',
           timestamp: new Date().toISOString(), duracao_ms: 0,
@@ -901,6 +903,7 @@ export async function executarHarnessFluxo(
   if (!pareamentoEntreguePeloSistema && respostaFinal.baloes_whatsapp.length > 0) {
     const tPorta = Date.now();
     const baloesGerados = respostaFinal.baloes_whatsapp.length;
+    checkpointer.atualizarVisual(threadId, { statusPorNo: { porta_saida: 'running' } });
     const argsPorta = {
       modelo, modeloTextChat,
       mensagemUsuario: turno.texto_consolidado,
@@ -990,6 +993,7 @@ export async function executarHarnessFluxo(
         }
       }
     }
+    checkpointer.atualizarVisual(threadId, { statusPorNo: { porta_saida: 'done', ...(coberturaIncompleta || retomadaPorta || (respostaFinal.baloes_whatsapp.length === 0 && versaoEfetiva() === versaoInicioTurno) ? { pendente: 'done' as const } : {}) } });
     checkpointer.registrarEtapa(threadId, {
       turno: 1,
       node_id: 'porta_saida',

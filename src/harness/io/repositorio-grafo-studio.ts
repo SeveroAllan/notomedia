@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
+import { ARESTAS_HARNESS, NOS_HARNESS, idAresta } from '../regras/topologia-harness.js';
 
 export const NoGrafoCustomizadoSchema = z.object({
   id: z.string().min(1),
@@ -41,30 +42,28 @@ export type ArestaGrafoCustomizada = z.infer<typeof ArestaGrafoCustomizadaSchema
 export type GrafoCustomizado = z.infer<typeof GrafoCustomizadoSchema>;
 export type AlteracaoGrafo = z.infer<typeof AlteracaoGrafoSchema>;
 
+/** Grafo derivado da topologia real do harness (regras/topologia-harness.ts). */
 export function criarGrafoPadraoStudio(): GrafoCustomizado {
   return {
-    nodes: [
-      { id: 'start', label: 'start', x: 95, y: 20 },
-      { id: 'guardrails', label: 'guardrails', x: 95, y: 90 },
-      { id: 'planner', label: 'planner', x: 95, y: 160 },
-      { id: 'harness', label: 'harness', x: 95, y: 230 },
-      { id: 'subagent', label: 'subagent', x: 95, y: 300 },
-      { id: 'validador', label: 'validador', x: 95, y: 370 },
-      { id: 'text_chat', label: 'text_chat', x: 95, y: 440 },
-      { id: 'end', label: 'end', x: 95, y: 510 }
-    ],
-    edges: [
-      { id: 'e-start-guardrails', source: 'start', target: 'guardrails', tipo: 'normal' },
-      { id: 'e-guardrails-planner', source: 'guardrails', target: 'planner', tipo: 'normal' },
-      { id: 'e-planner-harness', source: 'planner', target: 'harness', tipo: 'normal' },
-      { id: 'e-harness-subagent', source: 'harness', target: 'subagent', tipo: 'normal' },
-      { id: 'e-subagent-validador', source: 'subagent', target: 'validador', tipo: 'normal' },
-      { id: 'e-validador-subagent', source: 'validador', target: 'subagent', tipo: 'retry' },
-      { id: 'e-validador-planner', source: 'validador', target: 'planner', tipo: 'normal' },
-      { id: 'e-planner-text_chat', source: 'planner', target: 'text_chat', tipo: 'normal' },
-      { id: 'e-text_chat-end', source: 'text_chat', target: 'end', tipo: 'normal' }
-    ]
+    nodes: NOS_HARNESS.map(n => ({ id: n.id, label: n.label, x: n.x, y: n.y })),
+    edges: ARESTAS_HARNESS.map(a => ({ id: idAresta(a), source: a.source, target: a.target, tipo: a.tipo }))
   };
+}
+
+/**
+ * A estrutura (nós e arestas do harness) SEMPRE vem do código. O arquivo salvo só contribui com
+ * posições (x,y) dos nós do código e com nós adicionados à mão (custom), sem arestas próprias.
+ */
+export function mesclarComTopologiaReal(salvo: GrafoCustomizado): GrafoCustomizado {
+  const base = criarGrafoPadraoStudio();
+  const salvos = new Map(salvo.nodes.map(n => [n.id, n]));
+  const nodes = base.nodes.map(n => {
+    const s = salvos.get(n.id);
+    return s ? { ...n, x: s.x, y: s.y } : n;
+  });
+  const idsBase = new Set(base.nodes.map(n => n.id));
+  const customs = salvo.nodes.filter(n => n.custom && !idsBase.has(n.id));
+  return { nodes: [...nodes, ...customs], edges: base.edges };
 }
 
 export function resumirMudancasGrafo(anterior: GrafoCustomizado, novo: GrafoCustomizado): string[] {
@@ -115,7 +114,7 @@ export class RepositorioGrafoStudio {
         grafo?: unknown;
         historico?: unknown;
       };
-      const grafo = GrafoCustomizadoSchema.parse(bruto.grafo);
+      const grafo = mesclarComTopologiaReal(GrafoCustomizadoSchema.parse(bruto.grafo));
       const historico = z.array(AlteracaoGrafoSchema).parse(bruto.historico ?? []);
       return { grafo, historico };
     } catch {
