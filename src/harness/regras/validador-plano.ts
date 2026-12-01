@@ -214,6 +214,7 @@ export function planoSeguro(ctx: ContextoValidacao, motivos: readonly string[]):
     motivo_silencio: null,
     orientacao_text_chat: null,
     operacoes_assuntos: [],
+    identidade_usuario: null,
     analise_pedido: 'Plano seguro: o Planner não conseguiu montar um plano válido após as tentativas.',
     classificacao_assunto: 'fiscal_operacional',
     modo_execucao: 'responder_direto',

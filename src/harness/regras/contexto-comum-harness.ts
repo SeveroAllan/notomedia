@@ -8,6 +8,7 @@
  *   integração real antes que ela exista.
  */
 
+import type { montarEstadoIdentidade } from './identidade-usuario.js';
 import { createHash } from 'node:crypto';
 import { CAPACIDADES_RUNTIME_HARNESS, type CapacidadesRuntime } from './capacidades-runtime.js';
 import { CATALOGO_TOOLS_HARNESS } from './harness-config.js';
@@ -69,6 +70,7 @@ export interface EntradaContextoComumHarness {
   readonly agoraIso?: string;
   readonly assuntosAbertos?: readonly AssuntoAberto[];
   readonly checklistCadastro?: ReturnType<typeof montarChecklistCadastro>;
+  readonly identidadeUsuario?: ReturnType<typeof montarEstadoIdentidade>;
   readonly conexaoWhatsapp?: { status: string; detalhe?: string | null } | null;
 }
 
@@ -168,6 +170,7 @@ export function montarContextoComumHarness(e: EntradaContextoComumHarness) {
     pedidos_sem_resposta: e.pedidosSemResposta ?? [],
     assuntos_abertos: (e.assuntosAbertos ?? []).filter(a => a.estado !== 'concluido'),
     checklist_cadastro: e.checklistCadastro ?? null,
+    identidade_usuario: e.identidadeUsuario ?? null,
     ofertas_pendentes: (e.ofertasPendentes ?? []).map(o => ({ id: o.id, acao: o.acao, estado: o.estado, criada_em: o.criada_em })),
     conexao_whatsapp: e.conexaoWhatsapp ?? null
   };

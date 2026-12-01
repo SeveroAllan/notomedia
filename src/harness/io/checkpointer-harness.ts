@@ -13,6 +13,7 @@ import type { EstadoVisualFluxo } from '../regras/construir-estado-studio.js';
 import { construirNosStudio } from '../regras/construir-estado-studio.js';
 import { CONTEXTO_USUARIO_HOMOLOGACAO, type ContextoUsuario } from '../regras/contexto-usuario.js';
 import type { StudioNode, StudioPainelEtapa } from '../regras/harness-schemas.js';
+import { aplicarIdentidade, type IdentidadeUsuario } from '../regras/identidade-usuario.js';
 import { aplicarOperacoesAssuntos, type AssuntoAberto, type OperacaoAssunto, type ResultadoOperacoesAssuntos } from '../regras/assuntos-abertos.js';
 
 export interface InterruptHitlPendente {
@@ -78,6 +79,7 @@ export interface EstadoThreadStudio {
   ofertas_pendentes?: OfertaPendente[];
   /** Assuntos paralelos da conversa (onboarding, pedidos), mantidos pelo código a partir das operações do Planner. */
   assuntos_abertos?: AssuntoAberto[];
+  identidade_usuario?: IdentidadeUsuario;
   /** Comprovante real: o sistema entregou instruções/código de pareamento neste momento. Só é gravado após envio bem-sucedido. */
   ultimo_pareamento_entregue?: { em: string; status: string };
   readonly thread_id: string;
@@ -277,6 +279,13 @@ export class CheckpointerHarness {
     const nova: OfertaPendente = { id: `of-${Date.now().toString(36)}-${lista.length + 1}`, acao, origem: 'planner_text_chat', estado: 'aberta', criada_em: agora, atualizada_em: agora };
     estado.ofertas_pendentes = [...lista, nova].slice(-10);
     this.salvar();
+    return nova;
+  }
+  obterIdentidade(threadId: string): IdentidadeUsuario | undefined { return this.threads.get(threadId)?.identidade_usuario; }
+  aplicarIdentidade(threadId: string, proposta: IdentidadeUsuario | null | undefined): IdentidadeUsuario {
+    const estado = this.obterOuCriar(threadId);
+    const nova = aplicarIdentidade(estado.identidade_usuario, proposta);
+    if (JSON.stringify(nova) !== JSON.stringify(estado.identidade_usuario ?? null)) { estado.identidade_usuario = nova; this.salvar(); }
     return nova;
   }
   obterAssuntos(threadId: string): readonly AssuntoAberto[] { return this.threads.get(threadId)?.assuntos_abertos ?? []; }

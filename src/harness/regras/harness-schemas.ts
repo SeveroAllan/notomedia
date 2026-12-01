@@ -5,6 +5,7 @@
  * provedores NVIDIA NIM.
  */
 
+import { IdentidadeUsuarioSchema } from './identidade-usuario.js';
 import { z } from 'zod';
 import type { NoHarnessId } from './topologia-harness.js';
 import { OperacaoAssuntoSchema } from './assuntos-abertos.js';
@@ -143,6 +144,8 @@ export const PlannerDecisaoSchema = z.object({
   entrega_text_chat: EntregaTextChatSchema.default({}),
   /** Operações propostas sobre assuntos_abertos; o código as aplica de forma determinística. */
   operacoes_assuntos: z.array(OperacaoAssuntoSchema).default([]),
+  /** Nome e tratamento que o contratante informou nesta conversa (null = nada novo). O código guarda e calcula o estado. */
+  identidade_usuario: IdentidadeUsuarioSchema.nullable().default(null),
   estrategia: z.string().min(1),
   exige_confirmacao_humana: BooleanoNvidiaSchema,
   atribuicoes: z.array(BlocoIntencaoSchema).default([]),

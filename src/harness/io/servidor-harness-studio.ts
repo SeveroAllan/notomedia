@@ -1,4 +1,5 @@
 import { criarClassificadorEspera } from './classificar-espera-baloes.js';
+import { lerApresentacaoAtendimento } from '../regras/identidade-usuario.js';
 import { criarConexaoWhatsappHarness } from './conexao-whatsapp-harness.js';
 import { capturarTelaPareamento } from './capturar-tela-pareamento.js';
 /**
@@ -90,6 +91,7 @@ export async function iniciarServidorHarnessStudio(porta = Number(process.env['H
     conexaoHarness: criarConexaoWhatsappHarness({ urlBase: process.env['EVOLUTION_API_URL'], apiKey: process.env['EVOLUTION_GLOBAL_API_KEY'], capturarQr: capturarTelaPareamento, telefonePareamento: process.env['HARNESS_TELEFONE_PAREAMENTO'], telefonesAutorizados: telefonesAllowlist }),
     // Desligado sem NOTO_APP_HOMOLOG_URL/TOKEN (aí o envio de link retorna indisponivel).
     ...(lerConfigLinksApp(process.env, telefonesAllowlist) ? { linksOnboarding: criarPortaLinksAppHttp(lerConfigLinksApp(process.env, telefonesAllowlist)) } : {}),
+    apresentacaoAtendimento: lerApresentacaoAtendimento(process.env),
     prompts,
     opcoesGuardrails: { telefonesAllowlist },
     modeloPlannerExecutor: MODELO_NVIDIA_ULTRA,

@@ -1,4 +1,5 @@
 import { ContinuidadeTextChat } from '../io/continuidade-text-chat.js';
+import { montarEstadoIdentidade, type ApresentacaoAtendimento } from '../regras/identidade-usuario.js';
 import { enviarBaloesWhatsapp } from '../io/enviar-baloes-whatsapp.js';
 import type { PortaConexaoHarness, ResultadoConexaoHarness } from '../io/conexao-whatsapp-harness.js';
 import { CATALOGO_TOOLS_HARNESS } from '../regras/harness-config.js';
@@ -91,6 +92,8 @@ export interface DependenciasExecutarHarness {
   readonly contaHarness?: PortaContaHarness;
   /** Envio de links seguros do onboarding (cofre). Sem adaptador real ligado: indisponível. */
   readonly linksOnboarding?: PortaLinksOnboarding;
+  /** HIPÓTESE configurável: quem atende e contato depois com outra pessoa. Padrão desligado. */
+  readonly apresentacaoAtendimento?: ApresentacaoAtendimento;
   /** Leitura do estado de onboarding (conta, profissionais, certificado, agenda). */
   readonly estadoOnboarding?: PortaEstadoOnboarding;
   readonly opcoesGuardrails?: OpcoesGuardrailEntrada;
@@ -269,6 +272,7 @@ export async function executarHarnessFluxo(
     ofertasPendentes: checkpointer.obterOfertas(threadId),
     assuntosAbertos: checkpointer.obterAssuntos(threadId),
     checklistCadastro: montarChecklistCadastro(checkpointer.obterOuCriar(threadId).contexto_usuario, contaContratanteExiste, estadoOnboarding ?? undefined),
+    identidadeUsuario: montarEstadoIdentidade(checkpointer.obterIdentidade(threadId), deps.apresentacaoAtendimento),
     conexaoWhatsapp: conexao ? { status: conexao.status, detalhe: conexao.status === 'erro' ? conexao.detalhe : null } : null
   });
   const contextoComumPlanner = montarContextoComumAtual();
@@ -411,6 +415,7 @@ export async function executarHarnessFluxo(
   });
 
   checkpointer.aplicarOperacoesAssuntos(threadId, planner.operacoes_assuntos ?? []);
+  checkpointer.aplicarIdentidade(threadId, planner.identidade_usuario);
   const linkOnboarding = await executarEnvioLinkOnboarding({
     porta: deps.linksOnboarding, tipo: interpretacao.envio_link, nomeAgenda: interpretacao.nome_agenda,
     medicoNome: interpretacao.medico_alvo, contaContratanteExiste,
