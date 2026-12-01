@@ -19,6 +19,7 @@ it('entrega ao planner o escopo real das fontes, incluindo o que não existe', (
     capacidades_runtime: {
       fontes_dominio: { modo: string; real_disponivel: boolean };
       tools_executaveis: Array<{ nome: string; fonte: string; oferecer_ao_usuario: boolean; nao_cobre: string }>;
+      ofertas_ao_usuario: string[];
       limite: string;
     };
     skills_disponiveis: Array<{ id: string; descricao: string }>;
@@ -28,6 +29,7 @@ it('entrega ao planner o escopo real das fontes, incluindo o que não existe', (
   assert.equal(entrada.capacidades_runtime.fontes_dominio.real_disponivel, false);
   assert.equal(notas?.fonte, 'simulada');
   assert.equal(notas?.oferecer_ao_usuario, false);
+  assert.deepEqual(entrada.capacidades_runtime.ofertas_ao_usuario, []);
   assert.ok(notas?.nao_cobre.includes('por dia/período'));
   assert.ok(notas?.nao_cobre.includes('descobrir pacientes'));
   assert.ok(entrada.capacidades_runtime.limite.includes('Não existe fonte real de conversas ou notas'));

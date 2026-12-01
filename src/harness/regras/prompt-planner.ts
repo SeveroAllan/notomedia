@@ -3,7 +3,7 @@
  * bateria de testes, para que ambos exerçam exatamente o mesmo contexto.
  */
 
-import { ESCOPO_TOOLS_EXECUTAVEIS_HARNESS, FONTES_DOMINIO_HARNESS, LIMITE_RUNTIME } from './capacidades-runtime.js';
+import { CAPACIDADES_RUNTIME_HARNESS } from './capacidades-runtime.js';
 import type { TurnoEntrada } from './harness-schemas.js';
 
 export interface EntradaPromptPlanner {
@@ -21,7 +21,7 @@ export interface EntradaPromptPlanner {
 export function montarPromptPlannerJson(e: EntradaPromptPlanner): string {
   const faltantes = e.baloesFaltantes ?? [];
   return JSON.stringify({
-    capacidades_runtime: e.capacidadesRuntime ?? { fontes_dominio: FONTES_DOMINIO_HARNESS, tools_executaveis: ESCOPO_TOOLS_EXECUTAVEIS_HARNESS, limite: LIMITE_RUNTIME },
+    capacidades_runtime: e.capacidadesRuntime ?? CAPACIDADES_RUNTIME_HARNESS,
     portas_onboarding: e.portasOnboarding ?? null,
     agora_iso: e.agoraIso ?? new Date().toISOString(),
     tenant_id: e.turno.tenant_id,
@@ -31,7 +31,7 @@ export function montarPromptPlannerJson(e: EntradaPromptPlanner): string {
     skills_disponiveis: [
       {
         id: 'triagem-whatsapp-nf',
-        descricao: 'Somente homologação simulada: para subtarefa com paciente/contato identificado, exercita localização de conversa, extração e cruzamento com registros de teste. Não é fonte real, não lista pacientes nem notas por período.'
+        descricao: 'Uso interno de homologação simulada, sem oferta ao usuário: só pode exercitar subtarefa quando o próprio teste nomear paciente/contato. Não é fonte real, não lista pacientes nem notas por período.'
       }
     ],
     memoria_recente: e.memoriaRecente,

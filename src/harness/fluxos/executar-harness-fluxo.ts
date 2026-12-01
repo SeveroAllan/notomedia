@@ -2,7 +2,7 @@ import { planejarContinuidade } from '../io/planejar-continuidade.js';
 import { ContinuidadeTextChat } from '../io/continuidade-text-chat.js';
 import { enviarBaloesWhatsapp } from '../io/enviar-baloes-whatsapp.js';
 import type { PortaConexaoHarness, ResultadoConexaoHarness } from '../io/conexao-whatsapp-harness.js';
-import { ESCOPO_TOOLS_EXECUTAVEIS_HARNESS, FONTES_DOMINIO_HARNESS, LIMITE_RUNTIME, TOOLS_EXECUTAVEIS_HARNESS } from '../regras/capacidades-runtime.js';
+import { CAPACIDADES_RUNTIME_HARNESS, TOOLS_EXECUTAVEIS_HARNESS } from '../regras/capacidades-runtime.js';
 import { validarAncorasNaFonte } from '../regras/validar-ancoras-na-fonte.js';
 /**
  * Orquestrador principal do Harness: conecta Buffer → Guardrails → Planner
@@ -206,7 +206,7 @@ export async function executarHarnessFluxo(
       whatsapp_conectado: estadoConta.whatsapp_web_conectado
     }
   };
-  const capacidadesTextChat = { fontes_dominio: FONTES_DOMINIO_HARNESS, tools_executaveis: ESCOPO_TOOLS_EXECUTAVEIS_HARNESS, limite: LIMITE_RUNTIME };
+  const capacidadesTextChat = CAPACIDADES_RUNTIME_HARNESS;
   const pendenciasSemSatisfacao = pendenciasSemSatisfacaoHa({ trabalho: checkpointer.obterTrabalhoAberto(threadId), memoria: memoriaRecente, agora: new Date() });
   const montarPromptPlanner = (baloesFaltantes: string[]) =>
     montarPromptPlannerJson({ turno, estadoConta, contextoUsuario, memoriaRecente, estadoTrabalho, baloesFaltantes, portasOnboarding: { conexao: !!deps.conexaoHarness, conta: !!deps.contaHarness, aguardando_confirmacao_conta: checkpointer.aguardandoConfirmacaoConta(threadId) } });

@@ -46,3 +46,10 @@ export const ESCOPO_TOOLS_EXECUTAVEIS_HARNESS = [
 ] as const;
 
 export const LIMITE_RUNTIME = 'Esta versão de homologação só consulta dados de teste/simulados. Não existe fonte real de conversas ou notas nesta branch, nem ferramenta para listar ou contar notas por dia/período, nem para descobrir pacientes sem nome. Ferramentas ausentes desta lista não executam como subtarefas. Conexão, quando habilitada em portas_onboarding, é executada separadamente pelo sistema. Informe a limitação sem prometer envio, conclusão ou prazo, sem pedir nova confirmação para a mesma ação e sem oferecer uma consulta simulada ou mais estreita como se respondesse o pedido original.';
+
+export const CAPACIDADES_RUNTIME_HARNESS = {
+  fontes_dominio: FONTES_DOMINIO_HARNESS,
+  tools_executaveis: ESCOPO_TOOLS_EXECUTAVEIS_HARNESS,
+  ofertas_ao_usuario: [] as string[],
+  limite: LIMITE_RUNTIME
+} as const;
