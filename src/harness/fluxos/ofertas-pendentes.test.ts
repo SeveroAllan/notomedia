@@ -24,12 +24,12 @@ function modelo(opts: { conexao?: string; origem?: string; ref?: string | null; 
     }
   };
 }
-function rodar(ck: CheckpointerHarness, id: string, m: PortaModeloJson) {
+function rodar(ck: CheckpointerHarness, id: string, m: PortaModeloJson, ts = '2026-11-28T15:01:00Z') {
   const iniciados: string[] = []; const falas: string[] = [];
   const deps: any = { modelo: m, checkpointer: ck, fontes: criarFontesDominioEmMemoria(), prompts: PROMPTS,
     conexaoHarness: { async iniciar(_t: string, modo: string) { iniciados.push(modo); return { status: 'codigo', codigo: 'ABCDEFGH' }; }, async consultar() { return false; } },
     canalEvolution: { async enviarTexto(p: any) { falas.push(p.texto); return { ok: true }; }, async enviarMidiaBase64() { return { ok: true }; } } };
-  const p = executarHarnessFluxo({ thread_id: 'th-o', tenant_id: 't', remetente_whatsapp: TEL, mensagens_acumuladas: [{ message_id: id, timestamp: '2026-11-28T15:01:00Z', texto: 'x', tipo: 'texto' }], texto_consolidado: 'x' }, deps);
+  const p = executarHarnessFluxo({ thread_id: 'th-o', tenant_id: 't', remetente_whatsapp: TEL, mensagens_acumuladas: [{ message_id: id, timestamp: ts, texto: 'x', tipo: 'texto' }], texto_consolidado: 'x' }, deps);
   return p.then(() => ({ iniciados, falas }));
 }
 
@@ -81,12 +81,25 @@ describe('ofertas pendentes e aceite de conexão', () => {
     assert.equal(new CheckpointerHarness(arq).obterOfertas('th-o')[0]!.estado, 'aberta');
   });
 
-  it('aceite de oferta já aceita não reexecuta; com comprovante informa já enviado', async () => {
+  it('aceite de oferta já aceita não reexecuta; entrega posterior à mensagem silencia', async () => {
     const ck = new CheckpointerHarness();
     await rodar(ck, 'f1', modelo({ id: 'f1', ofertaPlanner: true, ofertaFala: true }));
     const id = ck.obterOfertas('th-o')[0]!.id;
     await rodar(ck, 'f2', modelo({ id: 'f2', conexao: 'confirmada_codigo', origem: 'aceite_de_oferta', ref: id }));
     const r = await rodar(ck, 'f3', modelo({ id: 'f3', conexao: 'confirmada_codigo', origem: 'aceite_de_oferta', ref: id }));
+    assert.deepEqual(r.iniciados, []);
+    assert.deepEqual(r.falas, []); // comprovante posterior à mensagem: a própria entrega já respondeu
+    assert.deepEqual(ck.obterOfertas('th-o').map(o => o.estado), ['aceita']);
+    assert.equal(ck.obterPedidosSemResposta('th-o').length, 0);
+  });
+
+  it('aceite de oferta já aceita com pedido posterior à entrega informa o fato, sem afirmar validade', async () => {
+    const ck = new CheckpointerHarness();
+    await rodar(ck, 'f1', modelo({ id: 'f1', ofertaPlanner: true, ofertaFala: true }));
+    const id = ck.obterOfertas('th-o')[0]!.id;
+    await rodar(ck, 'f2', modelo({ id: 'f2', conexao: 'confirmada_codigo', origem: 'aceite_de_oferta', ref: id }));
+    const depoisDaEntrega = new Date(Date.now() + 60000).toISOString();
+    const r = await rodar(ck, 'f4', modelo({ id: 'f4', conexao: 'confirmada_codigo', origem: 'aceite_de_oferta', ref: id }), depoisDaEntrega);
     assert.deepEqual(r.iniciados, []);
     assert.equal(r.falas.length, 1);
     assert.deepEqual(ck.obterOfertas('th-o').map(o => o.estado), ['aceita']);

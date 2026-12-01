@@ -309,20 +309,25 @@ export async function executarHarnessFluxo(
 
   if (conexaoAmbigua) {
     if (ofertaReferenciada?.estado === 'aceita') {
-      // Execução pulada: outro turno já assumiu essa oferta. Atualização só com comprovante real de entrega;
-      // sem comprovante, silêncio — nada é afirmado e o pedido fica registrado para não se perder.
+      // Execução pulada: outro turno já assumiu essa oferta. O comprovante prova a ENTREGA, não a validade
+      // do código. Se a entrega já respondeu a esta mensagem (comprovante posterior a ela), silêncio —
+      // confirmar de novo seria redundante. Se o pedido chegou depois da entrega, atualiza só com o fato
+      // comprovado. Sem comprovante, silêncio e o pedido fica registrado para não se perder.
       const comprovante = checkpointer.obterUltimoPareamento(threadId);
-      if (comprovante) {
-        const orient = 'As instruções e o código de pareamento já foram entregues nesta conversa (envio confirmado). Confirme em uma frase curta que o passo a passo e o código já foram enviados e seguem valendo; não reenvie, não prometa novo envio, não ofereça de novo e não diga que já conectou.';
+      const tsUltimaMensagem = Date.parse(turno.mensagens_acumuladas.at(-1)?.timestamp ?? '');
+      const tsComprovante = comprovante ? Date.parse(comprovante.em) : Number.NaN;
+      const entregaPosteriorAMensagem = Number.isFinite(tsComprovante) && Number.isFinite(tsUltimaMensagem) && tsComprovante >= tsUltimaMensagem;
+      if (comprovante && !entregaPosteriorAMensagem) {
+        const orient = 'As instruções e o código de pareamento já foram entregues nesta conversa (envio confirmado). Diga em uma frase curta que o passo a passo e o código já foram enviados aqui; não afirme que o código ainda é válido (não há verificação de validade), não reenvie, não prometa novo envio, não ofereça de novo e não diga que já conectou.';
         planner = { ...planner, modo_execucao: 'responder_direto', subtarefas: [], exige_confirmacao_humana: false, orientacao_resposta_direta: orient,
-          entrega_text_chat: { fatos_autorizados: ['O passo a passo e o código de pareamento já foram enviados nesta conversa e seguem valendo.'], proibido_afirmar: ['novo código gerado', 'reenvio', 'conexão concluída sem confirmação real'], perguntas: [],
+          entrega_text_chat: { fatos_autorizados: ['O passo a passo e o código de pareamento já foram enviados nesta conversa.'], proibido_afirmar: ['código ainda válido', 'novo código gerado', 'reenvio', 'conexão concluída sem confirmação real'], perguntas: [],
             valores_para_copiar: [], ordem_semantica: ['informar que as instruções já foram enviadas'], acao_se_contexto_mudou: 'descartar_fala', pedidos_tratados: [], ofertas: [] } };
       } else {
-        checkpointer.registrarPedidoSemResposta(threadId, turno.mensagens_acumuladas.at(-1)?.message_id ?? `${threadId}:pareamento`, turno.texto_consolidado);
+        if (!comprovante) checkpointer.registrarPedidoSemResposta(threadId, turno.mensagens_acumuladas.at(-1)?.message_id ?? `${threadId}:pareamento`, turno.texto_consolidado);
         checkpointer.registrarEtapa(threadId, {
-          turno: 1, node_id: 'planner', titulo: 'Execução pulada sem comprovante de entrega: silêncio',
+          turno: 1, node_id: 'planner', titulo: comprovante ? 'Execução pulada: entrega já respondeu a esta mensagem, silêncio' : 'Execução pulada sem comprovante de entrega: silêncio',
           timestamp: new Date().toISOString(), duracao_ms: 0,
-          dados_estruturados: { oferta_ref_id: interpretacao.oferta_ref_id, estado_oferta: ofertaReferenciada.estado }
+          dados_estruturados: { oferta_ref_id: interpretacao.oferta_ref_id, estado_oferta: ofertaReferenciada.estado, comprovante_em: comprovante?.em ?? null }
         });
         return { ok: true, interrompidoPorContexto: false, planner, aprovadoNaRubrica: true };
       }
