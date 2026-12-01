@@ -34,16 +34,16 @@ export function gerarSeguimentosAutomaticos(p: {
   pedidosSemResposta: readonly { id: string }[]; tarefasAguardandoResposta: readonly { id: string }[]; assuntos: readonly AssuntoAberto[];
   novoId: () => string;
 }): Seguimento[] {
-  const ja = new Set(p.existentes.filter(s => s.estado === 'agendado').map(s => s.origem_id));
+  const ja = new Set(p.existentes.filter(s => s.estado === 'agendado' || s.estado === 'devolvido_ao_planner').map(s => s.origem_id));
   const novos: Seguimento[] = [];
   const iso = p.agora.toISOString();
-  const add = (gatilho: Seguimento['gatilho'], origem: string, motivo: string) => {
+  const add = (gatilho: Seguimento['gatilho'], origem: string, motivo: string, natureza: Seguimento['natureza']) => {
     if (ja.has(origem)) return; ja.add(origem);
-    novos.push({ id: p.novoId(), gatilho, origem_id: origem, remetente: p.remetente, quando: iso, motivo, estado: 'agendado', sem_resposta: 0, criado_em: iso, disparado_em: null, seco: false });
+    novos.push({ id: p.novoId(), gatilho, natureza, nota: null, motivo_devolucao: null, origem_id: origem, remetente: p.remetente, quando: iso, motivo, estado: 'agendado', sem_resposta: 0, criado_em: iso, disparado_em: null, seco: false });
   };
-  for (const t of p.tarefasAguardandoResposta) add('tarefa_pendente', t.id, 'voltar com o resultado da tarefa');
-  for (const r of p.pedidosSemResposta) add('tarefa_pendente', r.id, 'pedido sem resposta');
+  for (const t of p.tarefasAguardandoResposta) add('tarefa_pendente', t.id, 'voltar com o resultado da tarefa', 'obrigatorio');
+  for (const r of p.pedidosSemResposta) add('tarefa_pendente', r.id, 'pedido sem resposta', 'discricionario');
   const limite = p.agora.getTime() - p.cfg.assunto_parado_horas * 3_600_000;
-  for (const a of p.assuntos) if (a.estado !== 'concluido' && Date.parse(a.atualizado_em) <= limite) add('assunto_parado', a.id, 'assunto parado há tempo');
+  for (const a of p.assuntos) if (a.estado !== 'concluido' && Date.parse(a.atualizado_em) <= limite) add('assunto_parado', a.id, 'assunto parado há tempo', 'discricionario');
   return novos;
 }

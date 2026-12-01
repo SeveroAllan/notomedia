@@ -73,7 +73,7 @@ export interface EntradaContextoComumHarness {
   readonly assuntosAbertos?: readonly AssuntoAberto[];
   readonly checklistCadastro?: ReturnType<typeof montarChecklistCadastro>;
   readonly memoriaPessoa?: ReturnType<typeof memoriaParaContexto>;
-  readonly seguimentos?: { config: unknown; agendados: readonly { id: string; quando: string; motivo: string }[] };
+  readonly seguimentos?: { config: unknown; agendados: readonly { id: string; quando: string; motivo: string }[]; devolvidos_ao_planner?: readonly unknown[] };
   readonly limitesDoTurno?: ReturnType<typeof montarLimitesDoTurno>;
   readonly identidadeUsuario?: ReturnType<typeof montarEstadoIdentidade>;
   readonly conexaoWhatsapp?: { status: string; detalhe?: string | null } | null;

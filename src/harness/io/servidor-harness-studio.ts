@@ -1,4 +1,5 @@
 import { criarClassificadorEspera } from './classificar-espera-baloes.js';
+import { criarPortaDecisaoSeguimentoModelo } from './porta-decisao-seguimento.js';
 import { iniciarAgendadorSeguimentos } from './agendador-seguimentos.js';
 import { lerApresentacaoAtendimento } from '../regras/identidade-usuario.js';
 import { criarConexaoWhatsappHarness } from './conexao-whatsapp-harness.js';
@@ -104,7 +105,7 @@ export async function iniciarServidorHarnessStudio(porta = Number(process.env['H
   };
 
   // Proativo: SEMPRE em modo seco (agenda e registra, nunca envia). Só roda com HARNESS_SEGUIMENTOS_ATIVOS=true; sem aoDisparar não há envio possível.
-  if (process.env['HARNESS_SEGUIMENTOS_ATIVOS'] === 'true') iniciarAgendadorSeguimentos({ checkpointer, telefonesAllowlist });
+  if (process.env['HARNESS_SEGUIMENTOS_ATIVOS'] === 'true') iniciarAgendadorSeguimentos({ checkpointer, telefonesAllowlist, decidirDiscricionario: criarPortaDecisaoSeguimentoModelo(modelo) });
 
   const classificarEspera = criarClassificadorEspera(modelo);
   const bufferBaloes = criarBufferBaloesWhatsapp(async turno => {

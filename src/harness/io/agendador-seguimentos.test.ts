@@ -15,7 +15,7 @@ function novo() {
 test('modo seco: registra o disparo, nao chama envio e respeita o teto', async () => {
   const ck = novo(); let chamadas = 0;
   const d = { checkpointer: ck, telefonesAllowlist: ['5551'], agora: () => AGORA, aoDisparar: async () => { chamadas++; return true; } };
-  assert.deepEqual(await executarCicloSeguimentos(d), { threads: 1, secos: 1, reais: 0, adiados: 0 });
+  assert.deepEqual(await executarCicloSeguimentos(d), { threads: 1, secos: 1, reais: 0, adiados: 0, devolvidos: 0 });
   assert.equal(chamadas, 0);
   const s = ck.obterSeguimentos('t1')[0]!;
   assert.equal(s.estado, 'disparado'); assert.equal(s.seco, true);
@@ -36,4 +36,16 @@ test('resposta do usuario zera a contagem e dois sem resposta cancelam', async (
   assert.equal(ck.obterSeguimentos('t1')[0]!.estado, 'cancelado');
   ck.registrarTurnoUsuario('t1', '5551');
   assert.equal(ck.obterSemRespostaSeguimentos('t1'), 0);
+});
+
+test('discricionario abaixo do limiar volta ao planner sem enviar; acima dispara seco; sem porta nao chama', async () => {
+  const mk = () => { const ck = novo(); const l = [...ck.obterSeguimentos('t1')]; l[0] = { ...l[0]!, natureza: 'discricionario' as const }; ck.gravarProativo('t1', { seguimentos: l }); return ck; };
+  const base = { telefonesAllowlist: ['5551'], agora: () => AGORA };
+  const a = mk(); const ra = await executarCicloSeguimentos({ ...base, checkpointer: a, decidirDiscricionario: async () => ({ nota: 0.6, motivo: 'da para tentar outro caminho' }) });
+  assert.equal(ra.devolvidos, 1); assert.equal(ra.secos, 0);
+  assert.equal(a.obterSeguimentos('t1')[0]!.estado, 'devolvido_ao_planner'); assert.equal(a.obterEnviosSeguimentos('t1').length, 0);
+  const b = mk(); const rb = await executarCicloSeguimentos({ ...base, checkpointer: b, decidirDiscricionario: async () => ({ nota: 0.95, motivo: 'precisa responder' }) });
+  assert.equal(rb.secos, 1); assert.equal(b.obterSeguimentos('t1')[0]!.nota, 0.95);
+  const c = mk(); assert.equal((await executarCicloSeguimentos({ ...base, checkpointer: c })).devolvidos, 1);
+  const e = mk(); assert.equal((await executarCicloSeguimentos({ ...base, checkpointer: e, decidirDiscricionario: async () => { throw new Error('x'); } })).devolvidos, 1);
 });

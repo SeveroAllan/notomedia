@@ -279,7 +279,7 @@ export async function executarHarnessFluxo(
     checklistCadastro: montarChecklistCadastro(checkpointer.obterOuCriar(threadId).contexto_usuario, contaContratanteExiste, estadoOnboarding ?? undefined),
     limitesDoTurno: limitesDoTurno,
     memoriaPessoa: memoriaParaContexto(checkpointer.obterMemoria(threadId)),
-    seguimentos: (() => { const c = checkpointer.obterConfigSeguimentos(threadId); return { config: { janela: `${c.janela_inicio}-${c.janela_fim}`, fuso: c.fuso, frequencia_min_minutos: c.frequencia_min_minutos, max_por_dia: c.max_por_dia, parar_apos_sem_resposta: c.parar_apos_sem_resposta, valores_padrao_de_teste: true }, agendados: checkpointer.obterSeguimentos(threadId).filter(s => s.estado === 'agendado').map(s => ({ id: s.id, quando: s.quando, motivo: s.motivo })) }; })(),
+    seguimentos: (() => { const c = checkpointer.obterConfigSeguimentos(threadId); return { config: { janela: `${c.janela_inicio}-${c.janela_fim}`, fuso: c.fuso, frequencia_min_minutos: c.frequencia_min_minutos, max_por_dia: c.max_por_dia, parar_apos_sem_resposta: c.parar_apos_sem_resposta, valores_padrao_de_teste: true }, agendados: checkpointer.obterSeguimentos(threadId).filter(s => s.estado === 'agendado').map(s => ({ id: s.id, quando: s.quando, motivo: s.motivo })), devolvidos_ao_planner: checkpointer.obterSeguimentos(threadId).filter(s => s.estado === 'devolvido_ao_planner').map(s => ({ id: s.id, motivo: s.motivo, nota: s.nota, por_que_nao_chamou: s.motivo_devolucao })) }; })(),
     identidadeUsuario: montarEstadoIdentidade(checkpointer.obterIdentidade(threadId), deps.apresentacaoAtendimento),
     conexaoWhatsapp: conexao ? { status: conexao.status, detalhe: conexao.status === 'erro' ? conexao.detalhe : null } : null
   });

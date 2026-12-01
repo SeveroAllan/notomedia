@@ -5,19 +5,22 @@
  */
 import type { CheckpointerHarness } from './checkpointer-harness.js';
 import { decidirDisparo, gerarSeguimentosAutomaticos } from '../regras/disparo-seguimentos.js';
+import type { PortaDecisaoSeguimento } from './porta-decisao-seguimento.js';
 import type { Seguimento } from '../regras/seguimentos.js';
 
 export interface DepsAgendadorSeguimentos {
   readonly checkpointer: CheckpointerHarness;
   readonly telefonesAllowlist: readonly string[];
   readonly agora?: () => Date;
+  /** Porta de decisão dos discricionários (ponto de troca: modelo hoje, classificador dedicado depois). Ausente ou com erro = NÃO chama. */
+  readonly decidirDiscricionario?: PortaDecisaoSeguimento;
   /** Só usado com config.modo === 'real'. Devolve true se o envio saiu pela porta de saída. */
   readonly aoDisparar?: (s: Seguimento, threadId: string) => Promise<boolean>;
 }
 
 export async function executarCicloSeguimentos(d: DepsAgendadorSeguimentos) {
   const agora = (d.agora ?? (() => new Date()))();
-  const out = { threads: 0, secos: 0, reais: 0, adiados: 0 };
+  const out = { threads: 0, secos: 0, reais: 0, adiados: 0, devolvidos: 0 };
   for (const t of d.checkpointer.listarThreads()) {
     const remetente = d.checkpointer.obterRemetenteConhecido(t.thread_id);
     if (!remetente || !d.telefonesAllowlist.includes(remetente)) continue;
@@ -36,11 +39,22 @@ export async function executarCicloSeguimentos(d: DepsAgendadorSeguimentos) {
     lista = lista.map(s => dec.cancelar.includes(s.id) ? { ...s, estado: 'cancelado' as const } : s);
     let envio: string | undefined;
     if (dec.adiado) out.adiados++;
-    if (dec.disparar) {
+    let disparar = dec.disparar;
+    if (disparar && disparar.natureza === 'discricionario') {
+      const r = await (d.decidirDiscricionario?.(disparar, { agora, semResposta: semResp }) ?? Promise.resolve(null)).catch(() => null);
+      if (!r || r.nota < cfg.limiar_discricionario) {
+        const alvo = disparar.id;
+        lista = lista.map(s => s.id === alvo ? { ...s, estado: 'devolvido_ao_planner' as const, nota: r?.nota ?? null, motivo_devolucao: r ? r.motivo.slice(0, 200) : 'porta de decisão indisponível' } : s);
+        out.devolvidos++;
+        disparar = null;
+      } else disparar = { ...disparar, nota: r.nota };
+    }
+    if (disparar) {
+      const dec2 = { disparar };
       const real = cfg.modo === 'real' && d.aoDisparar !== undefined;
-      const ok = real ? await d.aoDisparar!(dec.disparar, t.thread_id).catch(() => false) : true;
+      const ok = real ? await d.aoDisparar!(dec2.disparar, t.thread_id).catch(() => false) : true;
       if (ok) {
-        lista = lista.map(s => s.id === dec.disparar!.id ? { ...s, estado: 'disparado' as const, disparado_em: agora.toISOString(), seco: !real } : s);
+        lista = lista.map(s => s.id === dec2.disparar.id ? { ...s, nota: dec2.disparar.nota, estado: 'disparado' as const, disparado_em: agora.toISOString(), seco: !real } : s);
         envio = agora.toISOString();
         real ? out.reais++ : out.secos++;
       }
