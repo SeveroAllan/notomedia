@@ -88,6 +88,8 @@ export interface DependenciasExecutarHarness {
   readonly modeloPlannerExecutor?: string;
   readonly modeloValidador?: string;
   readonly modeloTextChat?: string;
+  /** Modelo da porta de saída. Padrão: o mesmo do text_chat (inalterado). Opção para testar outro modelo que confira o que o text_chat escreve. */
+  readonly modeloPortaSaida?: string;
   /** Capacidades por fonte (conversas/notas reais ou simuladas). Padrão: tudo simulado. */
   readonly capacidadesRuntime?: CapacidadesRuntime;
 }
@@ -170,6 +172,7 @@ export async function executarHarnessFluxo(
   const modeloPrincipal = deps.modeloPlannerExecutor ?? MODELO_NVIDIA_ULTRA;
   const modeloValidador = deps.modeloValidador ?? MODELO_VALIDADOR_PADRAO;
   const modeloTextChat = deps.modeloTextChat ?? MODELO_TEXT_CHAT_PADRAO;
+  const modeloPortaSaida = deps.modeloPortaSaida ?? modeloTextChat;
 
   checkpointer.atualizarVisual(threadId, {
     mensagensAcumuladas: turno.mensagens_acumuladas.length,
@@ -527,7 +530,7 @@ export async function executarHarnessFluxo(
       if (fala.baloes_whatsapp.length > 0) {
         checkpointer.atualizarVisual(threadId, { statusPorNo: { porta_saida: 'running' } });
         const verificacao = await verificarFalaDeSaida({
-          modelo, modeloTextChat,
+          modelo, modeloTextChat: modeloPortaSaida,
           mensagemUsuario: turno.texto_consolidado,
           orientacao: contratoContinuidadeAtual?.orientacao ?? planner.orientacao_text_chat ?? planner.orientacao_resposta_direta ?? null,
           contrato: contratoContinuidadeAtual?.contrato ?? planner.entrega_text_chat,
@@ -911,7 +914,7 @@ export async function executarHarnessFluxo(
     const baloesGerados = respostaFinal.baloes_whatsapp.length;
     checkpointer.atualizarVisual(threadId, { statusPorNo: { porta_saida: 'running' } });
     const argsPorta = {
-      modelo, modeloTextChat,
+      modelo, modeloTextChat: modeloPortaSaida,
       mensagemUsuario: turno.texto_consolidado,
       orientacao: planner.orientacao_text_chat ?? planner.orientacao_resposta_direta ?? null,
       contrato: planner.entrega_text_chat,

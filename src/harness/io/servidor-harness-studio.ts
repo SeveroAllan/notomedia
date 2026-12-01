@@ -84,7 +84,9 @@ export async function iniciarServidorHarnessStudio(porta = Number(process.env['H
     modeloPlannerExecutor: MODELO_NVIDIA_ULTRA,
     // Padrão inalterado (super-vl). HARNESS_MODELO_VALIDADOR só existe para teste explícito, ex.: @cf/openai/gpt-oss-20b.
     modeloValidador: process.env['HARNESS_MODELO_VALIDADOR']?.trim() || MODELO_VALIDADOR_PADRAO,
-    modeloTextChat: MODELO_TEXT_CHAT_PADRAO
+    modeloTextChat: MODELO_TEXT_CHAT_PADRAO,
+    // Padrão inalterado (mesmo modelo do text_chat). HARNESS_MODELO_PORTA_SAIDA só para teste explícito.
+    ...(process.env['HARNESS_MODELO_PORTA_SAIDA']?.trim() ? { modeloPortaSaida: String(process.env['HARNESS_MODELO_PORTA_SAIDA']).trim() } : {})
   };
 
   const classificarEspera = criarClassificadorEspera(modelo);
