@@ -107,7 +107,9 @@ export function montarContextoComumHarness(e: EntradaContextoComumHarness) {
     },
     preferencias: e.contextoUsuario.preferencias,
     tools: registrarTools(),
-    skills: REGISTRO_SKILLS_HARNESS
+    skills: REGISTRO_SKILLS_HARNESS,
+    // Lista fechada do que pode ser oferecido ao usuário. Vazia = não oferecer nenhuma consulta/ação.
+    ofertas_permitidas: [...CAPACIDADES_RUNTIME_HARNESS.ofertas_ao_usuario]
   };
   const ultimaMensagem = e.turno.mensagens_acumuladas.at(-1) ?? null;
   const dinamico = {

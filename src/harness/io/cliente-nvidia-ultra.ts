@@ -21,7 +21,7 @@ export interface RequisicaoModeloJson<T> {
   readonly schema: ZodType<T>;
   readonly temperature?: number;
   /** 'maximo': raciocínio completo (reasoning_effort high, orçamento e max_tokens no teto do modelo, timeout longo). Usado pelo Planner. */
-  readonly raciocinio?: 'maximo';
+  readonly raciocinio?: 'maximo' | 'ativo';
   readonly timeoutMs?: number;
 }
 
@@ -62,8 +62,11 @@ export function criarClienteNvidiaUltra(cfg: ConfigClienteNvidia): PortaModeloJs
       }
 
       const raciocinioMaximo = req.raciocinio === 'maximo';
+      const raciocinioAtivo = req.raciocinio === 'ativo';
       const maxTokens = raciocinioMaximo
         ? 32768
+        : raciocinioAtivo
+          ? MAX_TOKENS_THINKING_PROFUNDO
         : /ultra|mistral-large|deepseek|nemotron/i.test(req.modelo)
           ? MAX_TOKENS_THINKING_PROFUNDO
           : 4096;
@@ -89,13 +92,15 @@ export function criarClienteNvidiaUltra(cfg: ConfigClienteNvidia): PortaModeloJs
               response_format: { type: 'json_object' },
               ...(raciocinioMaximo
                 ? { reasoning_effort: 'high', reasoning_budget: 32768 }
-                : { chat_template_kwargs: { thinking: false } }),
+                : raciocinioAtivo
+                  ? { reasoning_effort: 'medium', reasoning_budget: 4096, chat_template_kwargs: { thinking: true } }
+                  : { chat_template_kwargs: { thinking: false } }),
               messages: [
                 { role: 'system', content: systemComSchema },
                 { role: 'user', content: req.userPrompt }
               ]
             }),
-            signal: AbortSignal.timeout(req.timeoutMs ?? (raciocinioMaximo ? 420_000 : 60_000))
+            signal: AbortSignal.timeout(req.timeoutMs ?? (raciocinioMaximo ? 420_000 : raciocinioAtivo ? 120_000 : 60_000))
           });
 
           if (resp.status === 429 && tentativas429 < 8) {

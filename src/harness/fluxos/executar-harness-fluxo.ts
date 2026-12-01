@@ -151,6 +151,14 @@ export async function executarHarnessFluxo(
     : deps.modelo;
   const cacheWpp = deps.cacheWpp ?? new RepositorioHistoricoWppCache();
   const threadId = turno.thread_id;
+  // Falas do Noto neste turno mudam a versão do contexto; descontamos as próprias para só reagir às de outros turnos.
+  let ajusteProprio = 0;
+  const versaoEfetiva = () => checkpointer.versaoContexto(threadId) - ajusteProprio;
+  const registrarFalaPropria = (texto: string) => {
+    const antes = checkpointer.versaoContexto(threadId);
+    checkpointer.registrarMensagemMemoria(threadId, 'noto', texto);
+    ajusteProprio += checkpointer.versaoContexto(threadId) - antes;
+  };
   const modeloPrincipal = deps.modeloPlannerExecutor ?? MODELO_NVIDIA_ULTRA;
   const modeloValidador = deps.modeloValidador ?? MODELO_VALIDADOR_PADRAO;
   const modeloTextChat = deps.modeloTextChat ?? MODELO_TEXT_CHAT_PADRAO;
@@ -259,7 +267,15 @@ export async function executarHarnessFluxo(
   const interpretacao = planner.interpretacao;
   checkpointer.cancelarTrabalhos(threadId, interpretacao.trabalhos_cancelados_ids);
   const refsValidas = interpretacao.mensagens_confirmacao_ids.length > 0 && interpretacao.mensagens_confirmacao_ids.every(id => turno.mensagens_acumuladas.some(m => m.message_id === id));
-  if (deps.conexaoHarness && refsValidas && ['confirmada_codigo', 'confirmada_qr'].includes(interpretacao.conexao)) {
+  const conexaoConfirmada = ['confirmada_codigo', 'confirmada_qr'].includes(interpretacao.conexao);
+  // Pedido explícito novo de conectar não depende de oferta. Aceite de oferta precisa apontar a fala do Noto
+  // (id) que ainda existe na memória; a validade semântica da oferta no contexto atual é do planner.
+  const ofertaApontada = interpretacao.oferta_ref_id
+    ? checkpointer.obterOuCriar(threadId).memoria_recente.some(m => m.papel === 'noto' && m.id === interpretacao.oferta_ref_id)
+    : false;
+  const conexaoAutorizada = interpretacao.conexao_origem === 'pedido_explicito' || (interpretacao.conexao_origem === 'aceite_de_oferta' && ofertaApontada);
+  const conexaoAmbigua = Boolean(deps.conexaoHarness) && refsValidas && conexaoConfirmada && !conexaoAutorizada;
+  if (deps.conexaoHarness && refsValidas && conexaoConfirmada && conexaoAutorizada) {
     conexaoWhatsapp = await deps.conexaoHarness.iniciar(turno.remetente_whatsapp, interpretacao.conexao === 'confirmada_qr' ? 'qr' : 'codigo');
     if (conexaoWhatsapp.status === 'conectado') checkpointer.atualizarEstadoConta(threadId, { whatsapp_web_conectado: true });
   }
@@ -280,6 +296,14 @@ export async function executarHarnessFluxo(
       },
       atribuicoes: [{ id: 'atr-pareamento', mensagens_referentes: turno.mensagens_acumuladas.map(m => m.texto),
         tipo: 'pre_requisito_conta', destino: 'text_chat_imediato', subtarefa_id: null, orientacao_natural: orientacao }] };
+  }
+
+  if (conexaoAmbigua) {
+    // Confirmação sem pedido explícito e sem oferta identificável: não inicia a conexão, só esclarece.
+    const orient = 'Não ficou claro se o contratante quer conectar o WhatsApp Web agora. Pergunte uma vez, sem iniciar nada.';
+    planner = { ...planner, modo_execucao: 'responder_direto', subtarefas: [], exige_confirmacao_humana: false, orientacao_resposta_direta: orient,
+      entrega_text_chat: { fatos_autorizados: [], proibido_afirmar: ['conexão iniciada', 'código enviado'], perguntas: ['Quer que eu gere o código para conectar o WhatsApp Web agora?'],
+        valores_para_copiar: [], ordem_semantica: ['esclarecer se quer conectar agora'], acao_se_contexto_mudou: 'replanejar', pedidos_tratados: [] } };
   }
 
   // Silêncio total até aqui. O plano pronto é a transição para o text_chat: lido, reação e digitando.
@@ -372,7 +396,7 @@ export async function executarHarnessFluxo(
   const baseIdempotency = `${threadId}:${turno.mensagens_acumuladas.at(-1)?.message_id ?? Date.now()}`;
   const continuidade = new ContinuidadeTextChat<ResultadoSubtarefa>({
     fila: checkpointer.filaFalas, thread: threadId,
-    versaoContexto: () => checkpointer.versaoContexto(threadId),
+    versaoContexto: () => versaoEfetiva(),
     id: r => r.subtarefaId,
     gerar: async (resultados, abertura) => {
       const validos = resultados.filter(r => !checkpointer.trabalhoCancelado(threadId, r.subtarefaId));
@@ -397,7 +421,7 @@ export async function executarHarnessFluxo(
       if (!abertura) checkpointer.registrarEtapa(threadId, { turno: 1, node_id: 'planner', titulo: 'Planner: encaminhar continuidade ao text_chat', timestamp: new Date().toISOString(), duracao_ms: 0, dados_estruturados: parteTextChat });
       if (!parteTextChat.resultados_utilizados_ids.every(id => validos.some(r => r.subtarefaId === id))) throw new Error('Planner de continuidade citou resultado inexistente ou cancelado.');
       if (!parteTextChat.falar) return { silencio: true };
-      const r = await modelo.gerarJson({ modelo: modeloTextChat, systemPrompt: prompts.text_chatMd,
+      const r = await modelo.gerarJson({ modelo: modeloTextChat, raciocinio: 'ativo', systemPrompt: prompts.text_chatMd,
         userPrompt: JSON.stringify({
           fase: abertura ? 'imediato_paralelo' : 'continuidade_resultado',
           parte_text_chat: parteTextChat,
@@ -423,7 +447,7 @@ export async function executarHarnessFluxo(
       const comprovantes = deps.canalEvolution
         ? await enviarBaloesWhatsapp({ canal: deps.canalEvolution, telefone: turno.remetente_whatsapp, baloes: fala.baloes_whatsapp, idempotencyBase: key })
         : [];
-      for (const balao of fala.baloes_whatsapp) checkpointer.registrarMensagemMemoria(threadId, 'noto', balao.texto);
+      for (const balao of fala.baloes_whatsapp) registrarFalaPropria(balao.texto);
       if (ids.length) checkpointer.marcarTrabalho(threadId, ids, 'finalizada');
       checkpointer.registrarEtapa(threadId, { turno: 1, node_id: 'text_chat',
         titulo: abertura ? 'text_chat: abertura' : 'text_chat: continuação', timestamp: new Date().toISOString(), duracao_ms: 0,
@@ -688,9 +712,19 @@ export async function executarHarnessFluxo(
 
   const tSint = Date.now();
   const idempotencyKey = `${baseIdempotency}:final`;
-  const versaoAntesTextChat = checkpointer.versaoContexto(threadId);
-  const respSint = await modelo.gerarJson({
-    modelo: modeloTextChat,
+  let versaoAntesTextChat = 0;
+  let respSint: { dados: unknown };
+  let respostaFinal: ReturnType<typeof RespostaFinalSchema.parse>;
+  for (let tentativa = 0; ; tentativa += 1) {
+  versaoAntesTextChat = versaoEfetiva();
+  const contratanteAntes = checkpointer.versaoContratante(threadId);
+  // Pareamento já entregue pelo sistema (instruções + código/QR em balões próprios): não há o que o text_chat acrescentar.
+  const pareamentoEntreguePeloSistema = Boolean(deps.canalEvolution && conexaoWhatsapp
+    && ((conexaoWhatsapp.status === 'codigo' && conexaoWhatsapp.codigo) || (conexaoWhatsapp.status === 'qr' && conexaoWhatsapp.printBase64)));
+  respSint = pareamentoEntreguePeloSistema
+    ? { dados: { baloes_whatsapp: [], aguardando_confirmacao_hitl: false, idempotency_key: idempotencyKey } as unknown }
+    : await modelo.gerarJson({
+    modelo: modeloTextChat, raciocinio: 'ativo',
     systemPrompt: prompts.text_chatMd,
     userPrompt: JSON.stringify({
       fase: respostaDireta ? 'responder_direto' : 'resultado_final',
@@ -719,9 +753,14 @@ export async function executarHarnessFluxo(
     }),
     schema: RespostaFinalSchema
   });
-  const respostaFinal = RespostaFinalSchema.parse(respSint.dados);
+  respostaFinal = pareamentoEntreguePeloSistema
+    ? { baloes_whatsapp: [], aguardando_confirmacao_hitl: false, idempotency_key: idempotencyKey, mensagem_whatsapp: '' } as unknown as ReturnType<typeof RespostaFinalSchema.parse>
+    : RespostaFinalSchema.parse(respSint.dados);
 
-  if (checkpointer.versaoContexto(threadId) !== versaoAntesTextChat) {
+  if (versaoEfetiva() === versaoAntesTextChat) break;
+  // Só houve fala/entrega de outro turno (sem mensagem nova do contratante): refaz uma vez com o contexto atual.
+  if (checkpointer.versaoContratante(threadId) === contratanteAntes && tentativa < 1) continue;
+  {
     const acao = planner.entrega_text_chat.acao_se_contexto_mudou;
     // Nas duas ações a fala é descartada: `descartar_fala` porque só a forma ficou
     // obsoleta; `replanejar` porque a decisão pertence ao próximo planejamento.
@@ -737,6 +776,7 @@ export async function executarHarnessFluxo(
     });
     return { ok: true, interrompidoPorContexto: true, planner, aprovadoNaRubrica: aprovadoGeral };
   }
+  }
 
   let comprovantesPareamento: unknown[] = [];
   let comprovantesFala: unknown[] = [];
@@ -751,13 +791,13 @@ export async function executarHarnessFluxo(
         ],
         idempotencyBase: `${baseIdempotency}:pareamento-codigo`
       });
-      checkpointer.registrarMensagemMemoria(threadId, 'noto', 'Instruções de pareamento entregues em um balão e código em balão separado. Ainda aguarda parear em Aparelhos conectados. Conexão não confirmada.');
+      registrarFalaPropria('Instruções de pareamento entregues em um balão e código em balão separado. Ainda aguarda parear em Aparelhos conectados. Conexão não confirmada.');
     }
     if (conexaoWhatsapp?.status === 'qr' && conexaoWhatsapp.printBase64) {
       const entrega = await deps.canalEvolution.enviarMidiaBase64({ telefone: turno.remetente_whatsapp,
         base64: conexaoWhatsapp.printBase64, legenda: 'Escaneie o QR Code para conectar a sessão de teste.', idempotencyKey: `${baseIdempotency}:pareamento-print` });
       if (!entrega.ok) throw new Error('Falha ao entregar print de pareamento.');
-      checkpointer.registrarMensagemMemoria(threadId, 'noto', 'Print do QR Code entregue. Ainda aguarda escanear em Aparelhos conectados. Conexão não confirmada.');
+      registrarFalaPropria('Print do QR Code entregue. Ainda aguarda escanear em Aparelhos conectados. Conexão não confirmada.');
     }
     comprovantesFala = await enviarBaloesWhatsapp({
       canal: deps.canalEvolution,
@@ -773,7 +813,7 @@ export async function executarHarnessFluxo(
   }
 
   checkpointer.marcarTrabalho(threadId, planner.subtarefas.map(sub => sub.id), 'finalizada');
-  for (const balao of respostaFinal.baloes_whatsapp) checkpointer.registrarMensagemMemoria(threadId, 'noto', balao.texto);
+  for (const balao of respostaFinal.baloes_whatsapp) registrarFalaPropria(balao.texto);
   // Baixa só do que o planner declarou tratado e que existe; envio parcial/falho lança antes e preserva tudo.
   checkpointer.baixarPedidosSemResposta(threadId, planner.entrega_text_chat.pedidos_tratados ?? []);
 

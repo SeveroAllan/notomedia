@@ -91,6 +91,8 @@ export const InterpretacaoTurnoSchema = z.object({
   confirmacao_conta: z.enum(['nenhuma', 'confirmada', 'recusada']).default('nenhuma'),
   conexao: z.enum(['nenhuma', 'confirmada_codigo', 'confirmada_qr', 'recusada']).default('nenhuma'),
   mensagens_confirmacao_ids: z.array(z.string()).default([]),
+  conexao_origem: z.enum(['nenhuma', 'pedido_explicito', 'aceite_de_oferta']).default('nenhuma'),
+  oferta_ref_id: z.string().nullable().default(null),
   resposta_pendente: z.string().nullable().default(null),
   trabalhos_cancelados_ids: z.array(z.string()).default([])
 });

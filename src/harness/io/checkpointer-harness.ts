@@ -24,6 +24,8 @@ export interface InterruptHitlPendente {
 }
 
 export interface MensagemMemoriaRecente {
+  /** Identificador estável da fala (ex.: para apontar a oferta que um aceite confirma). */
+  readonly id?: string;
   readonly papel: 'contratante' | 'noto';
   readonly texto: string;
   readonly timestamp: string;
@@ -81,6 +83,10 @@ export class CheckpointerHarness {
   readonly filaFalas = new FilaFalasTextChat();
   private readonly versoesContexto = new Map<string, number>();
   versaoContexto(thread: string): number { return this.versoesContexto.get(thread) ?? 0; }
+  private readonly versoesContratante = new Map<string, number>();
+  /** Muda só quando chega mensagem nova do contratante (já existe um turno próprio para ela). */
+  versaoContratante(thread: string): number { return this.versoesContratante.get(thread) ?? 0; }
+  private contadorFalas = 0;
   cancelarTrabalhos(thread: string, ids: readonly string[]): void {
     const estado = this.obterOuCriar(thread);
     for (const t of estado.trabalho) if (ids.includes(t.subtarefa_id)) t.cancelada = true;
@@ -215,6 +221,7 @@ export class CheckpointerHarness {
     if (texto !== undefined) {
       this.mensagensEmBuffer.set(threadId, [...this.obterMensagensEmBuffer(threadId), {id:ref.id,texto}].slice(-50));
       this.versoesContexto.set(threadId, this.versaoContexto(threadId) + 1);
+      this.versoesContratante.set(threadId, this.versaoContratante(threadId) + 1);
     }
     const lista = this.recebidasNaoLidas.get(threadId) ?? [];
     lista.push(ref);
@@ -275,8 +282,11 @@ export class CheckpointerHarness {
     const limpo = texto.trim();
     if (!limpo) return;
     const estado = this.obterOuCriar(threadId);
-    if (papel === 'contratante') this.versoesContexto.set(threadId, this.versaoContexto(threadId) + 1);
-    estado.memoria_recente.push({ papel, texto: limpo, timestamp: new Date().toISOString() });
+    // Fala do Noto também muda o contexto: outro turno em paralelo precisa revalidar o que ia dizer.
+    this.versoesContexto.set(threadId, this.versaoContexto(threadId) + 1);
+    if (papel === 'contratante') this.versoesContratante.set(threadId, this.versaoContratante(threadId) + 1);
+    this.contadorFalas += 1;
+    estado.memoria_recente.push({ id: `${papel === 'noto' ? 'noto' : 'ctr'}-${Date.now().toString(36)}-${this.contadorFalas}`, papel, texto: limpo, timestamp: new Date().toISOString() });
     if (estado.memoria_recente.length > 20) {
       estado.memoria_recente.splice(0, estado.memoria_recente.length - 20);
     }
