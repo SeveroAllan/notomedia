@@ -646,6 +646,7 @@
       <select id="instanciaSelect"></select>
       <button id="btnWebhook">Apontar Webhook</button>
       <select id="threadSelect"></select>
+      <label style="font-size:12px;display:flex;align-items:center;gap:4px;" title="Segue sozinho a conversa que receber turno novo"><input type="checkbox" id="seguirRecente" checked> seguir mais recente</label>
       <button id="btnNovoThread">Novo Thread</button>
       <button id="btnTema" title="Alternar tema claro/escuro">🌓 Tema</button>
       <button id="btnRecarregarStudio" style="font-weight:600;border-color:var(--accent);color:var(--accent);" title="Recarregar interface e atualizar dados">↻ Recarregar</button>
@@ -854,26 +855,42 @@
       }
     }
 
+    // ESCOLHA_THREAD_INICIO
+    function escolherThreadStudio(threads, atual, vistos, seguir) {
+      const ordenadas = [...threads].sort((a, b) => String(b.atualizado_em || '').localeCompare(String(a.atualizado_em || '')));
+      const whats = ordenadas.filter(t => t.thread_id.includes(':'));
+      let alvo = atual;
+      if (seguir && whats.length > 0) {
+        const mudou = whats.find(t => vistos[t.thread_id] !== undefined && t.atualizado_em !== vistos[t.thread_id]);
+        const primeiraVez = Object.keys(vistos).length === 0 || atual === 'studio-demo-1';
+        if (mudou) alvo = mudou.thread_id;
+        else if (primeiraVez) alvo = whats[0].thread_id;
+      }
+      return { ordenadas, alvo };
+    }
+    // ESCOLHA_THREAD_FIM
+
+    let atualizadoPorThread = {};
     async function carregarListaThreads() {
       const sel = document.getElementById('threadSelect');
       const data = await fetch('/api/harness/threads').then(x => x.json());
-      const ids = data.threads.map(t => t.thread_id);
-      const novoDeWhatsapp = ids.find(id => !threadsConhecidos.has(id) && id.includes(':'));
-      for (const id of ids) threadsConhecidos.add(id);
-      if (!ids.includes(threadAtual)) ids.unshift(threadAtual);
+      const seguir = document.getElementById('seguirRecente').checked;
+      const { ordenadas, alvo } = escolherThreadStudio(data.threads, threadAtual, atualizadoPorThread, seguir);
+      for (const t of data.threads) { threadsConhecidos.add(t.thread_id); atualizadoPorThread[t.thread_id] = t.atualizado_em; }
+      const ids = ordenadas.map(t => t.thread_id);
+      if (!ids.includes(threadAtual)) ordenadas.unshift({ thread_id: threadAtual });
+      const trocar = alvo !== threadAtual;
+      if (trocar) threadAtual = alvo;
       sel.innerHTML = '';
-      for (const id of ids) {
+      for (const t of ordenadas) {
         const opt = document.createElement('option');
-        opt.value = id;
-        opt.textContent = id;
-        if (id === threadAtual) opt.selected = true;
+        opt.value = t.thread_id;
+        const hora = t.atualizado_em ? new Date(t.atualizado_em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+        opt.textContent = t.thread_id + (t.atualizado_em ? ' · ' + hora + ' · ' + (t.total_etapas ?? 0) + ' etapa(s)' : '');
+        if (t.thread_id === threadAtual) opt.selected = true;
         sel.appendChild(opt);
       }
-      if (novoDeWhatsapp) {
-        threadAtual = novoDeWhatsapp;
-        sel.value = novoDeWhatsapp;
-        conectarStreamThread(threadAtual);
-      }
+      if (trocar) conectarStreamThread(threadAtual);
     }
 
     function conectarStreamThread(threadId) {
@@ -1413,10 +1430,12 @@
 
     document.getElementById('threadSelect').addEventListener('change', e => {
       threadAtual = e.target.value;
+      document.getElementById('seguirRecente').checked = false;
       conectarStreamThread(threadAtual);
     });
     document.getElementById('btnNovoThread').addEventListener('click', () => {
       threadAtual = 'studio-' + Date.now();
+      document.getElementById('seguirRecente').checked = false;
       carregarListaThreads();
       conectarStreamThread(threadAtual);
     });
