@@ -856,4 +856,72 @@ describe('executar-harness-fluxo', () => {
     assert.equal(typeof comum.frescura.versao_contexto, 'number');
     assert.deepEqual((entrada.entrega_text_chat as { proibido_afirmar: string[] }).proibido_afirmar, ['consulta real disponível']);
   });
+
+  it('também não envia quando o contrato pede só descartar a fala obsoleta', async () => {
+    const checkpointer = new CheckpointerHarness();
+    const enviadas: string[] = [];
+    const modelo: PortaModeloJson = {
+      async gerarJson(req) {
+        if (req.systemPrompt === 'planner md') {
+          return {
+            tokensEntrada: 1,
+            tokensSaida: 1,
+            dados: req.schema.parse({
+              analise_pedido: 'Resposta direta.',
+              classificacao_assunto: 'fora_de_escopo_pessoal',
+              modo_execucao: 'responder_direto',
+              orientacao_resposta_direta: 'Responder em uma frase.',
+              entrega_text_chat: {
+                fatos_autorizados: ['resposta de teste'],
+                proibido_afirmar: [],
+                perguntas: [],
+                valores_para_copiar: [],
+                ordem_semantica: ['responder a pergunta atual'],
+                acao_se_contexto_mudou: 'descartar_fala'
+              },
+              estrategia: 'Sem subagente.',
+              exige_confirmacao_humana: false,
+              subtarefas: []
+            })
+          };
+        }
+        checkpointer.registrarMensagemMemoria('th-stale-discard', 'contratante', 'só mudou a forma necessária');
+        return {
+          tokensEntrada: 1,
+          tokensSaida: 1,
+          dados: req.schema.parse({
+            baloes_whatsapp: [{ texto: 'resposta obsoleta', papel: 'contexto' }],
+            aguardando_confirmacao_hitl: false,
+            idempotency_key: 'k-discard'
+          })
+        };
+      }
+    };
+
+    const res = await executarHarnessFluxo(
+      {
+        thread_id: 'th-stale-discard',
+        tenant_id: 'clinica-1',
+        remetente_whatsapp: '5551993904763',
+        mensagens_acumuladas: [{ message_id: 'm1', timestamp: '2026-11-28T15:01:00Z', texto: 'pergunta', tipo: 'texto' }],
+        texto_consolidado: 'pergunta'
+      },
+      {
+        modelo,
+        checkpointer,
+        fontes: criarFontesDominioEmMemoria(),
+        prompts: PROMPTS_TESTE,
+        canalEvolution: {
+          async enviarTexto({ texto }) {
+            enviadas.push(texto);
+            return { ok: true };
+          }
+        }
+      }
+    );
+
+    assert.equal(res.interrompidoPorContexto, true);
+    assert.equal(enviadas.length, 0);
+    assert.equal(checkpointer.obterOuCriar('th-stale-discard').visual.statusPorNo.text_chat, 'interrupted');
+  });
 });

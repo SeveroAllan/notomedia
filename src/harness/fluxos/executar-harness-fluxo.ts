@@ -714,18 +714,18 @@ export async function executarHarnessFluxo(
 
   if (checkpointer.versaoContexto(threadId) !== versaoAntesTextChat) {
     const acao = planner.entrega_text_chat.acao_se_contexto_mudou;
-    if (acao === 'replanejar') {
-      checkpointer.atualizarVisual(threadId, { statusPorNo: { text_chat: 'interrupted', end: 'interrupted' } });
-      checkpointer.registrarEtapa(threadId, {
-        turno: 1,
-        node_id: 'text_chat',
-        titulo: 'Resposta descartada: contexto mudou durante a geração',
-        timestamp: new Date().toISOString(),
-        duracao_ms: Date.now() - tSint,
-        dados_estruturados: { versao_antes: versaoAntesTextChat, versao_depois: checkpointer.versaoContexto(threadId), resposta_descartada: respostaFinal }
-      });
-      return { ok: true, interrompidoPorContexto: true, planner, aprovadoNaRubrica: aprovadoGeral };
-    }
+    // Nas duas ações a fala é descartada: `descartar_fala` porque só a forma ficou
+    // obsoleta; `replanejar` porque a decisão pertence ao próximo planejamento.
+    checkpointer.atualizarVisual(threadId, { statusPorNo: { text_chat: 'interrupted', end: 'interrupted' } });
+    checkpointer.registrarEtapa(threadId, {
+      turno: 1,
+      node_id: 'text_chat',
+      titulo: 'Resposta descartada: contexto mudou durante a geração',
+      timestamp: new Date().toISOString(),
+      duracao_ms: Date.now() - tSint,
+      dados_estruturados: { acao_se_contexto_mudou: acao, versao_antes: versaoAntesTextChat, versao_depois: checkpointer.versaoContexto(threadId), resposta_descartada: respostaFinal }
+    });
+    return { ok: true, interrompidoPorContexto: true, planner, aprovadoNaRubrica: aprovadoGeral };
   }
 
   let comprovantesPareamento: unknown[] = [];
