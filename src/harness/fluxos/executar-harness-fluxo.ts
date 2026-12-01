@@ -161,7 +161,9 @@ export async function executarHarnessFluxo(
   });
 
   const t0 = Date.now();
-  const { resultado: guardrail, textoSeguroLog } = avaliarGuardrailsEntrada(turno, deps.opcoesGuardrails);
+  const { resultado: guardrail, textoSeguroLog: textoGuardrail } = avaliarGuardrailsEntrada(turno, deps.opcoesGuardrails);
+  // Remetente não autorizado: o conteúdo não vai para checkpoint nem log.
+  const textoSeguroLog = guardrail.tenant_autorizado === false ? '[conteúdo não registrado: remetente não autorizado]' : textoGuardrail;
   GuardrailResultadoSchema.parse(guardrail);
   checkpointer.registrarEtapa(threadId, {
     turno: 1,

@@ -56,4 +56,14 @@ describe('pedidos sem resposta', () => {
     await assert.rejects(executarHarnessFluxo(turno('m5'), { modelo: modelo(['m1']), checkpointer: ck, fontes: criarFontesDominioEmMemoria(), prompts: PROMPTS, canalEvolution: canalFalha }));
     assert.deepEqual(ck.obterPedidosSemResposta('th-p').map(p => p.id), ['m1']);
   });
+
+  it('remetente não autorizado: bloqueia sem modelo e sem gravar o texto no checkpoint', async () => {
+    const ck = new CheckpointerHarness();
+    let chamadas = 0;
+    const m: PortaModeloJson = { async gerarJson() { chamadas += 1; throw new Error('não deveria chamar'); } };
+    const r = await executarHarnessFluxo({ ...turno('x1'), texto_consolidado: 'SEGREDO-TESTE' , mensagens_acumuladas: [{ message_id: 'x1', timestamp: '2026-11-28T15:01:00Z', texto: 'SEGREDO-TESTE', tipo: 'texto' }] }, { modelo: m, checkpointer: ck, fontes: criarFontesDominioEmMemoria(), prompts: PROMPTS, opcoesGuardrails: { telefonesAllowlist: ['5551981936133'] }, canalEvolution: canalOk });
+    assert.equal(r.bloqueadoPorGuardrail, true);
+    assert.equal(chamadas, 0);
+    assert.equal(JSON.stringify(ck.obterOuCriar('th-p')).includes('SEGREDO-TESTE'), false);
+  });
 });

@@ -24,6 +24,7 @@ import {
 import { lerArquivosDaEtapa } from './leitor-arquivos-etapa.js';
 import { executarHarnessFluxo, type DependenciasExecutarHarness } from '../fluxos/executar-harness-fluxo.js';
 import type { TurnoEntrada } from '../regras/harness-schemas.js';
+import { autorizarRemetente } from '../regras/guardrails-entrada.js';
 import { CENARIOS, resumirTaxas, rodarBateriaPlanner, type ResultadoCenarioBateria, type TaxaCenario } from '../avaliacao/bateria-planner.js';
 
 export interface DependenciasRotasHarnessStudio {
@@ -276,6 +277,12 @@ export function criarManipuladorRotasHarnessStudio(deps: DependenciasRotasHarnes
       const body = await lerBodyJson(req);
       const instancia = String(body['instance'] || 'local');
       const presenca = extrairPresencaWebhookEvolution(body, instancia);
+      const opcoesAcesso = deps.depsFluxo.opcoesGuardrails ?? {};
+      // Remetente fora da allowlist é descartado ANTES de fila, classificador, modelo, checkpoint e resposta.
+      if (presenca && !autorizarRemetente({ tenant_id: presenca.tenantId, remetente_whatsapp: presenca.remetenteWhatsapp }, opcoesAcesso)) {
+        responderJson(res, 200, { ok: true, ignorado: true, motivo: 'remetente_nao_autorizado' });
+        return true;
+      }
       if (presenca) {
         deps.bufferBaloes.registrarPresencaDigitando(
           presenca.tenantId,
@@ -288,6 +295,11 @@ export function criarManipuladorRotasHarnessStudio(deps: DependenciasRotasHarnes
       const balao = extrairBalaoWebhookEvolution(body, instancia);
       if (!balao) {
         responderJson(res, 200, { ok: true, ignorado: true });
+        return true;
+      }
+      if (!autorizarRemetente({ tenant_id: balao.tenantId, remetente_whatsapp: balao.remetenteWhatsapp }, opcoesAcesso)) {
+        console.log('[Noto Harness Studio] Webhook descartado: remetente fora da allowlist (conteúdo não lido)');
+        responderJson(res, 200, { ok: true, ignorado: true, motivo: 'remetente_nao_autorizado' });
         return true;
       }
       const enfileirado = deps.bufferBaloes.enfileirar(balao);

@@ -44,7 +44,7 @@ function gerarVariantesTelefoneBr(telefone: string): string[] {
   return [...variantes];
 }
 
-function autorizarRemetente(entrada: TurnoEntrada, opcoes: OpcoesGuardrailEntrada): boolean {
+export function autorizarRemetente(entrada: Pick<TurnoEntrada, 'tenant_id' | 'remetente_whatsapp'>, opcoes: OpcoesGuardrailEntrada): boolean {
   const { tenantsPermitidos, telefonesAllowlist } = opcoes;
   if (tenantsPermitidos && tenantsPermitidos.length > 0) {
     if (!tenantsPermitidos.includes(entrada.tenant_id)) return false;
