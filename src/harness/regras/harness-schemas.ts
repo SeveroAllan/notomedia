@@ -5,6 +5,8 @@
  * provedores NVIDIA NIM.
  */
 
+import { OperacaoMemoriaSchema } from './memoria-pessoa.js';
+import { AjusteSeguimentosSchema, OperacaoSeguimentoSchema } from './seguimentos.js';
 import { LeituraMomentoSchema } from './leitura-momento.js';
 import { IdentidadeUsuarioSchema } from './identidade-usuario.js';
 import { z } from 'zod';
@@ -149,6 +151,11 @@ export const PlannerDecisaoSchema = z.object({
   identidade_usuario: IdentidadeUsuarioSchema.nullable().default(null),
   /** Leitura do tom e do momento deste turno (não persistente); orienta o text_chat. */
   leitura_do_momento: LeituraMomentoSchema.nullable().default(null),
+  /** Memória sobre a pessoa e seguimentos: o Planner propõe, o código aplica e valida. */
+  operacoes_memoria: z.array(OperacaoMemoriaSchema).default([]),
+  operacoes_seguimentos: z.array(OperacaoSeguimentoSchema).default([]),
+  /** Só depois de acordo explícito do contratante (janela, frequência, teto). Nunca altera o modo seco/real. */
+  ajuste_seguimentos: AjusteSeguimentosSchema.nullable().default(null),
   estrategia: z.string().min(1),
   exige_confirmacao_humana: BooleanoNvidiaSchema,
   atribuicoes: z.array(BlocoIntencaoSchema).default([]),

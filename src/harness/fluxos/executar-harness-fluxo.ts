@@ -1,4 +1,5 @@
 import { ContinuidadeTextChat } from '../io/continuidade-text-chat.js';
+import { memoriaParaContexto } from '../regras/memoria-pessoa.js';
 import { montarLimitesDoTurno } from '../regras/limites-do-turno.js';
 import { normalizarLeituraMomento } from '../regras/leitura-momento.js';
 import { montarEstadoIdentidade, type ApresentacaoAtendimento } from '../regras/identidade-usuario.js';
@@ -234,6 +235,7 @@ export async function executarHarnessFluxo(
     const conectado = await deps.conexaoHarness.consultar(turno.remetente_whatsapp).catch(() => false);
     checkpointer.atualizarEstadoConta(threadId, { whatsapp_web_conectado: conectado });
   }
+  if (guardrail.tenant_autorizado !== false && !turno.retomada_porta) checkpointer.registrarTurnoUsuario(threadId, turno.remetente_whatsapp);
   const estadoConta = checkpointer.obterOuCriar(threadId).estado_conta;
 
   const contextoUsuario = montarContextoUsuarioParaPlanner(checkpointer.obterOuCriar(threadId).contexto_usuario);
@@ -276,6 +278,8 @@ export async function executarHarnessFluxo(
     assuntosAbertos: checkpointer.obterAssuntos(threadId),
     checklistCadastro: montarChecklistCadastro(checkpointer.obterOuCriar(threadId).contexto_usuario, contaContratanteExiste, estadoOnboarding ?? undefined),
     limitesDoTurno: limitesDoTurno,
+    memoriaPessoa: memoriaParaContexto(checkpointer.obterMemoria(threadId)),
+    seguimentos: (() => { const c = checkpointer.obterConfigSeguimentos(threadId); return { config: { janela: `${c.janela_inicio}-${c.janela_fim}`, fuso: c.fuso, frequencia_min_minutos: c.frequencia_min_minutos, max_por_dia: c.max_por_dia, parar_apos_sem_resposta: c.parar_apos_sem_resposta, valores_padrao_de_teste: true }, agendados: checkpointer.obterSeguimentos(threadId).filter(s => s.estado === 'agendado').map(s => ({ id: s.id, quando: s.quando, motivo: s.motivo })) }; })(),
     identidadeUsuario: montarEstadoIdentidade(checkpointer.obterIdentidade(threadId), deps.apresentacaoAtendimento),
     conexaoWhatsapp: conexao ? { status: conexao.status, detalhe: conexao.status === 'erro' ? conexao.detalhe : null } : null
   });
@@ -420,6 +424,8 @@ export async function executarHarnessFluxo(
 
   checkpointer.aplicarOperacoesAssuntos(threadId, planner.operacoes_assuntos ?? []);
   checkpointer.aplicarIdentidade(threadId, planner.identidade_usuario);
+  checkpointer.aplicarOperacoesMemoria(threadId, planner.operacoes_memoria ?? []);
+  checkpointer.aplicarProativoDoPlanner(threadId, turno.remetente_whatsapp, planner.operacoes_seguimentos ?? [], planner.ajuste_seguimentos);
   const linkOnboarding = await executarEnvioLinkOnboarding({
     porta: deps.linksOnboarding, tipo: interpretacao.envio_link, nomeAgenda: interpretacao.nome_agenda,
     medicoNome: interpretacao.medico_alvo, contaContratanteExiste,

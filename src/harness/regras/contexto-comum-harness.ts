@@ -8,6 +8,7 @@
  *   integração real antes que ela exista.
  */
 
+import type { memoriaParaContexto } from './memoria-pessoa.js';
 import type { montarLimitesDoTurno } from './limites-do-turno.js';
 import type { montarEstadoIdentidade } from './identidade-usuario.js';
 import { createHash } from 'node:crypto';
@@ -71,6 +72,8 @@ export interface EntradaContextoComumHarness {
   readonly agoraIso?: string;
   readonly assuntosAbertos?: readonly AssuntoAberto[];
   readonly checklistCadastro?: ReturnType<typeof montarChecklistCadastro>;
+  readonly memoriaPessoa?: ReturnType<typeof memoriaParaContexto>;
+  readonly seguimentos?: { config: unknown; agendados: readonly { id: string; quando: string; motivo: string }[] };
   readonly limitesDoTurno?: ReturnType<typeof montarLimitesDoTurno>;
   readonly identidadeUsuario?: ReturnType<typeof montarEstadoIdentidade>;
   readonly conexaoWhatsapp?: { status: string; detalhe?: string | null } | null;
@@ -174,6 +177,8 @@ export function montarContextoComumHarness(e: EntradaContextoComumHarness) {
     checklist_cadastro: e.checklistCadastro ?? null,
     identidade_usuario: e.identidadeUsuario ?? null,
     limites_do_turno: e.limitesDoTurno ?? null,
+    memoria_pessoa: e.memoriaPessoa ?? [],
+    seguimentos: e.seguimentos ?? null,
     ofertas_pendentes: (e.ofertasPendentes ?? []).map(o => ({ id: o.id, acao: o.acao, estado: o.estado, criada_em: o.criada_em })),
     conexao_whatsapp: e.conexaoWhatsapp ?? null
   };

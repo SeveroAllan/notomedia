@@ -1,4 +1,6 @@
 import { FilaFalasTextChat } from './continuidade-text-chat.js';
+import { aplicarOperacoesMemoria, type FatoPessoa, type OperacaoMemoria } from '../regras/memoria-pessoa.js';
+import { aplicarAjusteConfig, aplicarOperacoesSeguimentos, CONFIG_SEGUIMENTOS_PADRAO_TESTE, type ConfigSeguimentos, type OperacaoSeguimento, type Seguimento } from '../regras/seguimentos.js';
 import fs from 'node:fs';
 import path from 'node:path';
 /**
@@ -80,6 +82,14 @@ export interface EstadoThreadStudio {
   /** Assuntos paralelos da conversa (onboarding, pedidos), mantidos pelo código a partir das operações do Planner. */
   assuntos_abertos?: AssuntoAberto[];
   identidade_usuario?: IdentidadeUsuario;
+  /** Memória de longo prazo sobre a pessoa (só dados de teste nesta fase). */
+  memoria_pessoa?: FatoPessoa[];
+  /** Proativo: seguimentos, config por usuário, histórico de disparos e contagem sem resposta. */
+  seguimentos?: Seguimento[];
+  config_seguimentos?: ConfigSeguimentos;
+  envios_seguimentos?: string[];
+  seguimentos_sem_resposta?: number;
+  remetente_conhecido?: string;
   /** Comprovante real: o sistema entregou instruções/código de pareamento neste momento. Só é gravado após envio bem-sucedido. */
   ultimo_pareamento_entregue?: { em: string; status: string };
   readonly thread_id: string;
@@ -288,6 +298,37 @@ export class CheckpointerHarness {
     if (JSON.stringify(nova) !== JSON.stringify(estado.identidade_usuario ?? null)) { estado.identidade_usuario = nova; this.salvar(); }
     return nova;
   }
+  obterMemoria(threadId: string): readonly FatoPessoa[] { return this.threads.get(threadId)?.memoria_pessoa ?? []; }
+  aplicarOperacoesMemoria(threadId: string, ops: readonly OperacaoMemoria[]) {
+    const estado = this.obterOuCriar(threadId);
+    const r = aplicarOperacoesMemoria(estado.memoria_pessoa ?? [], ops, new Date().toISOString(), () => `mp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`);
+    if (ops.length > 0) { estado.memoria_pessoa = r.lista; this.salvar(); }
+    return r;
+  }
+  obterSeguimentos(threadId: string): readonly Seguimento[] { return this.threads.get(threadId)?.seguimentos ?? []; }
+  obterConfigSeguimentos(threadId: string): ConfigSeguimentos { return this.threads.get(threadId)?.config_seguimentos ?? CONFIG_SEGUIMENTOS_PADRAO_TESTE; }
+  obterEnviosSeguimentos(threadId: string): readonly string[] { return this.threads.get(threadId)?.envios_seguimentos ?? []; }
+  /** Turno do usuário: guarda o remetente e zera a contagem de seguimentos sem resposta. */
+  registrarTurnoUsuario(threadId: string, remetente: string): void {
+    const e = this.obterOuCriar(threadId);
+    if (e.remetente_conhecido !== remetente || e.seguimentos_sem_resposta) { e.remetente_conhecido = remetente; e.seguimentos_sem_resposta = 0; this.salvar(); }
+  }
+  aplicarProativoDoPlanner(threadId: string, remetente: string, ops: readonly OperacaoSeguimento[], ajuste: Record<string, unknown> | null | undefined): void {
+    const e = this.obterOuCriar(threadId);
+    if (ops.length > 0) e.seguimentos = aplicarOperacoesSeguimentos(e.seguimentos ?? [], ops, remetente, new Date().toISOString(), () => `sg-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`).lista;
+    if (ajuste) e.config_seguimentos = aplicarAjusteConfig(e.config_seguimentos ?? CONFIG_SEGUIMENTOS_PADRAO_TESTE, ajuste);
+    if (ops.length > 0 || ajuste) this.salvar();
+  }
+  /** Usado pelo agendador: grava a lista de seguimentos e o histórico de disparos. */
+  gravarProativo(threadId: string, p: { seguimentos: Seguimento[]; envio?: string; semResposta?: number }): void {
+    const e = this.obterOuCriar(threadId);
+    e.seguimentos = p.seguimentos.slice(-20);
+    if (p.envio) e.envios_seguimentos = [...(e.envios_seguimentos ?? []), p.envio].slice(-50);
+    if (p.semResposta !== undefined) e.seguimentos_sem_resposta = p.semResposta;
+    this.salvar();
+  }
+  obterSemRespostaSeguimentos(threadId: string): number { return this.threads.get(threadId)?.seguimentos_sem_resposta ?? 0; }
+  obterRemetenteConhecido(threadId: string): string | undefined { return this.threads.get(threadId)?.remetente_conhecido; }
   obterAssuntos(threadId: string): readonly AssuntoAberto[] { return this.threads.get(threadId)?.assuntos_abertos ?? []; }
   aplicarOperacoesAssuntos(threadId: string, ops: readonly OperacaoAssunto[]): ResultadoOperacoesAssuntos {
     const estado = this.obterOuCriar(threadId);
