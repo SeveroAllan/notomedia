@@ -27,6 +27,7 @@ import { criarContaEmMemoria } from './porta-conta-harness.js';
 import { criarFontesDominioEmMemoria } from './repositorio-historico-wpp.js';
 import { criarManipuladorRotasHarnessStudio } from './rotas-harness-studio.js';
 import { executarHarnessFluxo } from '../fluxos/executar-harness-fluxo.js';
+import type { TurnoEntrada } from '../regras/harness-schemas.js';
 
 function carregarAmbienteHarness(): void {
   carregarEnvLocal();
@@ -93,19 +94,39 @@ export async function iniciarServidorHarnessStudio(porta = Number(process.env['H
       canalEvolution: obterCanal(turno.tenant_id)
     });
     if (resultado?.retomadaPorta) {
-      // Bloqueio total da porta de saída: UMA retomada automática (o turno de retomada
-      // não agenda outra — sem loop). Se também falhar, o pedido fica durável no
-      // checkpoint e o próximo turno do usuário o trata.
       console.log(`[Noto Harness Studio] Porta de saída bloqueou a fala (${turno.thread_id}); retomada automática em 3s`);
-      setTimeout(() => {
-        executarHarnessFluxo({ ...turno, retomada_porta: true }, {
-          ...depsFluxo,
-          checkpointer,
-          canalEvolution: obterCanal(turno.tenant_id)
-        }).catch(erro => console.error('[Noto Harness Studio] Retomada da porta de saída falhou:', erro));
-      }, 3000).unref();
+      agendarRetomadaPorta(turno);
     }
   }, { decidirEspera: classificarEspera });
+
+  // Bloqueio total da porta de saída: UMA retomada automática (o turno de retomada não
+  // agenda outra — sem loop). A marca é durável no checkpoint; o consumo é at-most-once
+  // (limpa antes de rodar: crash no meio não reagenda, e o pedido segue durável para o
+  // próximo turno do usuário).
+  const agendarRetomadaPorta = (t: TurnoEntrada): void => {
+    const pedidoId = t.mensagens_acumuladas.at(-1)?.message_id ?? '';
+    checkpointer.limparRetomadaPorta(t.thread_id, pedidoId);
+    setTimeout(() => {
+      executarHarnessFluxo({ ...t, retomada_porta: true }, {
+        ...depsFluxo,
+        checkpointer,
+        canalEvolution: obterCanal(t.tenant_id)
+      }).catch(erro => console.error('[Noto Harness Studio] Retomada da porta de saída falhou:', erro));
+    }, 3000).unref();
+  };
+
+  // Recupera retomadas de porta pendentes de antes de um restart: o timer é volátil, a marca não.
+  for (const { thread_id, pedido } of checkpointer.listarRetomadasPortaPendentes()) {
+    const r = pedido.retomada_porta!;
+    console.log(`[Noto Harness Studio] Retomada de porta pendente recuperada após restart (${thread_id})`);
+    agendarRetomadaPorta({
+      thread_id,
+      tenant_id: r.tenant,
+      remetente_whatsapp: r.remetente,
+      mensagens_acumuladas: [{ message_id: pedido.id, timestamp: new Date().toISOString(), texto: r.texto, tipo: 'texto' }],
+      texto_consolidado: r.texto
+    });
+  }
 
   const tratarRota = criarManipuladorRotasHarnessStudio({
     checkpointer,

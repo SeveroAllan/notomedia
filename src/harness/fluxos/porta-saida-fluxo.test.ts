@@ -4,6 +4,9 @@
  */
 
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, it } from 'node:test';
 import { executarHarnessFluxo } from './executar-harness-fluxo.js';
 import { CheckpointerHarness } from '../io/checkpointer-harness.js';
@@ -185,5 +188,28 @@ describe('porta de saída no fluxo', () => {
     const segundo = await rodar(ck, 'p9', m, true); // retomada
     assert.equal(segundo.res.retomadaPorta, undefined); // não reagenda
     assert.equal(ck.obterPedidosSemResposta('th-porta').length, 1); // dedupe por id
+  });
+
+  it('marca de retomada é durável: sobrevive a restart do checkpointer e é consumida at-most-once', async () => {
+    const arq = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ckpt-porta-')), 'c.json');
+    const ck = new CheckpointerHarness(arq);
+    const m = modeloBase((req) => {
+      const n = (JSON.parse(req.userPrompt).baloes_escritos ?? []).length;
+      return { dados: { decisoes: Array.from({ length: n }, () => 'descartar'), motivos: Array.from({ length: n }, () => 'inventado') } };
+    });
+    const { res } = await rodar(ck, 'p10', m);
+    assert.equal(res.retomadaPorta, true);
+    // "Restart": novo checkpointer sobre o mesmo arquivo enxerga a marca com os dados do turno.
+    const ck2 = new CheckpointerHarness(arq);
+    const pendentes = ck2.listarRetomadasPortaPendentes();
+    assert.equal(pendentes.length, 1);
+    assert.equal(pendentes[0].thread_id, 'th-porta');
+    assert.equal(pendentes[0].pedido.id, 'p10');
+    assert.deepEqual(pendentes[0].pedido.retomada_porta, { remetente: TEL, tenant: 't', texto: 'msg p10' });
+    // Consumo at-most-once: limpar antes de rodar; nova "reinicialização" já não vê nada.
+    ck2.limparRetomadaPorta('th-porta', 'p10');
+    const ck3 = new CheckpointerHarness(arq);
+    assert.equal(ck3.listarRetomadasPortaPendentes().length, 0);
+    assert.equal(ck3.obterPedidosSemResposta('th-porta').length, 1); // pedido segue durável
   });
 });

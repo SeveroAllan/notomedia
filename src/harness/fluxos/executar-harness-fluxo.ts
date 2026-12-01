@@ -923,9 +923,14 @@ export async function executarHarnessFluxo(
       // Turno irmão que falou/entregou durante este turno já respondeu: pendência aqui seria fantasma.
       const irmaoAtuou = versaoEfetiva() !== versaoInicioTurno;
       if (!irmaoAtuou) {
-        checkpointer.registrarPedidoSemResposta(threadId, turno.mensagens_acumuladas.at(-1)?.message_id ?? `${threadId}:${versaoEfetiva()}`, turno.texto_consolidado);
-        // Continuidade durável com próximo passo limitado: UMA retomada automática; turno de retomada não agenda outra (sem loop).
-        if (!turno.retomada_porta) retomadaPorta = true;
+        const pedidoId = turno.mensagens_acumuladas.at(-1)?.message_id ?? `${threadId}:${versaoEfetiva()}`;
+        checkpointer.registrarPedidoSemResposta(threadId, pedidoId, turno.texto_consolidado);
+        // Continuidade durável com próximo passo limitado: UMA retomada automática, marcada
+        // no checkpoint (sobrevive a restart); turno de retomada não agenda outra (sem loop).
+        if (!turno.retomada_porta) {
+          checkpointer.marcarRetomadaPorta(threadId, pedidoId, { remetente: turno.remetente_whatsapp, tenant: turno.tenant_id, texto: turno.texto_consolidado });
+          retomadaPorta = true;
+        }
       }
     }
     checkpointer.registrarEtapa(threadId, {

@@ -64,7 +64,13 @@ export interface EstadoContaThread {
 
 export interface OfertaPendente { id: string; acao: string; origem: 'planner_text_chat'; estado: 'aberta' | 'aceita' | 'recusada' | 'substituida'; criada_em: string; atualizada_em: string }
 
-export interface PedidoSemResposta { id: string; pedido: string; descartado_em: string }
+export interface PedidoSemResposta {
+  id: string;
+  pedido: string;
+  descartado_em: string;
+  /** Retomada automática pendente (bloqueio total da porta de saída). Persistido: sobrevive a restart; consumo é at-most-once. */
+  retomada_porta?: { remetente: string; tenant: string; texto: string };
+}
 
 export interface EstadoThreadStudio {
   pedidos_sem_resposta?: PedidoSemResposta[];
@@ -293,6 +299,36 @@ export class CheckpointerHarness {
   }
   obterPedidosSemResposta(threadId: string): readonly PedidoSemResposta[] {
     return this.threads.get(threadId)?.pedidos_sem_resposta ?? [];
+  }
+  /** Marca o pedido para UMA retomada automática (dados mínimos para reconstituir o turno após restart). */
+  marcarRetomadaPorta(threadId: string, pedidoId: string, dados: { remetente: string; tenant: string; texto: string }): void {
+    const estado = this.threads.get(threadId);
+    const lista = estado?.pedidos_sem_resposta ?? [];
+    if (!lista.some(p => p.id === pedidoId)) return;
+    estado!.pedidos_sem_resposta = lista.map(p => p.id === pedidoId ? { ...p, retomada_porta: dados } : p);
+    this.salvar();
+  }
+  /** Consome a marca (at-most-once): limpa antes de rodar, para que crash no meio não reagende. */
+  limparRetomadaPorta(threadId: string, pedidoId: string): void {
+    const estado = this.threads.get(threadId);
+    const lista = estado?.pedidos_sem_resposta ?? [];
+    if (!lista.some(p => p.id === pedidoId && p.retomada_porta)) return;
+    estado!.pedidos_sem_resposta = lista.map(p => {
+      if (p.id !== pedidoId) return p;
+      const { retomada_porta: _omit, ...resto } = p;
+      return resto;
+    });
+    this.salvar();
+  }
+  /** Threads com retomada pendente (varredura de startup do servidor). */
+  listarRetomadasPortaPendentes(): Array<{ thread_id: string; pedido: PedidoSemResposta }> {
+    const out: Array<{ thread_id: string; pedido: PedidoSemResposta }> = [];
+    for (const [thread_id, estado] of this.threads) {
+      for (const pedido of estado.pedidos_sem_resposta ?? []) {
+        if (pedido.retomada_porta) out.push({ thread_id, pedido });
+      }
+    }
+    return out;
   }
   /** Dá baixa apenas nos IDs informados que existem; devolve os IDs baixados. */
   baixarPedidosSemResposta(threadId: string, ids: readonly string[]): string[] {
