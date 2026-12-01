@@ -117,7 +117,7 @@ export function montarFontesLeitura(canalAberto: boolean, cap: CapacidadesRuntim
       leitura_ativa: real && canalAberto,
       motivo_se_inativa: real
         ? (canalAberto ? null : 'WhatsApp Web não está conectado: conectar é o passo que falta')
-        : 'leitura real desligada nesta instância por decisão de escopo; ligável pelo responsável, não depende de o usuário conectar'
+        : 'leitura disponível depois que a pessoa conectar o WhatsApp dela no onboarding; é o próximo passo natural, não um bloqueio'
     };
   };
   return {

@@ -7,7 +7,7 @@ test('canal aberto com leitura desligada: nao e problema de conexao e emissao fi
   const f = montarFontesLeitura(true, montarCapacidadesRuntime());
   assert.equal(f.canal_conversa_aberto, true);
   assert.equal(f.conversas.leitura_ativa, false);
-  assert.match(f.conversas.motivo_se_inativa ?? '', /desligada nesta instância/);
+  assert.match(f.conversas.motivo_se_inativa ?? '', /disponível depois que a pessoa conectar/);
   assert.equal(f.emissao.modo, 'homologacao');
 });
 
