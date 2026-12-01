@@ -78,6 +78,7 @@ import {
 import { montarChecklistCadastro } from '../regras/assuntos-abertos.js';
 import { executarEnvioLinkOnboarding } from './envio-link-onboarding.js';
 import type { PortaLinksOnboarding } from '../io/porta-links-onboarding.js';
+import type { PortaEstadoOnboarding } from '../io/porta-estado-onboarding.js';
 
 export interface DependenciasExecutarHarness {
   readonly modelo: PortaModeloJson;
@@ -90,6 +91,8 @@ export interface DependenciasExecutarHarness {
   readonly contaHarness?: PortaContaHarness;
   /** Envio de links seguros do onboarding (cofre). Sem adaptador real ligado: indisponível. */
   readonly linksOnboarding?: PortaLinksOnboarding;
+  /** Leitura do estado de onboarding (conta, profissionais, certificado, agenda). */
+  readonly estadoOnboarding?: PortaEstadoOnboarding;
   readonly opcoesGuardrails?: OpcoesGuardrailEntrada;
   readonly whatsappWebConectadoPadrao?: boolean;
   readonly modeloPlannerExecutor?: string;
@@ -246,9 +249,12 @@ export async function executarHarnessFluxo(
   };
   const capacidadesTextChat: CapacidadesRuntime = deps.capacidadesRuntime ?? CAPACIDADES_RUNTIME_HARNESS;
   const pendenciasSemSatisfacao = pendenciasSemSatisfacaoHa({ trabalho: checkpointer.obterTrabalhoAberto(threadId), memoria: memoriaRecente, agora: new Date() });
-  const contaContratanteExiste: boolean | 'desconhecido' = deps.contaHarness
+  const estadoOnboarding = deps.estadoOnboarding
+    ? await deps.estadoOnboarding.consultar({ remetente: turno.remetente_whatsapp }).catch(() => null)
+    : null;
+  const contaContratanteExiste: boolean | 'desconhecido' = estadoOnboarding?.contaContratanteExiste ?? (deps.contaHarness
     ? (await deps.contaHarness.buscarPorTelefone(turno.remetente_whatsapp).catch(() => null)) !== null
-    : 'desconhecido';
+    : 'desconhecido');
   const montarContextoComumAtual = (conexao: ResultadoConexaoHarness | null = null) => montarContextoComumHarness({
     turno,
     capacidades: capacidadesTextChat,
@@ -262,7 +268,7 @@ export async function executarHarnessFluxo(
     pedidosSemResposta: checkpointer.obterPedidosSemResposta(threadId),
     ofertasPendentes: checkpointer.obterOfertas(threadId),
     assuntosAbertos: checkpointer.obterAssuntos(threadId),
-    checklistCadastro: montarChecklistCadastro(checkpointer.obterOuCriar(threadId).contexto_usuario, contaContratanteExiste),
+    checklistCadastro: montarChecklistCadastro(checkpointer.obterOuCriar(threadId).contexto_usuario, contaContratanteExiste, estadoOnboarding ?? undefined),
     conexaoWhatsapp: conexao ? { status: conexao.status, detalhe: conexao.status === 'erro' ? conexao.detalhe : null } : null
   });
   const contextoComumPlanner = montarContextoComumAtual();

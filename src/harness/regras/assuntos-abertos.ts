@@ -5,7 +5,7 @@
  */
 import { z } from 'zod';
 import { statusDadosFiscais, type ContextoUsuario } from './contexto-usuario.js';
-import { decidirEtapasOnboarding } from './etapas-onboarding.js';
+import { decidirEtapasOnboarding, type ProfissionalOnboarding } from './etapas-onboarding.js';
 
 export const TIPOS_ASSUNTO = ['onboarding', 'pedido_usuario', 'outro'] as const;
 export const ESTADOS_ASSUNTO = ['aberto', 'pausado', 'concluido'] as const;
@@ -93,7 +93,7 @@ const ROTULOS_ONBOARDING: Record<keyof ContextoUsuario['onboarding'], string> = 
  * Checklist real de coletados/faltantes, calculado do cadastro. Regra de ordem como pendência do Planner:
  * sem conta de contratante, a coleta de dados fica bloqueada e a primeira pendência é criar a conta (com consentimento).
  */
-export function montarChecklistCadastro(c: ContextoUsuario, contaContratanteExiste: boolean | 'desconhecido') {
+export function montarChecklistCadastro(c: ContextoUsuario, contaContratanteExiste: boolean | 'desconhecido', estado?: { profissionais: readonly ProfissionalOnboarding[]; agendaConectada: boolean | 'desconhecido' }) {
   const fiscais = statusDadosFiscais(c);
   const passos = Object.keys(ROTULOS_ONBOARDING) as Array<keyof ContextoUsuario['onboarding']>;
   const bloqueada = contaContratanteExiste === false;
@@ -106,8 +106,8 @@ export function montarChecklistCadastro(c: ContextoUsuario, contaContratanteExis
     dados_fiscais_coletados: fiscais.coletados,
     dados_fiscais_faltantes: fiscais.faltantes,
     ...decidirEtapasOnboarding({
-      agendaConectada: 'desconhecido',
-      profissionais: c.medicos_da_conta.map(m => ({ nome: m.nome, certificadoValido: m.certificado_valido, dadosFiscaisConfirmados: c.perfil_fiscal?.confirmado_pelo_medico ?? false }))
+      agendaConectada: estado?.agendaConectada ?? 'desconhecido',
+      profissionais: estado?.profissionais ?? c.medicos_da_conta.map(m => ({ nome: m.nome, certificadoValido: m.certificado_valido, dadosFiscaisConfirmados: c.perfil_fiscal?.confirmado_pelo_medico ?? false }))
     }),
     liberado_para_emitir: c.liberado_para_emitir
   };

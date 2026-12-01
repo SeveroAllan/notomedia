@@ -24,6 +24,8 @@ import { criarAdaptadorEvolutionDocker } from './adaptador-evolution-docker.js';
 import { criarBufferBaloesWhatsapp } from './buffer-baloes-whatsapp.js';
 import { carregarPromptsHarness } from './carregar-prompts-harness.js';
 import { criarContaEmMemoria } from './porta-conta-harness.js';
+import { criarEstadoOnboardingHomologacao } from './porta-estado-onboarding.js';
+import { CONTEXTO_USUARIO_HOMOLOGACAO } from '../regras/contexto-usuario.js';
 import { criarFontesDominioEmMemoria } from './repositorio-historico-wpp.js';
 import { criarManipuladorRotasHarnessStudio } from './rotas-harness-studio.js';
 import { executarHarnessFluxo } from '../fluxos/executar-harness-fluxo.js';
@@ -78,10 +80,12 @@ export async function iniciarServidorHarnessStudio(porta = Number(process.env['H
   // sem credencial, cai no modelo do text_chat (comportamento anterior). HARNESS_MODELO_PORTA_SAIDA força outro valor.
   const modeloPortaSaidaConfigurado = process.env['HARNESS_MODELO_PORTA_SAIDA']?.trim()
     || (process.env['CLOUDFLARE_ACCOUNT_ID'] && process.env['CLOUDFLARE_API_TOKEN'] ? '@cf/openai/gpt-oss-20b' : '');
+  const contaHarness = criarContaEmMemoria();
   const depsFluxo = {
     modelo,
     fontes,
-    contaHarness: criarContaEmMemoria(),
+    contaHarness: contaHarness,
+    estadoOnboarding: criarEstadoOnboardingHomologacao({ conta: contaHarness, contexto: () => structuredClone(CONTEXTO_USUARIO_HOMOLOGACAO) }),
     conexaoHarness: criarConexaoWhatsappHarness({ urlBase: process.env['EVOLUTION_API_URL'], apiKey: process.env['EVOLUTION_GLOBAL_API_KEY'], capturarQr: capturarTelaPareamento, telefonePareamento: process.env['HARNESS_TELEFONE_PAREAMENTO'], telefonesAutorizados: telefonesAllowlist }),
     prompts,
     opcoesGuardrails: { telefonesAllowlist },
