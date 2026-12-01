@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { criarClassificadorEspera } from './classificar-espera-baloes.js';
 import { criarPortaDecisaoSeguimentoModelo } from './porta-decisao-seguimento.js';
 import { criarEnvioSeguimentoTravado } from './envio-seguimento-travado.js';
+import { iniciarVarreduraRetencao } from './varredura-retencao.js';
 import { iniciarAgendadorSeguimentos } from './agendador-seguimentos.js';
 import { lerApresentacaoAtendimento } from '../regras/identidade-usuario.js';
 import { criarConexaoWhatsappHarness } from './conexao-whatsapp-harness.js';
@@ -106,6 +107,8 @@ export async function iniciarServidorHarnessStudio(porta = Number(process.env['H
     ...(modeloPortaSaidaConfigurado ? { modeloPortaSaida: modeloPortaSaidaConfigurado } : {})
   };
 
+  // Retenção: apaga a thread inteira a pedido confirmado; e após HARNESS_RETENCAO_DIAS (padrão 7) SÓ para os telefones de HARNESS_RETENCAO_TELEFONES (padrão: nenhum).
+  iniciarVarreduraRetencao({ checkpointer, retencaoDias: Number(process.env['HARNESS_RETENCAO_DIAS']) || 7, telefonesComRetencao: (process.env['HARNESS_RETENCAO_TELEFONES'] ?? '').split(',').map(s => s.trim()).filter(Boolean) });
   // Proativo: SEMPRE em modo seco (agenda e registra, nunca envia). Só roda com HARNESS_SEGUIMENTOS_ATIVOS=true; sem aoDisparar não há envio possível.
   if (process.env['HARNESS_SEGUIMENTOS_ATIVOS'] === 'true') {
     // Envio real só se o operador definir HARNESS_SEGUIMENTOS_DESTINO_FIXO (um número) E HARNESS_SEGUIMENTOS_ENVIO_REAL=true. Padrão: seco.

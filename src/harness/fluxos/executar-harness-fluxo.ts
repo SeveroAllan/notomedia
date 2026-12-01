@@ -425,6 +425,7 @@ export async function executarHarnessFluxo(
   checkpointer.aplicarOperacoesAssuntos(threadId, planner.operacoes_assuntos ?? []);
   checkpointer.aplicarIdentidade(threadId, planner.identidade_usuario);
   checkpointer.aplicarOperacoesMemoria(threadId, planner.operacoes_memoria ?? []);
+  checkpointer.aplicarPedidoApagar(threadId, planner.pedido_apagar_dados ?? 'nenhum', new Date());
   checkpointer.aplicarProativoDoPlanner(threadId, turno.remetente_whatsapp, planner.operacoes_seguimentos ?? [], planner.ajuste_seguimentos);
   const linkOnboarding = await executarEnvioLinkOnboarding({
     porta: deps.linksOnboarding, tipo: interpretacao.envio_link, nomeAgenda: interpretacao.nome_agenda,

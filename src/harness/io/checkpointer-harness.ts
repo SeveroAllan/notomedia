@@ -90,6 +90,9 @@ export interface EstadoThreadStudio {
   envios_seguimentos?: string[];
   seguimentos_sem_resposta?: number;
   remetente_conhecido?: string;
+  /** Apagamento: 'solicitado' aguarda confirmação; apagar_apos é o instante em que a varredura remove a thread inteira. */
+  apagamento_pendente?: boolean;
+  apagar_apos?: string;
   /** Comprovante real: o sistema entregou instruções/código de pareamento neste momento. Só é gravado após envio bem-sucedido. */
   ultimo_pareamento_entregue?: { em: string; status: string };
   readonly thread_id: string;
@@ -328,6 +331,23 @@ export class CheckpointerHarness {
     this.salvar();
   }
   obterSemRespostaSeguimentos(threadId: string): number { return this.threads.get(threadId)?.seguimentos_sem_resposta ?? 0; }
+  /** Planner propõe; o código exige 'solicitado' antes de 'confirmado'. O apagamento acontece depois, pela varredura (dá tempo de o turno terminar). */
+  aplicarPedidoApagar(threadId: string, pedido: 'nenhum' | 'solicitado' | 'confirmado', agora: Date, atrasoMs = 120_000): 'nada' | 'aguardando_confirmacao' | 'agendado' {
+    const e = this.threads.get(threadId);
+    if (!e || pedido === 'nenhum') return 'nada';
+    if (pedido === 'solicitado') { e.apagamento_pendente = true; this.salvar(); return 'aguardando_confirmacao'; }
+    if (!e.apagamento_pendente) return 'nada';
+    e.apagar_apos = new Date(agora.getTime() + atrasoMs).toISOString(); e.apagamento_pendente = false; this.salvar(); return 'agendado';
+  }
+  /** Threads a remover: apagamento confirmado já vencido, ou retenção vencida para os telefones sujeitos a ela. */
+  listarParaApagar(agora: Date, retencaoDias: number, telefonesComRetencao: readonly string[]): string[] {
+    const limite = agora.getTime() - retencaoDias * 86_400_000;
+    return [...this.threads.values()].filter(t =>
+      (t.apagar_apos !== undefined && Date.parse(t.apagar_apos) <= agora.getTime()) ||
+      (t.remetente_conhecido !== undefined && telefonesComRetencao.includes(t.remetente_conhecido) && Date.parse(t.atualizado_em) <= limite)
+    ).map(t => t.thread_id);
+  }
+  apagarThread(threadId: string): boolean { const ok = this.threads.delete(threadId); if (ok) this.salvar(); return ok; }
   obterRemetenteConhecido(threadId: string): string | undefined { return this.threads.get(threadId)?.remetente_conhecido; }
   obterAssuntos(threadId: string): readonly AssuntoAberto[] { return this.threads.get(threadId)?.assuntos_abertos ?? []; }
   aplicarOperacoesAssuntos(threadId: string, ops: readonly OperacaoAssunto[]): ResultadoOperacoesAssuntos {

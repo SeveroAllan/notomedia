@@ -156,6 +156,8 @@ export const PlannerDecisaoSchema = z.object({
   operacoes_seguimentos: z.array(OperacaoSeguimentoSchema).default([]),
   /** Só depois de acordo explícito do contratante (janela, frequência, teto). Nunca altera o modo seco/real. */
   ajuste_seguimentos: AjusteSeguimentosSchema.nullable().default(null),
+  /** Apagar a conversa e os dados dela: 'solicitado' (a pessoa pediu) e depois 'confirmado' (ela confirmou). O código só apaga com os dois, nessa ordem. */
+  pedido_apagar_dados: z.enum(['nenhum', 'solicitado', 'confirmado']).default('nenhum'),
   estrategia: z.string().min(1),
   exige_confirmacao_humana: BooleanoNvidiaSchema,
   atribuicoes: z.array(BlocoIntencaoSchema).default([]),
