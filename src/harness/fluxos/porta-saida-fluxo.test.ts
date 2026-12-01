@@ -61,8 +61,8 @@ describe('porta de saída no fluxo', () => {
   it('descarte parcial com reparo aprovado envia aprovados + reparado, uma única reparação', async () => {
     const ck = new CheckpointerHarness();
     const m = modeloBase((req, n) => n === 1
-      ? { dados: { decisoes: [{ indice: 0, decisao: 'enviar', motivo: 'ok' }, { indice: 1, decisao: 'descartar', motivo: 'repetição' }] } }
-      : { dados: { decisoes: [{ indice: 0, decisao: 'enviar', motivo: 'ok' }] } });
+      ? { dados: { decisoes: ['enviar', 'descartar'], motivos: ['ok', 'repetição'] } }
+      : { dados: { decisoes: ['enviar'], motivos: ['ok'] } });
     const { enviadas } = await rodar(ck, 'p1', m);
     assert.deepEqual(enviadas, ['a', 'reparado']);
     const etapa = ck.obterOuCriar('th-porta').etapas.find(e => e.node_id === 'porta_saida');
@@ -75,7 +75,7 @@ describe('porta de saída no fluxo', () => {
     const m: PortaModeloJson = { async gerarJson(req) {
       if (req.systemPrompt === 'planner md') return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse(PLANNER) };
       if (req.systemPrompt === PORTA_SAIDA_PROMPT) {
-        return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ decisoes: [{ indice: 0, decisao: 'enviar', motivo: 'ok' }, { indice: 1, decisao: 'descartar', motivo: 'oferta fora do contrato' }] }) };
+        return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ decisoes: ['enviar', 'descartar'], motivos: ['ok', 'oferta fora do contrato'] }) };
       }
       if (JSON.parse(req.userPrompt).feedback_porta_saida) throw new Error('text_chat indisponível');
       return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({
@@ -93,7 +93,7 @@ describe('porta de saída no fluxo', () => {
     const ck = new CheckpointerHarness();
     const m = modeloBase((req) => {
       const n = (JSON.parse(req.userPrompt).baloes_escritos ?? []).length;
-      return { dados: { decisoes: Array.from({ length: n }, (_, i) => ({ indice: i, decisao: 'descartar', motivo: 'inventado' })) } };
+      return { dados: { decisoes: Array.from({ length: n }, () => 'descartar'), motivos: Array.from({ length: n }, () => 'inventado') } };
     });
     const { enviadas, res } = await rodar(ck, 'p3', m);
     assert.deepEqual(enviadas, []);
@@ -115,7 +115,7 @@ describe('porta de saída no fluxo', () => {
 
   it('fala aprovada integralmente passa sem reparo', async () => {
     const ck = new CheckpointerHarness();
-    const m = modeloBase(() => ({ dados: { decisoes: [{ indice: 0, decisao: 'enviar', motivo: 'ok' }, { indice: 1, decisao: 'enviar', motivo: 'ok' }] } }));
+    const m = modeloBase(() => ({ dados: { decisoes: ['enviar', 'enviar'], motivos: ['ok', 'ok'] } }));
     const { enviadas } = await rodar(ck, 'p5', m);
     assert.deepEqual(enviadas, ['a', 'b']);
     assert.equal(ck.obterPedidosSemResposta('th-porta').length, 0);
@@ -124,7 +124,7 @@ describe('porta de saída no fluxo', () => {
   });
   it('decisões sem cobertura completa do snapshot são inválidas: nenhum balão aprovado por omissão', async () => {
     const ck = new CheckpointerHarness();
-    const m = modeloBase(() => ({ dados: { decisoes: [{ indice: 0, decisao: 'enviar', motivo: 'ok' }] } })); // falta o índice 1
+    const m = modeloBase(() => ({ dados: { decisoes: ['enviar'], motivos: ['ok'] } })); // falta a decisão do balão 1
     const { enviadas, res } = await rodar(ck, 'p6', m);
     assert.deepEqual(enviadas, []);
     assert.equal(ck.obterPedidosSemResposta('th-porta').length, 1);
@@ -141,7 +141,7 @@ describe('porta de saída no fluxo', () => {
         // Simula turno irmão falando DURANTE a verificação (versão sobe sem desconto próprio).
         ck.registrarMensagemMemoria('th-porta', 'noto', 'fala do turno irmão');
         const baloes = ((JSON.parse(req.userPrompt).baloes_escritos ?? []) as { indice: number }[]);
-        return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ decisoes: baloes.map(b => ({ indice: b.indice, decisao: 'enviar' as const, motivo: 'ok' })) }) };
+        return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ decisoes: baloes.map(() => 'enviar' as const), motivos: [] }) };
       }
       return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({
         baloes_whatsapp: [{ texto: 'a', papel: 'contexto' }, { texto: 'b', papel: 'contexto' }],
@@ -161,7 +161,7 @@ describe('porta de saída no fluxo', () => {
       if (req.systemPrompt === PORTA_SAIDA_PROMPT) {
         ck.registrarMensagemMemoria('th-porta', 'noto', 'turno irmão respondeu a mesma coisa');
         const baloes = ((JSON.parse(req.userPrompt).baloes_escritos ?? []) as { indice: number }[]);
-        return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ decisoes: baloes.map(b => ({ indice: b.indice, decisao: 'descartar' as const, motivo: 'irmão já disse' })) }) };
+        return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ decisoes: baloes.map(() => 'descartar' as const), motivos: baloes.map(() => 'irmão já disse') }) };
       }
       return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({
         baloes_whatsapp: [{ texto: 'a', papel: 'contexto' }, { texto: 'b', papel: 'contexto' }],

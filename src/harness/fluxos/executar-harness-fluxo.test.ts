@@ -141,7 +141,7 @@ describe('executar-harness-fluxo', () => {
 
         if (req.systemPrompt === PORTA_SAIDA_PROMPT) {
           const baloes = ((JSON.parse(req.userPrompt).baloes_escritos ?? []) as { indice: number }[]);
-          return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ decisoes: baloes.map(b => ({ indice: b.indice, decisao: 'enviar' as const, motivo: 'ok' })) }) };
+          return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ decisoes: baloes.map(() => 'enviar' as const), motivos: [] }) };
         }
         if (req.systemPrompt === 'text_chat md') {
           return {
@@ -268,7 +268,7 @@ describe('executar-harness-fluxo', () => {
         }
         if (req.systemPrompt === PORTA_SAIDA_PROMPT) {
           const baloes = ((JSON.parse(req.userPrompt).baloes_escritos ?? []) as { indice: number }[]);
-          return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ decisoes: baloes.map(b => ({ indice: b.indice, decisao: 'enviar' as const, motivo: 'ok' })) }) };
+          return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ decisoes: baloes.map(() => 'enviar' as const), motivos: [] }) };
         }
         return {
           tokensEntrada: 30,
@@ -418,7 +418,7 @@ describe('executar-harness-fluxo', () => {
         }
         if (req.systemPrompt === PORTA_SAIDA_PROMPT) {
           const baloes = ((JSON.parse(req.userPrompt).baloes_escritos ?? []) as { indice: number }[]);
-          return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ decisoes: baloes.map(b => ({ indice: b.indice, decisao: 'enviar' as const, motivo: 'ok' })) }) };
+          return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ decisoes: baloes.map(() => 'enviar' as const), motivos: [] }) };
         }
         if (req.systemPrompt === 'text_chat md') {
           const payload = JSON.parse(req.userPrompt) as { fase: string };
@@ -590,7 +590,7 @@ describe('executar-harness-fluxo', () => {
         }
         if (req.systemPrompt === PORTA_SAIDA_PROMPT) {
           const baloes = ((JSON.parse(req.userPrompt).baloes_escritos ?? []) as { indice: number }[]);
-          return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ decisoes: baloes.map(b => ({ indice: b.indice, decisao: 'enviar' as const, motivo: 'ok' })) }) };
+          return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ decisoes: baloes.map(() => 'enviar' as const), motivos: [] }) };
         }
         if (req.systemPrompt === 'text_chat md') {
           return {
@@ -735,7 +735,7 @@ describe('executar-harness-fluxo', () => {
         }
         if (req.systemPrompt === PORTA_SAIDA_PROMPT) {
           const baloes = ((JSON.parse(req.userPrompt).baloes_escritos ?? []) as { indice: number }[]);
-          return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ decisoes: baloes.map(b => ({ indice: b.indice, decisao: 'enviar' as const, motivo: 'ok' })) }) };
+          return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ decisoes: baloes.map(() => 'enviar' as const), motivos: [] }) };
         }
         if (req.systemPrompt === 'text_chat md') {
           return {
@@ -824,7 +824,7 @@ describe('executar-harness-fluxo', () => {
         }
         if (req.systemPrompt === PORTA_SAIDA_PROMPT) {
           const baloes = ((JSON.parse(req.userPrompt).baloes_escritos ?? []) as { indice: number }[]);
-          return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ decisoes: baloes.map(b => ({ indice: b.indice, decisao: 'enviar' as const, motivo: 'ok' })) }) };
+          return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ decisoes: baloes.map(() => 'enviar' as const), motivos: [] }) };
         }
         if (req.systemPrompt === 'text_chat md') {
           const entrada = JSON.parse(req.userPrompt) as Record<string, unknown>;

@@ -24,14 +24,13 @@ Descarte um balão quando ele, pelo sentido:
 
 Mantenha o balão quando ele responde à mensagem atual com base autorizada, sem repetir sem necessidade. Cópia exata de valores_para_copiar é permitida e esperada quando o contrato os traz. Quando a mensagem atual só reconhece algo ou sinaliza disponibilidade, um acuso curto está certo; balão que reabre assunto velho sem chamado não está.
 
-Responda apenas o JSON pedido, uma decisão por balão, na ordem recebida.`;
+Responda apenas o JSON pedido: decisoes é um array de strings 'enviar'/'descartar' com EXATAMENTE um item por balão, na mesma ordem dos balões recebidos; motivos é um array de strings na mesma ordem (motivo curto do descarte; string vazia quando enviar).`;
 
-const DecisaoSaidaSchema = z.object({
-  indice: z.number().int(),
-  decisao: z.enum(['enviar', 'descartar']),
-  motivo: z.string().max(240)
+export const PortaSaidaSaidaSchema = z.object({
+  /** Uma decisão por balão, na mesma ordem do snapshot. Tamanho precisa ser exato. */
+  decisoes: z.array(z.enum(['enviar', 'descartar'])),
+  motivos: z.array(z.string().max(240)).default([])
 });
-export const PortaSaidaSaidaSchema = z.object({ decisoes: z.array(DecisaoSaidaSchema).default([]) });
 
 export interface DecisaoPortaSaida { indice: number; decisao: 'enviar' | 'descartar'; motivo: string }
 export interface ResultadoPortaSaida {
@@ -76,18 +75,16 @@ export async function verificarFalaDeSaida(opts: {
       }),
       schema: PortaSaidaSaidaSchema
     });
-    const decisoes = PortaSaidaSaidaSchema.parse(r.dados).decisoes;
-    // Cobertura completa e exata do snapshot: uma decisão por balão, sem duplicados e sem
-    // índice fora da faixa. Saída inválida NÃO aprova balão por omissão: vira erro (fail-closed).
-    const indices = decisoes.map(d => d.indice);
-    const coberturaValida = decisoes.length === opts.baloes.length
-      && new Set(indices).size === decisoes.length
-      && indices.every(i => i >= 0 && i < opts.baloes.length);
-    if (!coberturaValida) {
-      return { baloesAprovados: [], descartados: [], erro: `Decisões inválidas: ${decisoes.length} decisão(ões) para ${opts.baloes.length} balão(ões), com duplicado ou índice fora do snapshot.` };
+    const saida = PortaSaidaSaidaSchema.parse(r.dados);
+    // Cobertura completa e exata do snapshot: uma decisão por balão, na ordem, sem sobra nem
+    // falta. Saída inválida NÃO aprova balão por omissão: vira erro (fail-closed).
+    if (saida.decisoes.length !== opts.baloes.length) {
+      return { baloesAprovados: [], descartados: [], erro: `Decisões inválidas: ${saida.decisoes.length} decisão(ões) para ${opts.baloes.length} balão(ões).` };
     }
-    const descartar = new Set(decisoes.filter(d => d.decisao === 'descartar').map(d => d.indice));
-    const descartados = decisoes.filter(d => d.decisao === 'descartar');
+    const descartados = saida.decisoes
+      .map((decisao, indice) => ({ indice, decisao, motivo: saida.motivos[indice] ?? '' }))
+      .filter(d => d.decisao === 'descartar');
+    const descartar = new Set(descartados.map(d => d.indice));
     return {
       baloesAprovados: opts.baloes.map((_, i) => i).filter(i => !descartar.has(i)),
       descartados

@@ -23,7 +23,7 @@ function modelo(opts: { conexao?: string; origem?: string; ref?: string | null; 
       }
       if (req.systemPrompt === PORTA_SAIDA_PROMPT) {
         const baloes = ((JSON.parse(req.userPrompt).baloes_escritos ?? []) as { indice: number }[]);
-        return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ decisoes: baloes.map(b => ({ indice: b.indice, decisao: 'enviar' as const, motivo: 'ok' })) }) };
+        return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ decisoes: baloes.map(() => 'enviar' as const), motivos: [] }) };
       }
       return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ baloes_whatsapp: [{ texto: 'fala', papel: 'contexto' }], aguardando_confirmacao_hitl: false, idempotency_key: 'k', ofertas_feitas: opts.ofertaFala ? ['conectar_whatsapp_web'] : [] }) };
     }
@@ -151,13 +151,10 @@ describe('ofertas pendentes e aceite de conexão', () => {
       if (req.systemPrompt === PORTA_SAIDA_PROMPT) {
         chamadasPorta += 1;
         if (chamadasPorta === 1) {
-          return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ decisoes: [
-            { indice: 0, decisao: 'enviar', motivo: 'acuso curto adequado' },
-            { indice: 1, decisao: 'descartar', motivo: 'pergunta já feita sem resposta e sem chamado novo' }
-          ] }) };
+          return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ decisoes: ['enviar', 'descartar'], motivos: ['acuso curto adequado', 'pergunta já feita sem resposta e sem chamado novo'] }) };
         }
         const baloes = ((JSON.parse(req.userPrompt).baloes_escritos ?? []) as { indice: number }[]);
-        return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ decisoes: baloes.map(b => ({ indice: b.indice, decisao: 'enviar' as const, motivo: 'ok' })) }) };
+        return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ decisoes: baloes.map(() => 'enviar' as const), motivos: [] }) };
       }
       if (JSON.parse(req.userPrompt ?? '{}').feedback_porta_saida) {
         // Reparo: reescreve só o balão descartado.
