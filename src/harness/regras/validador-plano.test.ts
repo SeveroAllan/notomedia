@@ -115,7 +115,7 @@ describe('limite real da runtime', () => {
     assert.equal(chamadas, 1);
     assert.equal(r.plano.modo_execucao, 'responder_direto');
     assert.deepEqual(r.plano.subtarefas, []);
-    assert.match(r.plano.orientacao_resposta_direta!, /não executam/);
+    assert.match(r.plano.orientacao_resposta_direta!, /não dá para fazer agora/);
   });
 });
 

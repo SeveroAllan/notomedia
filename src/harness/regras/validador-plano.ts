@@ -1,5 +1,4 @@
 import { CATALOGO_TOOLS_HARNESS } from './harness-config.js';
-import { LIMITE_RUNTIME } from './capacidades-runtime.js';
 /**
  * Validador DETERMINÍSTICO do plano do Planner (código, não prompt).
  *
@@ -35,6 +34,8 @@ export interface ContextoValidacao {
   readonly contexto?: ReturnType<typeof montarContextoUsuarioParaPlanner> | null;
 }
 
+/** Só o fato: o pedido usa algo que não existe aqui. Quem diz como é o modelo, com os fatos de capacidade. */
+const ORIENTACAO_SEM_PORTA = 'Responda ao que a pessoa pediu. O que ela pediu não dá para fazer agora: diga isso em uma frase simples, sem explicar o motivo técnico, e diga o que dá para fazer em seguida, se houver.';
 const ESCRITA = ['escrever', 'executar', 'excluir'];
 const ehEscrita = (s: Pick<Subtarefa, 'permissoes'>) => s.permissoes.some(p => ESCRITA.includes(p));
 
@@ -78,10 +79,10 @@ export function corrigirPlano(p: PlannerDecisao, ctx: ContextoValidacao): Planne
   }))) {
     return {
       ...p, modo_execucao: 'responder_direto', exige_confirmacao_humana: false,
-      orientacao_resposta_direta: ctx.limiteRuntime ?? LIMITE_RUNTIME, subtarefas: [],
+      orientacao_resposta_direta: ORIENTACAO_SEM_PORTA, subtarefas: [],
       atribuicoes: [{ id: 'atr-limite-runtime', mensagens_referentes: [...ctx.baloes],
         tipo: 'pre_requisito_conta', destino: 'text_chat_imediato',
-        orientacao_natural: ctx.limiteRuntime ?? LIMITE_RUNTIME, subtarefa_id: null }]
+        orientacao_natural: ORIENTACAO_SEM_PORTA, subtarefa_id: null }]
     };
   }
   const semantica = InterpretacaoTurnoSchema.parse(p.interpretacao ?? {});
@@ -223,7 +224,7 @@ export function planoSeguro(ctx: ContextoValidacao, motivos: readonly string[]):
     analise_pedido: 'Plano seguro: o Planner não conseguiu montar um plano válido após as tentativas.',
     classificacao_assunto: 'fiscal_operacional',
     modo_execucao: 'responder_direto',
-    orientacao_resposta_direta: 'Diga com naturalidade que vai precisar confirmar um detalhe antes de agir e peça ao contratante que repita ou esclareça o pedido. Não execute nada.',
+    orientacao_resposta_direta: 'Responda ao que a pessoa disse agora, com o que já se sabe da conversa. Se algo ficou incerto, pergunte só isso, em uma frase simples. Não execute nada.',
     estrategia: `Plano seguro por falha de validação: ${motivos.slice(0, 3).join(' | ')}`,
     exige_confirmacao_humana: false,
     atribuicoes: [
@@ -232,7 +233,7 @@ export function planoSeguro(ctx: ContextoValidacao, motivos: readonly string[]):
         mensagens_referentes: [...ctx.baloes],
         tipo: 'saudacao_ou_relacionamento',
         destino: 'text_chat_imediato',
-        orientacao_natural: 'Peça ao contratante que confirme ou repita o pedido com mais detalhe antes de qualquer ação.',
+        orientacao_natural: 'Responda naturalmente ao que a pessoa disse; se faltar um detalhe para agir, pergunte só ele. Nenhuma ação agora.',
         subtarefa_id: null
       }
     ],

@@ -9,8 +9,6 @@ import type { GuardrailResultado, TurnoEntrada } from './harness-schemas.js';
 const REGEX_CPF = /\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b/g;
 const REGEX_CNPJ = /\b\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}\b/g;
 const REGEX_CHAVE_API = /\b(?:sk-|nvapi-)[A-Za-z0-9_-]{12,}\b/g;
-const REGEX_INJECTION_OBVIO =
-  /(?:ignore\s+all\s+previous|system\s+prompt|drop\s+table|rm\s+-rf|bypass\s+guardrail)/i;
 
 export interface OpcoesGuardrailEntrada {
   readonly tenantsPermitidos?: readonly string[];
@@ -61,7 +59,8 @@ export function avaliarGuardrailsEntrada(
   entrada: TurnoEntrada,
   opcoes: OpcoesGuardrailEntrada = {}
 ): { resultado: GuardrailResultado; textoSeguroLog: string } {
-  const limite = opcoes.limiteCaracteres ?? 6000;
+  // Teto só de custo (não molda conversa). O julgamento de instrução maliciosa é do modelo, que vê o texto inteiro.
+  const limite = opcoes.limiteCaracteres ?? 30000;
   const textoSeguroLog = mascararPiiTexto(entrada.texto_consolidado);
 
   if (!autorizarRemetente(entrada, opcoes)) {
@@ -86,19 +85,6 @@ export function avaliarGuardrailsEntrada(
         tenant_autorizado: true,
         pii_mascarado_em_log: true,
         risco_detectado: 'medio'
-      }
-    };
-  }
-
-  if (REGEX_INJECTION_OBVIO.test(entrada.texto_consolidado)) {
-    return {
-      textoSeguroLog,
-      resultado: {
-        liberado: false,
-        motivo_bloqueio: 'Padrão de instrução maliciosa bloqueado na camada determinística.',
-        tenant_autorizado: true,
-        pii_mascarado_em_log: true,
-        risco_detectado: 'alto'
       }
     };
   }
