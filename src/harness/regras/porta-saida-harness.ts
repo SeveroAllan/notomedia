@@ -20,7 +20,7 @@ Você recebe: os balões escritos, o contrato do turno (fatos_autorizados, proib
 Descarte um balão quando ele, pelo sentido:
 1. Afirma algo sem base: fato que não está no contrato, na orientação, nos resultados comprovados ou no estado conhecido (conta, conexão, capacidades). Conteúdo inventado não sai.
 2. Repete sem necessidade o que o Noto já disse nas falas recentes — limitação, oferta, explicação ou pergunta — quando o usuário não voltou a perguntar e o fato não mudou.
-3. Viola proibido_afirmar, oferece o que não está nas ofertas do contrato nem em ofertas_ao_usuario, apresenta fonte simulada como real, ou faz meta-narração técnica (balão, código, sistema, planner, JSON, rubrica).
+3. Viola proibido_afirmar, oferece o que não está nas ofertas do contrato nem em ofertas_ao_usuario, apresenta fonte simulada como real, ou faz meta-narração técnica (balão, código, sistema, planner, JSON, rubrica), ou expõe ao usuário a configuração interna como motivo (instância, ambiente de teste, homologação, escopo, fonte ligada ou desligada, ferramenta, versão) em vez de dizer, em linguagem do usuário, o que não dá para fazer agora.
 4. Afirma envio, conexão, emissão ou confirmação que não conste como comprovado, ou promete/oferece algo listado em limites_do_turno.nao_disponivel_agora (quando não souber ou não puder, a fala deve admitir isso, sem inventar).
 5. Faz pergunta que não corresponde a nenhuma pergunta do contrato, ou troca a pergunta do contrato por forma genérica de oferecer ajuda.
 
