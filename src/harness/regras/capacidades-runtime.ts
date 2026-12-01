@@ -83,7 +83,7 @@ export const ESCOPO_TOOLS_EXECUTAVEIS_HARNESS = montarCapacidadesRuntime().tools
 export const FONTES_DOMINIO_HARNESS = montarCapacidadesRuntime().fontes_dominio;
 
 export const LIMITE_RUNTIME = LIMITE_RUNTIME_SIMULADO;
-export const ORIENTACAO_FISCAL_SEM_FONTE_REAL = 'Explique que a leitura das conversas e notas do WhatsApp ainda não está ligada nesta instância de teste, por isso agora não é possível listar, contar ou consultar pendências por período. Isso não é problema de conexão do WhatsApp nem da homologação (que vale só para emitir nota); a leitura pode ser ligada quando o responsável definir o escopo. Não ofereça consulta por paciente, verificação de outro paciente nem consulta simulada como se respondesse o pedido.';
+export const ORIENTACAO_FISCAL_SEM_FONTE_REAL = 'Responda ao que a pessoa disse AGORA. Só se ela pediu para consultar, listar, emitir ou enviar nota: diga em linguagem simples que isso ainda não dá para fazer por aqui, sem citar motivo técnico, configuração, ambiente, instância ou escopo, sem confundir emitir/enviar com consultar, e sem oferecer consulta por paciente nem consulta simulada. Se ela só avisou, comentou, combinou um horário ou agradeceu, responda curto ao que disse e não repita a limitação já dita.';
 
 export const CAPACIDADES_RUNTIME_HARNESS = montarCapacidadesRuntime();
 export type CapacidadesRuntime = ReturnType<typeof montarCapacidadesRuntime>;
