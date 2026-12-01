@@ -203,11 +203,21 @@ export const ValidadorResultadoSchema = z.object({
   instrucao_follow_up: z.string().nullable()
 });
 
-export const RespostaFinalSchema = z.object({
-  mensagem_whatsapp: z.string().min(1),
-  aguardando_confirmacao_hitl: BooleanoNvidiaSchema,
-  idempotency_key: z.string().min(1)
+export const BalaoWhatsappSchema = z.object({
+  texto: z.string().trim().min(1),
+  papel: z.enum(['contexto', 'instrucao', 'valor_para_copiar', 'pergunta']).default('contexto')
 });
+
+export const RespostaFinalSchema = z
+  .object({
+    baloes_whatsapp: z.array(BalaoWhatsappSchema).min(1).max(8),
+    aguardando_confirmacao_hitl: BooleanoNvidiaSchema,
+    idempotency_key: z.string().min(1)
+  })
+  .transform(resposta => ({
+    ...resposta,
+    mensagem_whatsapp: resposta.baloes_whatsapp.map(balao => balao.texto).join('\n\n')
+  }));
 
 export type TurnoEntrada = z.infer<typeof TurnoEntradaSchema>;
 export type GuardrailResultado = z.infer<typeof GuardrailResultadoSchema>;
@@ -222,6 +232,7 @@ export type AchadoNotaFiscal = z.infer<typeof AchadoNotaFiscalSchema>;
 export type SubagentResultado = z.infer<typeof SubagentResultadoSchema>;
 export type AvaliacaoRubricItem = z.infer<typeof AvaliacaoRubricItemSchema>;
 export type ValidadorResultado = z.infer<typeof ValidadorResultadoSchema>;
+export type BalaoWhatsapp = z.infer<typeof BalaoWhatsappSchema>;
 export type RespostaFinal = z.infer<typeof RespostaFinalSchema>;
 
 export type StudioNodeId =

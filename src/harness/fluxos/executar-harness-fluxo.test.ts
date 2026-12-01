@@ -143,7 +143,7 @@ describe('executar-harness-fluxo', () => {
             tokensEntrada: 50,
             tokensSaida: 30,
             dados: req.schema.parse({
-              mensagem_whatsapp: 'A Ana Paula pediu a nota de R$ 350 ontem às 09:52 e ainda não foi emitida. Quer que eu emita agora?',
+              baloes_whatsapp: [{ texto: 'A Ana Paula pediu a nota de R$ 350 ontem às 09:52 e ainda não foi emitida. Quer que eu emita agora?', papel: 'contexto' }],
               aguardando_confirmacao_hitl: false,
               idempotency_key: 'th-1:m2'
             })
@@ -265,7 +265,7 @@ describe('executar-harness-fluxo', () => {
           tokensEntrada: 30,
           tokensSaida: 20,
           dados: req.schema.parse({
-            mensagem_whatsapp: 'Melhoras por aí! Quando precisar conferir ou emitir alguma nota fiscal, me avisa.',
+            baloes_whatsapp: [{ texto: 'Melhoras por aí! Quando precisar conferir ou emitir alguma nota fiscal, me avisa.', papel: 'contexto' }],
             aguardando_confirmacao_hitl: false,
             idempotency_key: 'th-ok:m2'
           })
@@ -413,10 +413,15 @@ describe('executar-harness-fluxo', () => {
             tokensEntrada: 40,
             tokensSaida: 25,
             dados: req.schema.parse({
-              mensagem_whatsapp:
-                payload.fase === 'imediato_paralelo'
-                  ? 'Oi, boa tarde! Já estou vendo a conversa da Ana aqui.'
-                  : 'Achei: Ana pediu nota de R$ 350.',
+              baloes_whatsapp: [
+                {
+                  texto:
+                    payload.fase === 'imediato_paralelo'
+                      ? 'Oi, boa tarde! Já estou vendo a conversa da Ana aqui.'
+                      : 'Achei: Ana pediu nota de R$ 350.',
+                  papel: 'contexto'
+                }
+              ],
               aguardando_confirmacao_hitl: false,
               idempotency_key: 'k'
             })
@@ -575,7 +580,7 @@ describe('executar-harness-fluxo', () => {
             tokensEntrada: 30,
             tokensSaida: 20,
             dados: req.schema.parse({
-              mensagem_whatsapp: 'Pronto, conferi tudo.',
+              baloes_whatsapp: [{ texto: 'Pronto, conferi tudo.', papel: 'contexto' }],
               aguardando_confirmacao_hitl: false,
               idempotency_key: 'k'
             })
@@ -715,7 +720,7 @@ describe('executar-harness-fluxo', () => {
           return {
             tokensEntrada: 1,
             tokensSaida: 1,
-            dados: req.schema.parse({ mensagem_whatsapp: 'ok', aguardando_confirmacao_hitl: false, idempotency_key: 'k' })
+            dados: req.schema.parse({ baloes_whatsapp: [{ texto: 'ok', papel: 'contexto' }], aguardando_confirmacao_hitl: false, idempotency_key: 'k' })
           };
         }
         const corpo = JSON.parse(req.userPrompt) as { workflow_spec: { subtarefa_id: string }; resultados_dependencias: unknown[] };

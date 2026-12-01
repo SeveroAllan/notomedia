@@ -3,7 +3,7 @@
  * bateria de testes, para que ambos exerçam exatamente o mesmo contexto.
  */
 
-import { LIMITE_RUNTIME, TOOLS_EXECUTAVEIS_HARNESS } from './capacidades-runtime.js';
+import { ESCOPO_TOOLS_EXECUTAVEIS_HARNESS, LIMITE_RUNTIME } from './capacidades-runtime.js';
 import type { TurnoEntrada } from './harness-schemas.js';
 
 export interface EntradaPromptPlanner {
@@ -21,7 +21,7 @@ export interface EntradaPromptPlanner {
 export function montarPromptPlannerJson(e: EntradaPromptPlanner): string {
   const faltantes = e.baloesFaltantes ?? [];
   return JSON.stringify({
-    capacidades_runtime: e.capacidadesRuntime ?? { tools_executaveis: TOOLS_EXECUTAVEIS_HARNESS, limite: LIMITE_RUNTIME },
+    capacidades_runtime: e.capacidadesRuntime ?? { tools_executaveis: ESCOPO_TOOLS_EXECUTAVEIS_HARNESS, limite: LIMITE_RUNTIME },
     portas_onboarding: e.portasOnboarding ?? null,
     agora_iso: e.agoraIso ?? new Date().toISOString(),
     tenant_id: e.turno.tenant_id,
@@ -31,7 +31,7 @@ export function montarPromptPlannerJson(e: EntradaPromptPlanner): string {
     skills_disponiveis: [
       {
         id: 'triagem-whatsapp-nf',
-        descricao: 'Localiza conversa no WhatsApp Web, extrai histórico e cruza pedidos de NF com registros fiscais.'
+        descricao: 'Para subtarefa com paciente/contato identificado: localiza a conversa no WhatsApp Web, extrai histórico e cruza com registros fiscais. Não lista pacientes nem notas por período.'
       }
     ],
     memoria_recente: e.memoriaRecente,

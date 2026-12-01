@@ -1,7 +1,8 @@
 import { planejarContinuidade } from '../io/planejar-continuidade.js';
 import { ContinuidadeTextChat } from '../io/continuidade-text-chat.js';
+import { enviarBaloesWhatsapp } from '../io/enviar-baloes-whatsapp.js';
 import type { PortaConexaoHarness, ResultadoConexaoHarness } from '../io/conexao-whatsapp-harness.js';
-import { TOOLS_EXECUTAVEIS_HARNESS } from '../regras/capacidades-runtime.js';
+import { ESCOPO_TOOLS_EXECUTAVEIS_HARNESS, LIMITE_RUNTIME, TOOLS_EXECUTAVEIS_HARNESS } from '../regras/capacidades-runtime.js';
 import { validarAncorasNaFonte } from '../regras/validar-ancoras-na-fonte.js';
 /**
  * Orquestrador principal do Harness: conecta Buffer → Guardrails → Planner
@@ -198,6 +199,7 @@ export async function executarHarnessFluxo(
   checkpointer.registrarMensagemMemoria(threadId, 'contratante', turno.texto_consolidado);
   checkpointer.consumirMensagensEmBuffer(threadId, turno.mensagens_acumuladas.map(m => m.message_id));
   const contextoConta = montarContextoContaParaTextChat(contextoUsuario);
+  const capacidadesTextChat = { tools_executaveis: ESCOPO_TOOLS_EXECUTAVEIS_HARNESS, limite: LIMITE_RUNTIME };
   const pendenciasSemSatisfacao = pendenciasSemSatisfacaoHa({ trabalho: checkpointer.obterTrabalhoAberto(threadId), memoria: memoriaRecente, agora: new Date() });
   const montarPromptPlanner = (baloesFaltantes: string[]) =>
     montarPromptPlannerJson({ turno, estadoConta, contextoUsuario, memoriaRecente, estadoTrabalho, baloesFaltantes, portasOnboarding: { conexao: !!deps.conexaoHarness, conta: !!deps.contaHarness, aguardando_confirmacao_conta: checkpointer.aguardandoConfirmacaoConta(threadId) } });
@@ -236,7 +238,7 @@ export async function executarHarnessFluxo(
   if (conexaoWhatsapp) {
     const orientacao = conexaoWhatsapp.status === 'conectado' ? 'Conexão confirmada pela Evolution. Informe isso de forma curta.'
       : conexaoWhatsapp.status === 'erro' ? conexaoWhatsapp.detalhe!
-      : deps.canalEvolution ? 'O código ou print está pronto para entrega separada nesta resposta. Oriente a parear em Aparelhos conectados, sem jargão, sem prometer novo envio, sem nova confirmação e sem dizer que já conectou.' : 'Pareamento gerado apenas para teste, sem envio pelo WhatsApp. Informe que não foi enviado, sem prometer envio.';
+      : deps.canalEvolution ? 'O sistema entrega as instruções em um balão e o código/print em envio separado, nesta resposta. Responda só uma frase curta dizendo que o passo a passo e o código chegaram em mensagens separadas. Não repita instrução, não escreva código, não prometa novo envio, não peça nova confirmação e não diga que já conectou.' : 'Pareamento gerado apenas para teste, sem envio pelo WhatsApp. Informe que não foi enviado, sem prometer envio.';
     planner = { ...planner, classificacao_assunto: 'onboarding_conexao_wpp', modo_execucao: 'responder_direto',
       subtarefas: [], exige_confirmacao_humana: false, orientacao_resposta_direta: orientacao,
       atribuicoes: [{ id: 'atr-pareamento', mensagens_referentes: turno.mensagens_acumuladas.map(m => m.texto),
@@ -344,6 +346,7 @@ export async function executarHarnessFluxo(
           atribuicoes_imediatas: abertura ? atribuicoesImediatas : [],
           memoria_recente: checkpointer.obterOuCriar(threadId).memoria_recente,
           contexto_conta: contextoConta,
+          capacidades_runtime: capacidadesTextChat,
           aguardando_confirmacao_hitl: planner.exige_confirmacao_humana,
           idempotency_key: `${baseIdempotency}:${abertura ? 'abertura' : validos.map(x => x.subtarefaId).join('+') || 'cancelamento'}`
         }), schema: RespostaFinalSchema });
@@ -357,15 +360,14 @@ export async function executarHarnessFluxo(
       const fala = RespostaFinalSchema.parse(raw);
       const ids = resultados.map(x => x.subtarefaId);
       const key = `${baseIdempotency}:${abertura ? 'abertura' : ids.join('+')}`;
-      if (deps.canalEvolution) {
-        const enviado = await deps.canalEvolution.enviarTexto({ telefone: turno.remetente_whatsapp, texto: fala.mensagem_whatsapp, idempotencyKey: key });
-        if (!enviado.ok) throw new Error('TextChat: envio não confirmado.');
-      }
-      checkpointer.registrarMensagemMemoria(threadId, 'noto', fala.mensagem_whatsapp);
+      const comprovantes = deps.canalEvolution
+        ? await enviarBaloesWhatsapp({ canal: deps.canalEvolution, telefone: turno.remetente_whatsapp, baloes: fala.baloes_whatsapp, idempotencyBase: key })
+        : [];
+      for (const balao of fala.baloes_whatsapp) checkpointer.registrarMensagemMemoria(threadId, 'noto', balao.texto);
       if (ids.length) checkpointer.marcarTrabalho(threadId, ids, 'finalizada');
       checkpointer.registrarEtapa(threadId, { turno: 1, node_id: 'text_chat',
         titulo: abertura ? 'text_chat: abertura' : 'text_chat: continuação', timestamp: new Date().toISOString(), duracao_ms: 0,
-        dados_estruturados: { ...fala, evento_ids: ids, envio_confirmado: !!deps.canalEvolution } });
+        dados_estruturados: { ...fala, evento_ids: ids, envio_confirmado: !!deps.canalEvolution, comprovantes_envio: comprovantes } });
     }
   });
   if (!respostaDireta) continuidade.iniciar();
@@ -639,6 +641,7 @@ export async function executarHarnessFluxo(
       skill_onboarding: skillOnboardingSeNecessaria({ classificacao: planner.classificacao_assunto, conta: contextoConta, skillMd: prompts.skillOnboardingMd }),
       memoria_recente: checkpointer.obterOuCriar(threadId).memoria_recente,
       contexto_conta: contextoConta,
+      capacidades_runtime: capacidadesTextChat,
       classificacao_assunto: planner.classificacao_assunto,
       modo_execucao: planner.modo_execucao,
       atribuicoes_imediatas: atribuicoesImediatas,
@@ -654,12 +657,20 @@ export async function executarHarnessFluxo(
   });
   const respostaFinal = RespostaFinalSchema.parse(respSint.dados);
 
+  let comprovantesPareamento: unknown[] = [];
+  let comprovantesFala: unknown[] = [];
   if (deps.canalEvolution) {
     if (conexaoWhatsapp?.status === 'codigo' && conexaoWhatsapp.codigo) {
-      const entrega = await deps.canalEvolution.enviarTexto({ telefone: turno.remetente_whatsapp,
-        texto: `Seu código de pareamento é ${conexaoWhatsapp.codigo}. No WhatsApp, abra Aparelhos conectados > Conectar um aparelho > Conectar com número de telefone. Use o código enquanto estiver válido.`, idempotencyKey: `${baseIdempotency}:pareamento-codigo` });
-      if (!entrega.ok) throw new Error('Falha ao entregar código de pareamento.');
-      checkpointer.registrarMensagemMemoria(threadId, 'noto', 'Código de pareamento entregue. Ainda aguarda parear em Aparelhos conectados. Conexão não confirmada.');
+      comprovantesPareamento = await enviarBaloesWhatsapp({
+        canal: deps.canalEvolution,
+        telefone: turno.remetente_whatsapp,
+        baloes: [
+          { texto: 'No WhatsApp, abra Aparelhos conectados > Conectar um aparelho > Conectar com número de telefone. Use o código enquanto estiver válido.', papel: 'instrucao' },
+          { texto: conexaoWhatsapp.codigo, papel: 'valor_para_copiar' }
+        ],
+        idempotencyBase: `${baseIdempotency}:pareamento-codigo`
+      });
+      checkpointer.registrarMensagemMemoria(threadId, 'noto', 'Instruções de pareamento entregues em um balão e código em balão separado. Ainda aguarda parear em Aparelhos conectados. Conexão não confirmada.');
     }
     if (conexaoWhatsapp?.status === 'qr' && conexaoWhatsapp.printBase64) {
       const entrega = await deps.canalEvolution.enviarMidiaBase64({ telefone: turno.remetente_whatsapp,
@@ -667,10 +678,11 @@ export async function executarHarnessFluxo(
       if (!entrega.ok) throw new Error('Falha ao entregar print de pareamento.');
       checkpointer.registrarMensagemMemoria(threadId, 'noto', 'Print do QR Code entregue. Ainda aguarda escanear em Aparelhos conectados. Conexão não confirmada.');
     }
-    await deps.canalEvolution.enviarTexto({
+    comprovantesFala = await enviarBaloesWhatsapp({
+      canal: deps.canalEvolution,
       telefone: turno.remetente_whatsapp,
-      texto: respostaFinal.mensagem_whatsapp,
-      idempotencyKey
+      baloes: respostaFinal.baloes_whatsapp,
+      idempotencyBase: idempotencyKey
     });
     // mensagens que chegaram enquanto o text_chat escrevia: também ficam lidas quando a resposta sai
     const chegaramNoMeio = checkpointer.retirarRecebidasNaoLidas(threadId);
@@ -680,7 +692,7 @@ export async function executarHarnessFluxo(
   }
 
   checkpointer.marcarTrabalho(threadId, planner.subtarefas.map(sub => sub.id), 'finalizada');
-  checkpointer.registrarMensagemMemoria(threadId, 'noto', respostaFinal.mensagem_whatsapp);
+  for (const balao of respostaFinal.baloes_whatsapp) checkpointer.registrarMensagemMemoria(threadId, 'noto', balao.texto);
 
   checkpointer.atualizarVisual(threadId, {
     statusPorNo: {
@@ -694,7 +706,11 @@ export async function executarHarnessFluxo(
     titulo: 'Resposta Final (Evolution)',
     timestamp: new Date().toISOString(),
     duracao_ms: Date.now() - tSint,
-    dados_estruturados: respostaFinal as unknown as Record<string, unknown>
+    dados_estruturados: {
+      ...respostaFinal,
+      comprovantes_pareamento: comprovantesPareamento,
+      comprovantes_envio: comprovantesFala
+    } as unknown as Record<string, unknown>
   });
 
   return {
