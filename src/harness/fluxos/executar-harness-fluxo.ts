@@ -275,7 +275,8 @@ export async function executarHarnessFluxo(
         perguntas: [],
         valores_para_copiar: [],
         ordem_semantica: ['informar o resultado atual da conexão'],
-        acao_se_contexto_mudou: 'replanejar'
+        acao_se_contexto_mudou: 'replanejar',
+        pedidos_tratados: []
       },
       atribuicoes: [{ id: 'atr-pareamento', mensagens_referentes: turno.mensagens_acumuladas.map(m => m.texto),
         tipo: 'pre_requisito_conta', destino: 'text_chat_imediato', subtarefa_id: null, orientacao_natural: orientacao }] };
@@ -306,7 +307,8 @@ export async function executarHarnessFluxo(
         perguntas: [],
         valores_para_copiar: [],
         ordem_semantica: ['explicar a limitação real antes de redirecionar'],
-        acao_se_contexto_mudou: 'replanejar'
+        acao_se_contexto_mudou: 'replanejar',
+        pedidos_tratados: []
       },
       atribuicoes: (planner.atribuicoes ?? []).map(a => a.destino === 'text_chat_imediato' ? { ...a, orientacao_natural: ORIENTACAO_FISCAL_SEM_FONTE_REAL } : a)
     };
@@ -773,7 +775,7 @@ export async function executarHarnessFluxo(
   checkpointer.marcarTrabalho(threadId, planner.subtarefas.map(sub => sub.id), 'finalizada');
   for (const balao of respostaFinal.baloes_whatsapp) checkpointer.registrarMensagemMemoria(threadId, 'noto', balao.texto);
   // Baixa só do que o planner declarou tratado e que existe; envio parcial/falho lança antes e preserva tudo.
-  checkpointer.baixarPedidosSemResposta(threadId, planner.entrega_text_chat.pedidos_tratados);
+  checkpointer.baixarPedidosSemResposta(threadId, planner.entrega_text_chat.pedidos_tratados ?? []);
 
   checkpointer.atualizarVisual(threadId, {
     statusPorNo: {
