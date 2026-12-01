@@ -102,7 +102,8 @@ export const EntregaTextChatSchema = z.object({
   perguntas: z.array(z.string()).default([]),
   valores_para_copiar: z.array(z.string()).default([]),
   ordem_semantica: z.array(z.string()).default([]),
-  acao_se_contexto_mudou: z.enum(['descartar_fala', 'replanejar']).default('replanejar')
+  acao_se_contexto_mudou: z.enum(['descartar_fala', 'replanejar']).default('replanejar'),
+  pedidos_tratados: z.array(z.string()).default([])
 });
 export type EntregaTextChat = z.infer<typeof EntregaTextChatSchema>;
 

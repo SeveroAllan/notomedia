@@ -60,7 +60,10 @@ export interface EstadoContaThread {
   modo_conexao_preferido: 'qr' | 'codigo' | null;
 }
 
+export interface PedidoSemResposta { id: string; pedido: string; descartado_em: string }
+
 export interface EstadoThreadStudio {
+  pedidos_sem_resposta?: PedidoSemResposta[];
   readonly thread_id: string;
   readonly atualizado_em: string;
   visual: EstadoVisualFluxo;
@@ -245,21 +248,32 @@ export class CheckpointerHarness {
     this.emitir(threadId, estado);
   }
 
-  private readonly pedidosSemResposta = new Map<string, Array<{ pedido: string; descartado_em: string }>>();
-
-  /** Pedido cuja fala foi descartada por mudança de contexto e ainda não foi respondido. Só em memória. */
-  registrarPedidoSemResposta(threadId: string, pedido: string): void {
-    const lista = this.pedidosSemResposta.get(threadId) ?? [];
-    this.pedidosSemResposta.set(threadId, [...lista, { pedido, descartado_em: new Date().toISOString() }].slice(-5));
+  /** Pedido cuja fala foi descartada por mudança de contexto. Persistido no checkpoint; baixa só por ID. */
+  registrarPedidoSemResposta(threadId: string, id: string, pedido: string): void {
+    const estado = this.obterOuCriar(threadId);
+    const lista = estado.pedidos_sem_resposta ?? [];
+    if (lista.some(p => p.id === id)) return;
+    estado.pedidos_sem_resposta = [...lista, { id, pedido, descartado_em: new Date().toISOString() }].slice(-10);
+    this.salvar();
   }
-  obterPedidosSemResposta(threadId: string): ReadonlyArray<{ pedido: string; descartado_em: string }> {
-    return this.pedidosSemResposta.get(threadId) ?? [];
+  obterPedidosSemResposta(threadId: string): readonly PedidoSemResposta[] {
+    return this.threads.get(threadId)?.pedidos_sem_resposta ?? [];
+  }
+  /** Dá baixa apenas nos IDs informados que existem; devolve os IDs baixados. */
+  baixarPedidosSemResposta(threadId: string, ids: readonly string[]): string[] {
+    const estado = this.threads.get(threadId);
+    const atuais = estado?.pedidos_sem_resposta ?? [];
+    const baixados = atuais.filter(p => ids.includes(p.id)).map(p => p.id);
+    if (estado && baixados.length > 0) {
+      estado.pedidos_sem_resposta = atuais.filter(p => !baixados.includes(p.id));
+      this.salvar();
+    }
+    return baixados;
   }
 
   registrarMensagemMemoria(threadId: string, papel: 'contratante' | 'noto', texto: string): void {
     const limpo = texto.trim();
     if (!limpo) return;
-    if (papel === 'noto') this.pedidosSemResposta.delete(threadId);
     const estado = this.obterOuCriar(threadId);
     if (papel === 'contratante') this.versoesContexto.set(threadId, this.versaoContexto(threadId) + 1);
     estado.memoria_recente.push({ papel, texto: limpo, timestamp: new Date().toISOString() });

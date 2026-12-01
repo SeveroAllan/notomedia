@@ -19,7 +19,7 @@ import { validarAncorasNaFonte } from '../regras/validar-ancoras-na-fonte.js';
 
 import { pendenciasSemSatisfacaoHa } from '../regras/pendencias-sem-satisfacao.js';
 import { montarContextoContaParaTextChat, montarContextoUsuarioParaPlanner } from '../regras/contexto-usuario.js';
-import { montarContextoComumHarness } from '../regras/contexto-comum-harness.js';
+import { montarContextoComumHarness, resumirContextoComumEnviado } from '../regras/contexto-comum-harness.js';
 import { feedbackParaPrompt, planejarComValidacao } from '../regras/validador-plano.js';
 import { registrarTelemetria } from '../io/telemetria-harness.js';
 import { sinalizarInicioResposta, unirMensagens } from '../io/sinais-resposta.js';
@@ -144,7 +144,11 @@ export async function executarHarnessFluxo(
   turno: TurnoEntrada,
   deps: DependenciasExecutarHarness
 ): Promise<ResultadoExecutarHarness> {
-  const { checkpointer, modelo, fontes, prompts } = deps;
+  const { checkpointer, fontes, prompts } = deps;
+  // Diagnóstico estrutural da chamada real (só contagens/chaves; sem conteúdo). Ativo com HARNESS_LOG_LATENCIA=1.
+  const modelo: PortaModeloJson = process.env['HARNESS_LOG_LATENCIA'] === '1'
+    ? { gerarJson: req => { const r = resumirContextoComumEnviado(req.userPrompt); if (r) console.log(`[Noto Harness Studio] contexto_comum_enviado ${JSON.stringify(r)}`); return deps.modelo.gerarJson(req); } }
+    : deps.modelo;
   const cacheWpp = deps.cacheWpp ?? new RepositorioHistoricoWppCache();
   const threadId = turno.thread_id;
   const modeloPrincipal = deps.modeloPlannerExecutor ?? MODELO_NVIDIA_ULTRA;
@@ -717,7 +721,7 @@ export async function executarHarnessFluxo(
     const acao = planner.entrega_text_chat.acao_se_contexto_mudou;
     // Nas duas ações a fala é descartada: `descartar_fala` porque só a forma ficou
     // obsoleta; `replanejar` porque a decisão pertence ao próximo planejamento.
-    checkpointer.registrarPedidoSemResposta(threadId, turno.texto_consolidado);
+    checkpointer.registrarPedidoSemResposta(threadId, turno.mensagens_acumuladas.at(-1)?.message_id ?? `${threadId}:${versaoAntesTextChat}`, turno.texto_consolidado);
     checkpointer.atualizarVisual(threadId, { statusPorNo: { text_chat: 'interrupted', end: 'interrupted' } });
     checkpointer.registrarEtapa(threadId, {
       turno: 1,
@@ -766,6 +770,8 @@ export async function executarHarnessFluxo(
 
   checkpointer.marcarTrabalho(threadId, planner.subtarefas.map(sub => sub.id), 'finalizada');
   for (const balao of respostaFinal.baloes_whatsapp) checkpointer.registrarMensagemMemoria(threadId, 'noto', balao.texto);
+  // Baixa só do que o planner declarou tratado e que existe; envio parcial/falho lança antes e preserva tudo.
+  checkpointer.baixarPedidosSemResposta(threadId, planner.entrega_text_chat.pedidos_tratados);
 
   checkpointer.atualizarVisual(threadId, {
     statusPorNo: {

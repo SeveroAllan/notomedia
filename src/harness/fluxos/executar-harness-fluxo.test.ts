@@ -850,7 +850,7 @@ describe('executar-harness-fluxo', () => {
     assert.deepEqual(checkpointer.obterPedidosSemResposta('th-stale').map(p => p.pedido), ['pergunta']);
     // O turno seguinte (da mensagem nova) recebe o pedido descartado no contexto comum.
     const deps2 = { modelo, checkpointer: new CheckpointerHarness(), fontes: criarFontesDominioEmMemoria(), prompts: PROMPTS_TESTE };
-    deps2.checkpointer.registrarPedidoSemResposta('th-stale', 'pergunta');
+    deps2.checkpointer.registrarPedidoSemResposta('th-stale', 'm1', 'pergunta');
     await executarHarnessFluxo({ thread_id: 'th-stale', tenant_id: 'clinica-1', remetente_whatsapp: '5551993904763', mensagens_acumuladas: [{ message_id: 'm2', timestamp: '2026-11-28T15:02:00Z', texto: 'mudou o assunto', tipo: 'texto' }], texto_consolidado: 'mudou o assunto' }, deps2).catch(() => undefined);
     const plano2 = JSON.parse(entradasPlanner.at(-1)!.split('\n')[0]!) as { contexto_comum: { dinamico: { pedidos_sem_resposta: Array<{ pedido: string }> } } };
     assert.deepEqual(plano2.contexto_comum.dinamico.pedidos_sem_resposta.map(p => p.pedido), ['pergunta']);

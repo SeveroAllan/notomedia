@@ -50,7 +50,7 @@ export interface EntradaContextoComumHarness {
   readonly pendenciasSemSatisfacao: readonly unknown[];
   readonly mensagensEmBuffer: readonly { id: string; texto: string }[];
   readonly versaoContexto: number;
-  readonly pedidosSemResposta?: readonly { pedido: string; descartado_em: string }[];
+  readonly pedidosSemResposta?: readonly { id: string; pedido: string; descartado_em: string }[];
   readonly agoraIso?: string;
   readonly conexaoWhatsapp?: { status: string; detalhe?: string | null } | null;
 }
@@ -100,9 +100,10 @@ export function montarContextoComumHarness(e: EntradaContextoComumHarness) {
       nome_exibicao: e.contextoUsuario.nome_exibicao,
       especialidade: e.contextoUsuario.especialidade,
       medicos_da_conta: e.contextoUsuario.medicos_da_conta,
-      medico_selecionado: null,
-      papel: 'contratante',
-      permissoes_autorizacao: null
+      // Sem fonte de autoridade nesta branch: desconhecido explícito. Estar na allowlist de teste não prova papel nem permissão.
+      medico_selecionado: 'desconhecido_sem_fonte',
+      papel: 'desconhecido_sem_fonte',
+      permissoes_autorizacao: 'desconhecido_sem_fonte'
     },
     preferencias: e.contextoUsuario.preferencias,
     tools: registrarTools(),
@@ -149,3 +150,23 @@ export function montarContextoComumHarness(e: EntradaContextoComumHarness) {
 }
 
 export type ContextoComumHarness = ReturnType<typeof montarContextoComumHarness>;
+
+/** Resumo estrutural (sem conteúdo privado) do contexto comum dentro de um prompt realmente enviado ao modelo. */
+export function resumirContextoComumEnviado(userPrompt: string): Record<string, unknown> | null {
+  let obj: Record<string, any>;
+  try { obj = JSON.parse(userPrompt.split('\n')[0] ?? ''); } catch { return null; }
+  const c = obj?.contexto_comum;
+  if (!c || typeof c !== 'object') return null;
+  const tam = (v: unknown) => (Array.isArray(v) ? v.length : v && typeof v === 'object' ? Object.keys(v).length : v == null ? 0 : 1);
+  return {
+    papel: 'pedido_consolidado' in obj ? 'planner' : 'fase' in obj ? 'text_chat' : 'outro',
+    blocos: Object.keys(c),
+    estavel: Object.fromEntries(Object.entries(c.estavel ?? {}).map(([k, v]) => [k, tam(v)])),
+    dinamico: Object.fromEntries(Object.entries(c.dinamico ?? {}).map(([k, v]) => [k, tam(v)])),
+    usuario_atual_autoridade: { papel: c.estavel?.usuario_atual?.papel, permissoes: c.estavel?.usuario_atual?.permissoes_autorizacao },
+    versao_contexto: c.frescura?.versao_contexto,
+    hash_estavel: c.frescura?.hash_contexto_estavel,
+    memoria_longa: c.recuperado_sob_demanda?.memoria_longo_prazo?.status,
+    entrega_text_chat: 'entrega_text_chat' in obj
+  };
+}
