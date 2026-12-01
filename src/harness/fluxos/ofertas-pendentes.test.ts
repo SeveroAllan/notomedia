@@ -80,4 +80,40 @@ describe('ofertas pendentes e aceite de conexão', () => {
     await rodar(ck, 'e1', modelo({ id: 'e1', ofertaPlanner: true, ofertaFala: true }));
     assert.equal(new CheckpointerHarness(arq).obterOfertas('th-o')[0]!.estado, 'aberta');
   });
+
+  it('aceite de oferta já aceita não reexecuta; com comprovante informa já enviado', async () => {
+    const ck = new CheckpointerHarness();
+    await rodar(ck, 'f1', modelo({ id: 'f1', ofertaPlanner: true, ofertaFala: true }));
+    const id = ck.obterOfertas('th-o')[0]!.id;
+    await rodar(ck, 'f2', modelo({ id: 'f2', conexao: 'confirmada_codigo', origem: 'aceite_de_oferta', ref: id }));
+    const r = await rodar(ck, 'f3', modelo({ id: 'f3', conexao: 'confirmada_codigo', origem: 'aceite_de_oferta', ref: id }));
+    assert.deepEqual(r.iniciados, []);
+    assert.equal(r.falas.length, 1);
+    assert.deepEqual(ck.obterOfertas('th-o').map(o => o.estado), ['aceita']);
+  });
+
+  it('aceite de oferta já aceita sem comprovante real silencia e registra pedido sem resposta', async () => {
+    const ck = new CheckpointerHarness();
+    await rodar(ck, 'g1', modelo({ id: 'g1', ofertaPlanner: true, ofertaFala: true }));
+    const id = ck.obterOfertas('th-o')[0]!.id;
+    ck.atualizarOferta('th-o', id, 'aceita'); // aceita sem entrega: nenhum comprovante de envio existe
+    const r = await rodar(ck, 'g2', modelo({ id: 'g2', conexao: 'confirmada_codigo', origem: 'aceite_de_oferta', ref: id }));
+    assert.deepEqual(r.iniciados, []);
+    assert.deepEqual(r.falas, []);
+    assert.equal(ck.obterPedidosSemResposta('th-o').length, 1);
+  });
+
+  it('turno que executa a conexão não registra oferta da mesma ação', async () => {
+    const ck = new CheckpointerHarness();
+    const r = await rodar(ck, 'h1', modelo({ id: 'h1', conexao: 'confirmada_codigo', origem: 'pedido_explicito', ofertaPlanner: true, ofertaFala: true }));
+    assert.deepEqual(r.iniciados, ['codigo']);
+    assert.equal(ck.obterOfertas('th-o').length, 0);
+  });
+
+  it('confirmação ambígua não executa, não força pergunta e não registra oferta', async () => {
+    const ck = new CheckpointerHarness();
+    const r = await rodar(ck, 'i1', modelo({ id: 'i1', conexao: 'confirmada_codigo', origem: 'aceite_de_oferta', ref: 'of-inexistente', ofertaPlanner: true, ofertaFala: true }));
+    assert.deepEqual(r.iniciados, []);
+    assert.equal(ck.obterOfertas('th-o').length, 0);
+  });
 });

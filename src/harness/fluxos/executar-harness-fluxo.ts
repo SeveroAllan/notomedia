@@ -278,6 +278,9 @@ export async function executarHarnessFluxo(
   if (interpretacao.conexao === 'recusada') {
     for (const o of checkpointer.obterOfertas(threadId)) if (o.estado === 'aberta' && o.acao === 'conectar_whatsapp_web') checkpointer.atualizarOferta(threadId, o.id, 'recusada');
   }
+  const ofertaReferenciada = interpretacao.oferta_ref_id
+    ? checkpointer.obterOfertas(threadId).find(o => o.id === interpretacao.oferta_ref_id)
+    : undefined;
   const conexaoAmbigua = Boolean(deps.conexaoHarness) && refsValidas && conexaoConfirmada && !conexaoAutorizada;
   if (deps.conexaoHarness && refsValidas && conexaoConfirmada && conexaoAutorizada) {
     if (ofertaAberta) checkpointer.atualizarOferta(threadId, ofertaAberta.id, 'aceita');
@@ -305,11 +308,32 @@ export async function executarHarnessFluxo(
   }
 
   if (conexaoAmbigua) {
-    // Confirmação sem pedido explícito e sem oferta identificável: não inicia a conexão, só esclarece.
-    const orient = 'Não ficou claro se o contratante quer conectar o WhatsApp Web agora. Pergunte uma vez, sem iniciar nada.';
-    planner = { ...planner, modo_execucao: 'responder_direto', subtarefas: [], exige_confirmacao_humana: false, orientacao_resposta_direta: orient,
-      entrega_text_chat: { fatos_autorizados: [], proibido_afirmar: ['conexão iniciada', 'código enviado'], perguntas: ['Quer que eu gere o código para conectar o WhatsApp Web agora?'],
-        valores_para_copiar: [], ordem_semantica: ['esclarecer se quer conectar agora'], acao_se_contexto_mudou: 'replanejar', pedidos_tratados: [], ofertas: [{ acao: 'conectar_whatsapp_web' }] } };
+    if (ofertaReferenciada?.estado === 'aceita') {
+      // Execução pulada: outro turno já assumiu essa oferta. Atualização só com comprovante real de entrega;
+      // sem comprovante, silêncio — nada é afirmado e o pedido fica registrado para não se perder.
+      const comprovante = checkpointer.obterUltimoPareamento(threadId);
+      if (comprovante) {
+        const orient = 'As instruções e o código de pareamento já foram entregues nesta conversa (envio confirmado). Confirme em uma frase curta que o passo a passo e o código já foram enviados e seguem valendo; não reenvie, não prometa novo envio, não ofereça de novo e não diga que já conectou.';
+        planner = { ...planner, modo_execucao: 'responder_direto', subtarefas: [], exige_confirmacao_humana: false, orientacao_resposta_direta: orient,
+          entrega_text_chat: { fatos_autorizados: ['O passo a passo e o código de pareamento já foram enviados nesta conversa e seguem valendo.'], proibido_afirmar: ['novo código gerado', 'reenvio', 'conexão concluída sem confirmação real'], perguntas: [],
+            valores_para_copiar: [], ordem_semantica: ['informar que as instruções já foram enviadas'], acao_se_contexto_mudou: 'descartar_fala', pedidos_tratados: [], ofertas: [] } };
+      } else {
+        checkpointer.registrarPedidoSemResposta(threadId, turno.mensagens_acumuladas.at(-1)?.message_id ?? `${threadId}:pareamento`, turno.texto_consolidado);
+        checkpointer.registrarEtapa(threadId, {
+          turno: 1, node_id: 'planner', titulo: 'Execução pulada sem comprovante de entrega: silêncio',
+          timestamp: new Date().toISOString(), duracao_ms: 0,
+          dados_estruturados: { oferta_ref_id: interpretacao.oferta_ref_id, estado_oferta: ofertaReferenciada.estado }
+        });
+        return { ok: true, interrompidoPorContexto: false, planner, aprovadoNaRubrica: true };
+      }
+    } else {
+      // Confirmação sem pedido explícito e sem oferta identificável: não inicia a conexão e não reapresenta
+      // oferta por obrigação. Responde ao que a pessoa disse; esclarecer sobre conexão só se o assunto for esse.
+      const orient = 'Não ficou claro se o contratante quer conectar o WhatsApp Web agora. Responda ao que ele disse, sem iniciar nada e sem reapresentar oferta por obrigação; só pergunte sobre conectar se o assunto atual dele for conexão.';
+      planner = { ...planner, modo_execucao: 'responder_direto', subtarefas: [], exige_confirmacao_humana: false, orientacao_resposta_direta: orient,
+        entrega_text_chat: { fatos_autorizados: [], proibido_afirmar: ['conexão iniciada', 'código enviado'], perguntas: [],
+          valores_para_copiar: [], ordem_semantica: ['responder ao que o contratante disse sem iniciar conexão'], acao_se_contexto_mudou: 'replanejar', pedidos_tratados: [], ofertas: [] } };
+    }
   }
 
   // Silêncio total até aqui. O plano pronto é a transição para o text_chat: lido, reação e digitando.
@@ -799,12 +823,14 @@ export async function executarHarnessFluxo(
         idempotencyBase: `${baseIdempotency}:pareamento-codigo`
       });
       registrarFalaPropria('Instruções de pareamento entregues em um balão e código em balão separado. Ainda aguarda parear em Aparelhos conectados. Conexão não confirmada.');
+      checkpointer.registrarEntregaPareamento(threadId, 'codigo');
     }
     if (conexaoWhatsapp?.status === 'qr' && conexaoWhatsapp.printBase64) {
       const entrega = await deps.canalEvolution.enviarMidiaBase64({ telefone: turno.remetente_whatsapp,
         base64: conexaoWhatsapp.printBase64, legenda: 'Escaneie o QR Code para conectar a sessão de teste.', idempotencyKey: `${baseIdempotency}:pareamento-print` });
       if (!entrega.ok) throw new Error('Falha ao entregar print de pareamento.');
       registrarFalaPropria('Print do QR Code entregue. Ainda aguarda escanear em Aparelhos conectados. Conexão não confirmada.');
+      checkpointer.registrarEntregaPareamento(threadId, 'qr');
     }
     comprovantesFala = await enviarBaloesWhatsapp({
       canal: deps.canalEvolution,
@@ -824,8 +850,13 @@ export async function executarHarnessFluxo(
   // Baixa só do que o planner declarou tratado e que existe; envio parcial/falho lança antes e preserva tudo.
   checkpointer.baixarPedidosSemResposta(threadId, planner.entrega_text_chat.pedidos_tratados ?? []);
   // Oferta só fica pendente se o planner a previu e a fala entregue realmente a fez.
+  // Ação executada neste turno não vira oferta: oferecer e executar a mesma ação num turno são contraditórios.
   const acoesPrevistas = new Set((planner.entrega_text_chat.ofertas ?? []).map(o => o.acao));
-  for (const acao of new Set(respostaFinal.ofertas_feitas ?? [])) if (acoesPrevistas.has(acao)) checkpointer.registrarOferta(threadId, acao);
+  for (const acao of new Set(respostaFinal.ofertas_feitas ?? [])) {
+    if (!acoesPrevistas.has(acao)) continue;
+    if (acao === 'conectar_whatsapp_web' && conexaoWhatsapp) continue;
+    checkpointer.registrarOferta(threadId, acao);
+  }
 
   checkpointer.atualizarVisual(threadId, {
     statusPorNo: {

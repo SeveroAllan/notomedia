@@ -69,6 +69,8 @@ export interface PedidoSemResposta { id: string; pedido: string; descartado_em: 
 export interface EstadoThreadStudio {
   pedidos_sem_resposta?: PedidoSemResposta[];
   ofertas_pendentes?: OfertaPendente[];
+  /** Comprovante real: o sistema entregou instruções/código de pareamento neste momento. Só é gravado após envio bem-sucedido. */
+  ultimo_pareamento_entregue?: { em: string; status: string };
   readonly thread_id: string;
   readonly atualizado_em: string;
   visual: EstadoVisualFluxo;
@@ -269,6 +271,12 @@ export class CheckpointerHarness {
     return nova;
   }
   obterOfertas(threadId: string): readonly OfertaPendente[] { return this.threads.get(threadId)?.ofertas_pendentes ?? []; }
+  registrarEntregaPareamento(threadId: string, status: string): void {
+    const estado = this.obterOuCriar(threadId);
+    estado.ultimo_pareamento_entregue = { em: new Date().toISOString(), status };
+    this.salvar();
+  }
+  obterUltimoPareamento(threadId: string): { em: string; status: string } | undefined { return this.threads.get(threadId)?.ultimo_pareamento_entregue; }
   atualizarOferta(threadId: string, id: string, novo: OfertaPendente['estado']): void {
     const estado = this.threads.get(threadId);
     if (!estado?.ofertas_pendentes) return;
