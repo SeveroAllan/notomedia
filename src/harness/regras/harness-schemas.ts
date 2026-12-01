@@ -119,6 +119,9 @@ export type EntregaTextChat = z.infer<typeof EntregaTextChatSchema>;
 
 export const PlannerDecisaoSchema = z.object({
   interpretacao: InterpretacaoTurnoSchema.default({}),
+  /** Decisão semântica do planner: false = não há nada a dizer neste turno (silêncio). Ausente/nulo = responder. */
+  responder: z.preprocess(v => (v === null || v === undefined ? true : v), BooleanoNvidiaSchema).default(true),
+  motivo_silencio: z.string().nullable().default(null),
   orientacao_text_chat: z.string().nullable().default(null),
   analise_pedido: z.string().min(1),
   classificacao_assunto: z

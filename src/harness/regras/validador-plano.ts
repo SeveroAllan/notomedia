@@ -210,6 +210,8 @@ export function validarPlano(p: PlannerDecisao, ctx: ContextoValidacao): string[
 export function planoSeguro(ctx: ContextoValidacao, motivos: readonly string[]): PlannerDecisao {
   return {
     interpretacao: InterpretacaoTurnoSchema.parse({}),
+    responder: true,
+    motivo_silencio: null,
     orientacao_text_chat: null,
     analise_pedido: 'Plano seguro: o Planner não conseguiu montar um plano válido após as tentativas.',
     classificacao_assunto: 'fiscal_operacional',

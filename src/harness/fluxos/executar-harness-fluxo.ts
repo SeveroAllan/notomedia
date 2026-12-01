@@ -354,6 +354,29 @@ export async function executarHarnessFluxo(
     }
   }
 
+  // Silêncio decidido pelo planner (julgamento do modelo). O código só garante a estrutura: silêncio
+  // não vale com trabalho a despachar, conexão/conta em andamento ou confirmação humana pendente.
+  // Lido e reação sim; "digitando" e fala não. Nenhum pedido é baixado nem criado.
+  if (planner.responder === false && planner.subtarefas.length === 0 && !conexaoWhatsapp && !conexaoAmbigua
+    && !planner.exige_confirmacao_humana && !checkpointer.aguardandoConfirmacaoConta(threadId)) {
+    const refsSilencio = turno.mensagens_acumuladas.map(m => ({ id: m.message_id, remoteJid: m.remote_jid }));
+    const ultimaSilencio = turno.mensagens_acumuladas.at(-1);
+    const emojiSilencio = ultimaSilencio ? ({ nenhuma: null, olhos: '👀', coracao: '❤️' } as const)[interpretacao.reacao] : null;
+    if (deps.canalEvolution && refsSilencio.length > 0) {
+      await Promise.allSettled([
+        deps.canalEvolution.marcarComoLido?.({ telefone: turno.remetente_whatsapp, mensagens: unirMensagens(refsSilencio, checkpointer.retirarRecebidasNaoLidas(threadId)) }),
+        emojiSilencio && refsSilencio.at(-1) ? deps.canalEvolution.reagir?.({ telefone: turno.remetente_whatsapp, mensagem: refsSilencio.at(-1)!, emoji: emojiSilencio }) : undefined
+      ]);
+    }
+    checkpointer.atualizarVisual(threadId, { planner, statusPorNo: { planner: 'done', harness: 'skipped', subagent: 'skipped', validador: 'skipped', text_chat: 'skipped' } });
+    checkpointer.registrarEtapa(threadId, {
+      turno: 1, node_id: 'planner', titulo: 'Silêncio decidido pelo planner (sem fala)',
+      timestamp: new Date().toISOString(), duracao_ms: Date.now() - tPlanner,
+      dados_estruturados: { responder: false, motivo_silencio: planner.motivo_silencio, reacao: interpretacao.reacao }
+    });
+    return { ok: true, interrompidoPorContexto: false, planner, aprovadoNaRubrica: true };
+  }
+
   // Silêncio total até aqui. O plano pronto é a transição para o text_chat: lido, reação e digitando.
   const refsTurno = turno.mensagens_acumuladas.map(m => ({ id: m.message_id, remoteJid: m.remote_jid }));
   const ultimaDoTurno = turno.mensagens_acumuladas.at(-1);
@@ -893,9 +916,17 @@ export async function executarHarnessFluxo(
     // Cobertura do pedido: envio parcial não prova que o pedido foi respondido. Só descarte
     // 'indevido' dispensa resposta; faltante necessário não resolvido mantém o pedido em aberto.
     let faltaRespostaNecessaria = false;
+    let silencioPorRedundancia = false;
     if (verificacao.erro) {
       respostaFinal.baloes_whatsapp = [];
       respostaFinal.ofertas_feitas = [];
+    } else if (verificacao.descartados.length > 0 && verificacao.descartados.every(d => d.natureza === 'redundante')) {
+      // Tudo o que foi descartado só repetia o que o usuário já recebeu: nada a reescrever (reescrever
+      // só devolveria a repetição ou inventaria conteúdo). Os aprovados saem; sem aprovados, silêncio
+      // deliberado, sem pedido pendente e sem retomada.
+      respostaFinal.baloes_whatsapp = verificacao.baloesAprovados.map(i => respostaFinal.baloes_whatsapp[i]);
+      respostaFinal.ofertas_feitas = [];
+      silencioPorRedundancia = respostaFinal.baloes_whatsapp.length === 0;
     } else if (verificacao.descartados.length > 0) {
       faltaRespostaNecessaria = verificacao.descartados.some(d => d.natureza === 'resposta_necessaria');
       const aprovadosOriginais = verificacao.baloesAprovados.map(i => respostaFinal.baloes_whatsapp[i]);
@@ -906,7 +937,11 @@ export async function executarHarnessFluxo(
             ...payloadTextChat,
             feedback_porta_saida: {
               descartados: verificacao.descartados,
-              instrucao: 'Reescreva apenas os balões descartados, corrigindo os motivos. Não repita os balões aprovados. Não inclua nada fora do contrato e dos resultados comprovados.'
+              avoid: [...new Set([
+                ...verificacao.descartados.map(d => d.ja_dito).filter(x => x.length > 0),
+                ...aprovadosOriginais.map(b => b.texto)
+              ])],
+              instrucao: 'Reescreva apenas os balões descartados, corrigindo os motivos. Não repita os balões aprovados nem nada da lista avoid (pontos que o usuário já recebeu). Não inclua nada fora do contrato e dos resultados comprovados.'
             }
           }),
           schema: RespostaFinalSchema
@@ -945,7 +980,7 @@ export async function executarHarnessFluxo(
     if (respostaFinal.baloes_whatsapp.length === 0) {
       // Turno irmão que falou/entregou durante este turno já respondeu: pendência aqui seria fantasma.
       const irmaoAtuou = versaoEfetiva() !== versaoInicioTurno;
-      if (!irmaoAtuou) {
+      if (!irmaoAtuou && !silencioPorRedundancia) {
         const pedidoId = turno.mensagens_acumuladas.at(-1)?.message_id ?? `${threadId}:${versaoEfetiva()}`;
         checkpointer.registrarPedidoSemResposta(threadId, pedidoId, turno.texto_consolidado);
         // Continuidade durável com próximo passo limitado: UMA retomada automática, marcada
@@ -969,6 +1004,7 @@ export async function executarHarnessFluxo(
         baloes_enviados: respostaFinal.baloes_whatsapp.length,
         retomada_porta_agendada: retomadaPorta,
         cobertura_incompleta_pedido_pendente: coberturaIncompleta,
+        silencio_por_redundancia: silencioPorRedundancia,
         erro: verificacao.erro ?? null
       }
     });

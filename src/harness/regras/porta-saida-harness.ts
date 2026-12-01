@@ -24,19 +24,21 @@ Descarte um balão quando ele, pelo sentido:
 
 Mantenha o balão quando ele responde à mensagem atual com base autorizada, sem repetir sem necessidade. Cópia exata de valores_para_copiar é permitida e esperada quando o contrato os traz. Quando a mensagem atual só reconhece algo ou sinaliza disponibilidade, um acuso curto está certo; balão que reabre assunto velho sem chamado não está.
 
-Responda apenas o JSON pedido: decisoes é um array de strings 'enviar'/'descartar' com EXATAMENTE um item por balão, na mesma ordem dos balões recebidos; motivos é um array de strings na mesma ordem (motivo curto do descarte; string vazia quando enviar). naturezas é um array na mesma ordem: para cada balão descartado, 'indevido' quando o trecho NÃO devia ser dito (invenção, repetição, oferta fora de contrato) e a mensagem do usuário segue respondida sem ele; 'resposta_necessaria' quando o balão carregava algo que o usuário precisava receber para ter o pedido respondido (a resposta, o resultado, a pergunta do contrato) e o descarte deixa essa parte sem resposta. Isso inclui o balão que responde, com base inválida, a algo que o usuário perguntou ou pediu: a pergunta continua sem resposta válida, então é 'resposta_necessaria', mesmo que o conteúdo descartado fosse inventado. Só é 'indevido' o trecho que o usuário não pediu e cuja remoção não deixa pergunta ou pedido dele sem resposta. Para balão enviado use 'enviar'. Na dúvida sobre se o pedido continua respondido, use 'resposta_necessaria'.`;
+Responda apenas o JSON pedido: decisoes é um array de strings 'enviar'/'descartar' com EXATAMENTE um item por balão, na mesma ordem dos balões recebidos; motivos é um array de strings na mesma ordem (motivo curto do descarte; string vazia quando enviar). naturezas é um array na mesma ordem: para cada balão descartado, 'indevido' quando o trecho NÃO devia ser dito (invenção, repetição, oferta fora de contrato) e a mensagem do usuário segue respondida sem ele; 'resposta_necessaria' quando o balão carregava algo que o usuário precisava receber para ter o pedido respondido (a resposta, o resultado, a pergunta do contrato) e o descarte deixa essa parte sem resposta. Isso inclui o balão que responde, com base inválida, a algo que o usuário perguntou ou pediu: a pergunta continua sem resposta válida, então é 'resposta_necessaria', mesmo que o conteúdo descartado fosse inventado. Terceira natureza, 'redundante': o balão só repete algo que o Noto já disse nas falas recentes (ponto já entregue ao usuário), o usuário não voltou a perguntar e o fato não mudou, de modo que a mensagem dele segue respondida sem o balão. Se o usuário voltou a perguntar ou pediu de novo, NÃO é redundante. Para cada balão 'redundante', escreva em ja_dito (mesma ordem dos balões; string vazia nos demais) o ponto já dito, em poucas palavras, para a reescrita evitá-lo. Só é 'indevido' o trecho que o usuário não pediu e cuja remoção não deixa pergunta ou pedido dele sem resposta. Para balão enviado use 'enviar'. Na dúvida sobre se o pedido continua respondido, use 'resposta_necessaria'.`;
 
 export const PortaSaidaSaidaSchema = z.object({
   /** Uma decisão por balão, na mesma ordem do snapshot. Tamanho precisa ser exato. */
   decisoes: z.array(z.enum(['enviar', 'descartar'])),
   motivos: z.array(z.string().max(240)).default([]),
   /** Natureza de cada descarte (alinhada por posição). Ausente ou inválida = 'resposta_necessaria' (conservador: sem cobertura comprovada). */
-  naturezas: z.array(z.string().max(40)).default([])
+  naturezas: z.array(z.string().max(40)).default([]),
+  /** Para cada balão 'redundante' (alinhado por posição): o ponto já dito, para a lista avoid da reescrita. */
+  ja_dito: z.array(z.string().max(240)).default([])
 });
 
-export type NaturezaDescarte = 'indevido' | 'resposta_necessaria';
+export type NaturezaDescarte = 'indevido' | 'resposta_necessaria' | 'redundante';
 
-export interface DecisaoPortaSaida { indice: number; decisao: 'enviar' | 'descartar'; motivo: string; natureza: NaturezaDescarte }
+export interface DecisaoPortaSaida { indice: number; decisao: 'enviar' | 'descartar'; motivo: string; natureza: NaturezaDescarte; ja_dito: string }
 export interface ResultadoPortaSaida {
   /** Índices dos balões aprovados, na ordem original. Aplicação é estrutural, por índice. */
   baloesAprovados: number[];
@@ -88,8 +90,9 @@ export async function verificarFalaDeSaida(opts: {
     const descartados = saida.decisoes
       .map((decisao, indice) => ({
         indice, decisao, motivo: saida.motivos[indice] ?? '',
-        // Só 'indevido' explícito dispensa resposta; qualquer outra coisa mantém o pedido em aberto.
-        natureza: (saida.naturezas[indice] === 'indevido' ? 'indevido' : 'resposta_necessaria') as NaturezaDescarte
+        // Só 'indevido' ou 'redundante' explícitos dispensam resposta; qualquer outra coisa mantém o pedido em aberto.
+        natureza: (saida.naturezas[indice] === 'indevido' ? 'indevido' : saida.naturezas[indice] === 'redundante' ? 'redundante' : 'resposta_necessaria') as NaturezaDescarte,
+        ja_dito: saida.naturezas[indice] === 'redundante' ? (saida.ja_dito[indice] ?? '') : ''
       }))
       .filter(d => d.decisao === 'descartar');
     const descartar = new Set(descartados.map(d => d.indice));
