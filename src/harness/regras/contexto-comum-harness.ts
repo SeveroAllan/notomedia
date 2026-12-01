@@ -124,7 +124,7 @@ export function montarFontesLeitura(canalAberto: boolean, cap: CapacidadesRuntim
     canal_conversa_aberto: canalAberto,
     conversas: fonte('conversas'),
     notas: fonte('notas'),
-    emissao: { modo: f.emissao, observacao: 'homologação vale só para emitir nota, não para ler conversas ou notas' }
+    emissao: { modo: f.emissao, observacao: 'homologação limita só a emissão de nota real; não limita conversar, conduzir o onboarding, lembrar nem agendar retornos, e só se fala disso quando a pessoa pedir nota' }
   };
 }
 

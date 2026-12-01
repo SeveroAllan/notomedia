@@ -16,6 +16,6 @@ export function montarLimitesDoTurno(e: { capacidades: CapacidadesRuntime; links
   if (!e.linksOnboardingLigado) nao_disponivel_agora.push({ capacidade: 'enviar link seguro (agenda, certificado, cadastro)', motivo: 'envio de links não está ligado' });
   return {
     nao_disponivel_agora,
-    regra: 'O que está em nao_disponivel_agora não pode ser prometido, oferecido nem dado como feito. Se não souber ou não puder, diga isso com naturalidade, sem inventar e sem prometer prazo.'
+    regra: 'Esta lista vale só para o que a pessoa realmente pedir: ela não é um aviso geral e não trava a conversa nem o onboarding (conversar, conduzir cadastro, lembrar, agendar lembrete e mostrar o painel seguem livres). Só emitir nota real está bloqueado. O que está em nao_disponivel_agora não pode ser prometido, oferecido nem dado como feito. Se não souber ou não puder, diga isso com naturalidade, sem inventar e sem prometer prazo.'
   } as const;
 }
