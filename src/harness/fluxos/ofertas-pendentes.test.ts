@@ -5,6 +5,7 @@ import { CheckpointerHarness } from '../io/checkpointer-harness.js';
 import { criarFontesDominioEmMemoria } from '../io/repositorio-historico-wpp.js';
 import type { PortaModeloJson } from '../io/cliente-nvidia-ultra.js';
 import type { PromptsHarness } from '../io/carregar-prompts-harness.js';
+import { FILTRO_MEMORIA_PROMPT } from '../regras/filtro-memoria-harness.js';
 
 const PROMPTS: PromptsHarness = { plannerMd: 'planner md', validadorMd: 'v', text_chatMd: 'text_chat md', skillOnboardingMd: 's', skillTriagemWppMd: 'w' };
 const TEL = '5551993904763';
@@ -20,6 +21,7 @@ function modelo(opts: { conexao?: string; origem?: string; ref?: string | null; 
           estrategia: 's', exige_confirmacao_humana: false, subtarefas: []
         }) };
       }
+      if (req.systemPrompt === FILTRO_MEMORIA_PROMPT) return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ decisoes: [] }) };
       return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ baloes_whatsapp: [{ texto: 'fala', papel: 'contexto' }], aguardando_confirmacao_hitl: false, idempotency_key: 'k', ofertas_feitas: opts.ofertaFala ? ['conectar_whatsapp_web'] : [] }) };
     }
   };
@@ -128,5 +130,28 @@ describe('ofertas pendentes e aceite de conexão', () => {
     const r = await rodar(ck, 'i1', modelo({ id: 'i1', conexao: 'confirmada_codigo', origem: 'aceite_de_oferta', ref: 'of-inexistente', ofertaPlanner: true, ofertaFala: true }));
     assert.deepEqual(r.iniciados, []);
     assert.equal(ck.obterOfertas('th-o').length, 0);
+  });
+
+  it('filtro de memória remove pergunta já feita antes da fala, sem substituir', async () => {
+    const ck = new CheckpointerHarness();
+    ck.obterOuCriar('th-o').memoria_recente.push({ papel: 'noto', texto: 'Sobre o que você gostaria de falar?', timestamp: new Date().toISOString() });
+    let promptTextChat = '';
+    const m: PortaModeloJson = { async gerarJson(req: any) {
+      if (req.systemPrompt === 'planner md') {
+        return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({
+          analise_pedido: 'x', classificacao_assunto: 'saudacao_ou_confirmacao', modo_execucao: 'responder_direto', orientacao_resposta_direta: 'curto',
+          interpretacao: { conexao: 'nenhuma' },
+          entrega_text_chat: { fatos_autorizados: ['x'], perguntas: ['Sobre o que você gostaria de falar?'], ordem_semantica: ['a'] },
+          estrategia: 's', exige_confirmacao_humana: false, subtarefas: []
+        }) };
+      }
+      if (req.systemPrompt === FILTRO_MEMORIA_PROMPT) {
+        return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ decisoes: [{ indice: 0, tipo: 'pergunta', decisao: 'omitir', motivo: 'já perguntado e sem resposta' }] }) };
+      }
+      promptTextChat = req.userPrompt;
+      return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ baloes_whatsapp: [{ texto: 'Certo, estou aqui.', papel: 'contexto' }], aguardando_confirmacao_hitl: false, idempotency_key: 'k', ofertas_feitas: [] }) };
+    } };
+    await rodar(ck, 'm1', m);
+    assert.deepEqual(JSON.parse(promptTextChat).entrega_text_chat.perguntas, []);
   });
 });

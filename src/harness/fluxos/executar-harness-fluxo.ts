@@ -21,6 +21,7 @@ import { pendenciasSemSatisfacaoHa } from '../regras/pendencias-sem-satisfacao.j
 import { montarContextoContaParaTextChat, montarContextoUsuarioParaPlanner } from '../regras/contexto-usuario.js';
 import { montarContextoComumHarness, resumirContextoComumEnviado } from '../regras/contexto-comum-harness.js';
 import { feedbackParaPrompt, planejarComValidacao } from '../regras/validador-plano.js';
+import { filtrarContratoContraMemoria } from '../regras/filtro-memoria-harness.js';
 import { registrarTelemetria } from '../io/telemetria-harness.js';
 import { sinalizarInicioResposta, unirMensagens } from '../io/sinais-resposta.js';
 import type { PortaContaHarness } from '../io/porta-conta-harness.js';
@@ -721,6 +722,25 @@ export async function executarHarnessFluxo(
   const lacunasGerais = todosResultados
     .filter(r => !r.aprovado)
     .flatMap(r => r.ultimoValidador?.lacunas ?? []);
+
+  // Filtro de repetição por memória curta: julgamento semântico (modelo), aplicação determinística
+  // (remoção por índice). Não roda quando o sistema entrega o pareamento sem fala do text_chat.
+  const pareamentoSeraEntreguePeloSistema = Boolean(deps.canalEvolution && conexaoWhatsapp
+    && ((conexaoWhatsapp.status === 'codigo' && conexaoWhatsapp.codigo) || (conexaoWhatsapp.status === 'qr' && conexaoWhatsapp.printBase64)));
+  if (!pareamentoSeraEntreguePeloSistema) {
+    const filtro = await filtrarContratoContraMemoria({
+      modelo, modeloTextChat, entrega: planner.entrega_text_chat,
+      memoria: checkpointer.obterOuCriar(threadId).memoria_recente, mensagemUsuario: turno.texto_consolidado
+    });
+    if (filtro.omitidos.length > 0 || filtro.erro) {
+      planner = { ...planner, entrega_text_chat: filtro.entrega };
+      checkpointer.registrarEtapa(threadId, {
+        turno: 1, node_id: 'text_chat', titulo: 'Filtro de memória curta',
+        timestamp: new Date().toISOString(), duracao_ms: 0,
+        dados_estruturados: { omitidos: filtro.omitidos, erro: filtro.erro ?? null }
+      });
+    }
+  }
 
   const exigeHitl = !respostaDireta && planner.exige_confirmacao_humana;
   if (exigeHitl) {
