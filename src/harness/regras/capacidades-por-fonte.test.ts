@@ -24,7 +24,7 @@ describe('capacidades por fonte', () => {
     assert.equal(c.fontes_dominio.emissao, 'homologacao');
     assert.ok(c.limite.includes('Conversas: leitura real'));
     assert.ok(!c.limite.includes('Não existe fonte real de conversas'));
-    assert.ok(c.limite.includes('Notas: fonte simulada'));
+    assert.ok(c.limite.includes('Notas: leitura real desligada nesta instância'));
     assert.deepEqual(c.ofertas_ao_usuario, []);
   });
 

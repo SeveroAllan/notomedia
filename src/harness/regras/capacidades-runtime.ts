@@ -3,7 +3,7 @@ export const TOOLS_EXECUTAVEIS_HARNESS = [
   'abrir_conversa_wpp', 'extrair_historico_wpp', 'ler_janela_conversa', 'consultar_notas_paciente'
 ] as const;
 
-const LIMITE_RUNTIME_SIMULADO = 'Esta versão de homologação só consulta dados de teste/simulados. Não existe fonte real de conversas ou notas nesta branch, nem ferramenta para listar ou contar notas por dia/período, nem para descobrir pacientes sem nome. Ferramentas ausentes desta lista não executam como subtarefas. Conexão, quando habilitada em portas_onboarding, é executada separadamente pelo sistema. Informe a limitação sem prometer envio, conclusão ou prazo, sem pedir nova confirmação para a mesma ação e sem oferecer uma consulta simulada ou mais estreita como se respondesse o pedido original.';
+const LIMITE_RUNTIME_SIMULADO = 'Homologação vale só para a EMISSÃO de nota, separada da leitura. A leitura das conversas e notas do próprio WhatsApp do contratante existe como capacidade do produto, mas está DESLIGADA nesta instância de teste (decisão de escopo, não falta de conexão do WhatsApp); só se liga quando o responsável definir o escopo. Enquanto estiver desligada, as ferramentas de leitura só exercitam dados de teste/simulados, e não existe ferramenta para listar ou contar notas por dia/período, nem para descobrir pacientes sem nome. Ferramentas ausentes desta lista não executam como subtarefas. Conexão, quando habilitada em portas_onboarding, é executada separadamente pelo sistema. Informe a limitação real sem prometer envio, conclusão ou prazo, sem pedir nova confirmação para a mesma ação e sem oferecer uma consulta simulada ou mais estreita como se respondesse o pedido original.';
 
 export type FonteDominio = 'simulada' | 'real';
 
@@ -59,10 +59,10 @@ export function montarCapacidadesRuntime(cfg: ConfigCapacidadesRuntime = {}) {
   const partes: string[] = [];
   partes.push(conversas === 'real'
     ? 'Conversas: leitura real, só de contato identificado dentro do escopo autorizado.'
-    : 'Conversas: fonte simulada, sem leitura real.');
-  partes.push(notas === 'real' ? 'Notas: leitura real.' : 'Notas: fonte simulada, sem consulta real nem contagem por dia/período.');
+    : 'Conversas: leitura real desligada nesta instância (ligável pelo responsável); só dados simulados de teste.');
+  partes.push(notas === 'real' ? 'Notas: leitura real.' : 'Notas: leitura real desligada nesta instância (ligável pelo responsável); sem contagem por dia/período.');
   partes.push('Agenda: sem fonte nesta versão.');
-  partes.push('Emissão de nota: somente em homologação, separada da leitura.');
+  partes.push('Emissão de nota: somente em homologação. Homologação é só da emissão e não limita a leitura.');
   const fontes = {
     modo: algumaReal ? 'por_fonte' : 'homologacao_simulada',
     real_disponivel: algumaReal,
@@ -83,7 +83,7 @@ export const ESCOPO_TOOLS_EXECUTAVEIS_HARNESS = montarCapacidadesRuntime().tools
 export const FONTES_DOMINIO_HARNESS = montarCapacidadesRuntime().fontes_dominio;
 
 export const LIMITE_RUNTIME = LIMITE_RUNTIME_SIMULADO;
-export const ORIENTACAO_FISCAL_SEM_FONTE_REAL = 'Explique que esta versão de homologação não tem fonte real de conversas ou notas e que não é possível listar, contar ou consultar dados fiscais reais por período. Não ofereça consulta por paciente, verificação de outro paciente, consulta simulada, conexão ou pareamento como alternativa.';
+export const ORIENTACAO_FISCAL_SEM_FONTE_REAL = 'Explique que a leitura das conversas e notas do WhatsApp ainda não está ligada nesta instância de teste, por isso agora não é possível listar, contar ou consultar pendências por período. Isso não é problema de conexão do WhatsApp nem da homologação (que vale só para emitir nota); a leitura pode ser ligada quando o responsável definir o escopo. Não ofereça consulta por paciente, verificação de outro paciente nem consulta simulada como se respondesse o pedido.';
 
 export const CAPACIDADES_RUNTIME_HARNESS = montarCapacidadesRuntime();
 export type CapacidadesRuntime = ReturnType<typeof montarCapacidadesRuntime>;

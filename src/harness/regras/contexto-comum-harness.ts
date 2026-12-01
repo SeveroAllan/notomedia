@@ -98,6 +98,26 @@ function registrarTools(cap: CapacidadesRuntime = CAPACIDADES_RUNTIME_HARNESS) {
   });
 }
 
+/** Separa três fatos que não são o mesmo: canal de conversa aberto, leitura de conversas/notas ligada e emissão em homologação. */
+export function montarFontesLeitura(canalAberto: boolean, cap: CapacidadesRuntime = CAPACIDADES_RUNTIME_HARNESS) {
+  const f = cap.fontes_dominio;
+  const fonte = (nome: 'conversas' | 'notas') => {
+    const real = f[nome].fonte === 'real';
+    return {
+      leitura_ativa: real && canalAberto,
+      motivo_se_inativa: real
+        ? (canalAberto ? null : 'WhatsApp Web não está conectado: conectar é o passo que falta')
+        : 'leitura real desligada nesta instância por decisão de escopo; ligável pelo responsável, não depende de o usuário conectar'
+    };
+  };
+  return {
+    canal_conversa_aberto: canalAberto,
+    conversas: fonte('conversas'),
+    notas: fonte('notas'),
+    emissao: { modo: f.emissao, observacao: 'homologação vale só para emitir nota, não para ler conversas ou notas' }
+  };
+}
+
 export function montarContextoComumHarness(e: EntradaContextoComumHarness) {
   const contaBase = montarContextoContaParaTextChat(e.contextoUsuario);
   const conta = {
@@ -133,6 +153,7 @@ export function montarContextoComumHarness(e: EntradaContextoComumHarness) {
     thread_id: e.turno.thread_id,
     tenant_id: e.turno.tenant_id,
     estado_conta: e.estadoConta,
+    fontes_leitura: montarFontesLeitura(e.estadoConta.whatsapp_web_conectado, e.capacidades),
     memoria_recente: e.memoriaRecente,
     tarefas: {
       em_andamento: e.estadoTrabalho.em_andamento.map(compactarTrabalho),

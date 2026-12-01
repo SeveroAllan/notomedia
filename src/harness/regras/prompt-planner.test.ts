@@ -33,7 +33,7 @@ it('entrega ao planner o escopo real das fontes, incluindo o que não existe', (
   assert.deepEqual(entrada.capacidades_runtime.ofertas_ao_usuario, []);
   assert.ok(notas?.nao_cobre.includes('por dia/período'));
   assert.ok(notas?.nao_cobre.includes('descobrir pacientes'));
-  assert.ok(entrada.capacidades_runtime.limite.includes('Não existe fonte real de conversas ou notas'));
+  assert.ok(entrada.capacidades_runtime.limite.includes('DESLIGADA nesta instância'));
   assert.ok(entrada.skills_disponiveis[0]?.descricao.includes('Não é fonte real'));
   assert.equal(entrada.skills_disponiveis.some(s => s.id === 'onboarding' && s.consumidor === 'text_chat'), true);
   assert.equal(entrada.contexto_comum, null);
