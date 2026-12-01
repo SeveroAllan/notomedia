@@ -11,6 +11,8 @@ export function telefoneTeste(telefone: string): string {
   if (!['5551993904763', '555193904763'].includes(n)) throw new Error('Pareamento restrito ao telefone de homologação.');
   return '5551993904763';
 }
+/** Nome da instância isolada de pareamento de um telefone (nunca a instância que atende o Noto). */
+export const nomeInstanciaPareamento = (numero: string) => `harness_teste_${numero}`;
 export function criarConexaoWhatsappHarness(cfg: ConfigEvolutionDocker & {
   telefonePareamento?: string;
   telefonesAutorizados?: readonly string[];
@@ -34,7 +36,7 @@ export function criarConexaoWhatsappHarness(cfg: ConfigEvolutionDocker & {
     if (!/^55\d{10,11}$/.test(numero)) throw new Error('Telefone de pareamento inválido na configuração.');
     return numero;
   };
-  const nome = (t: string) => `harness_teste_${destino(t)}`;
+  const nome = (t: string) => nomeInstanciaPareamento(destino(t));
   const consultar = async (t: string) => {
     const r = await requisitar(`/instance/connectionState/${nome(t)}`);
     return r.ok && r.dados.instance?.state === 'open';

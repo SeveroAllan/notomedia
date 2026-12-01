@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { criarClassificadorEspera } from './classificar-espera-baloes.js';
 import { criarPortaDecisaoSeguimentoModelo } from './porta-decisao-seguimento.js';
 import { criarEnvioSeguimentoTravado } from './envio-seguimento-travado.js';
+import { leituraRealParaTurno, lerConfigLeituraReal } from './leitura-real-escopada.js';
 import { iniciarVarreduraRetencao } from './varredura-retencao.js';
 import { iniciarAgendadorSeguimentos } from './agendador-seguimentos.js';
 import { lerApresentacaoAtendimento } from '../regras/identidade-usuario.js';
@@ -116,13 +117,17 @@ export async function iniciarServidorHarnessStudio(porta = Number(process.env['H
     iniciarAgendadorSeguimentos({ checkpointer, telefonesAllowlist, decidirDiscricionario: criarPortaDecisaoSeguimentoModelo(modelo), ...(envio ? { aoDisparar: envio, forcarReal: true } : {}) });
   }
 
+  // Leitura real: desligada por padrão; só o turno do profissional (HARNESS_LEITURA_REAL_TELEFONE) e só a lista fechada HARNESS_LEITURA_REAL_CONTATOS.
+  const cfgLeituraReal = lerConfigLeituraReal(process.env);
+  const depsDoTurno = (t: TurnoEntrada) => ({ ...depsFluxo, ...(leituraRealParaTurno(cfgLeituraReal, t.remetente_whatsapp) ?? {}) });
+
   const classificarEspera = criarClassificadorEspera(modelo);
   const bufferBaloes = criarBufferBaloesWhatsapp(async turno => {
     console.log(`[Noto Harness Studio] Turno recebido (${turno.thread_id}): ${turno.mensagens_acumuladas.length} balão(ões)`);
     // Sem fila serial: mensagens da mesma conversa rodam em paralelo; as
     // dependências entre turnos são resolvidas pelo Planner (estado_trabalho).
     const resultado = await executarHarnessFluxo(turno, {
-      ...depsFluxo,
+      ...depsDoTurno(turno),
       checkpointer,
       canalEvolution: obterCanal(turno.tenant_id)
     });
@@ -141,7 +146,7 @@ export async function iniciarServidorHarnessStudio(porta = Number(process.env['H
     checkpointer.limparRetomadaPorta(t.thread_id, pedidoId);
     setTimeout(() => {
       executarHarnessFluxo({ ...t, retomada_porta: true }, {
-        ...depsFluxo,
+        ...depsDoTurno(t),
         checkpointer,
         canalEvolution: obterCanal(t.tenant_id)
       }).catch(erro => console.error('[Noto Harness Studio] Retomada da porta de saída falhou:', erro));
