@@ -906,12 +906,12 @@ export async function executarHarnessFluxo(
         if (verificacaoReparo.erro) {
           respostaFinal.baloes_whatsapp = [];
           respostaFinal.ofertas_feitas = [];
-          motivosDescarte = verificacaoReparo.descartados;
         } else {
           respostaFinal.baloes_whatsapp = [...aprovadosOriginais, ...verificacaoReparo.baloesAprovados.map(i => falaReparo.baloes_whatsapp[i])];
           respostaFinal.ofertas_feitas = falaReparo.ofertas_feitas ?? [];
           reparada = true;
-          motivosDescarte = verificacaoReparo.descartados;
+          // Auditoria completa: descartes da fala original E do reparo (índices do reparo deslocados).
+          motivosDescarte = [...verificacao.descartados, ...verificacaoReparo.descartados.map(d => ({ ...d, indice: d.indice + aprovadosOriginais.length }))];
         }
       } catch {
         // Reparo falhou: ficam só os aprovados originais; ofertas podem ter morrido com os balões descartados.
