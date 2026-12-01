@@ -87,11 +87,24 @@ export async function iniciarServidorHarnessStudio(porta = Number(process.env['H
     console.log(`[Noto Harness Studio] Turno recebido (${turno.thread_id}): ${turno.mensagens_acumuladas.length} balão(ões)`);
     // Sem fila serial: mensagens da mesma conversa rodam em paralelo; as
     // dependências entre turnos são resolvidas pelo Planner (estado_trabalho).
-    await executarHarnessFluxo(turno, {
+    const resultado = await executarHarnessFluxo(turno, {
       ...depsFluxo,
       checkpointer,
       canalEvolution: obterCanal(turno.tenant_id)
     });
+    if (resultado?.retomadaPorta) {
+      // Bloqueio total da porta de saída: UMA retomada automática (o turno de retomada
+      // não agenda outra — sem loop). Se também falhar, o pedido fica durável no
+      // checkpoint e o próximo turno do usuário o trata.
+      console.log(`[Noto Harness Studio] Porta de saída bloqueou a fala (${turno.thread_id}); retomada automática em 3s`);
+      setTimeout(() => {
+        executarHarnessFluxo({ ...turno, retomada_porta: true }, {
+          ...depsFluxo,
+          checkpointer,
+          canalEvolution: obterCanal(turno.tenant_id)
+        }).catch(erro => console.error('[Noto Harness Studio] Retomada da porta de saída falhou:', erro));
+      }, 3000).unref();
+    }
   }, { decidirEspera: classificarEspera });
 
   const tratarRota = criarManipuladorRotasHarnessStudio({

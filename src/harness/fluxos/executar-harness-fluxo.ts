@@ -95,6 +95,8 @@ export interface ResultadoExecutarHarness {
   readonly bloqueadoPorGuardrail?: boolean;
   readonly aguardandoHitl?: boolean;
   readonly interrompidoPorContexto?: boolean;
+  /** Bloqueio total da porta de saída sem atuação de turno irmão: pede UMA retomada automática (quem chama agenda; turno de retomada não agenda outra). */
+  readonly retomadaPorta?: boolean;
   readonly planner?: PlannerDecisao;
   readonly aprovadoNaRubrica?: boolean;
   readonly resposta?: RespostaFinal;
@@ -214,8 +216,12 @@ export async function executarHarnessFluxo(
 
   const contextoUsuario = montarContextoUsuarioParaPlanner(checkpointer.obterOuCriar(threadId).contexto_usuario);
   const estadoTrabalho = checkpointer.obterEstadoTrabalho(threadId);
-  checkpointer.registrarMensagemMemoria(threadId, 'contratante', turno.texto_consolidado);
+  // Retomada da porta reprocessa a mesma mensagem já registrada: não duplica na memória.
+  if (!turno.retomada_porta) checkpointer.registrarMensagemMemoria(threadId, 'contratante', turno.texto_consolidado);
   checkpointer.consumirMensagensEmBuffer(threadId, turno.mensagens_acumuladas.map(m => m.message_id));
+  // Versão no início do turno: qualquer aumento daqui em diante é atuação de turno irmão
+  // (as falas do próprio turno já são descontadas por ajusteProprio). Base da regra anti-pendência-fantasma.
+  const versaoInicioTurno = versaoEfetiva();
   const contextoContaBase = montarContextoContaParaTextChat(contextoUsuario);
   const contextoConta = {
     ...contextoContaBase,
@@ -487,7 +493,9 @@ export async function executarHarnessFluxo(
       const ids = resultados.map(x => x.subtarefaId);
       const key = `${baseIdempotency}:${abertura ? 'abertura' : ids.join('+')}`;
       // Porta de saída também na continuidade (descarte apenas, sem reparo: o reparo
-      // fica no caminho final, que é onde a resposta principal sai).
+      // fica no caminho final, que é onde a resposta principal sai). Versão conferida
+      // na entrada e depois da porta: turno irmão que fala nesse meio-tempo torna a fala obsoleta.
+      const versaoNoEnvio = versaoEfetiva();
       if (fala.baloes_whatsapp.length > 0) {
         const verificacao = await verificarFalaDeSaida({
           modelo, modeloTextChat,
@@ -505,9 +513,14 @@ export async function executarHarnessFluxo(
           timestamp: new Date().toISOString(), duracao_ms: 0,
           dados_estruturados: { descartados: verificacao.descartados, baloes_enviados: fala.baloes_whatsapp.length, erro: verificacao.erro ?? null } });
       }
+      if (fala.baloes_whatsapp.length > 0 && versaoEfetiva() !== versaoNoEnvio) {
+        fala.baloes_whatsapp = [];
+        checkpointer.registrarEtapa(threadId, { turno: 1, node_id: 'porta_saida',
+          titulo: 'Porta de saída: fala de continuidade descartada por contexto mudar durante a verificação',
+          timestamp: new Date().toISOString(), duracao_ms: 0, dados_estruturados: { versao_antes: versaoNoEnvio, versao_depois: versaoEfetiva() } });
+      }
       if (fala.baloes_whatsapp.length === 0) {
-        // Fail-closed: nada sai; o pedido não se perde e o trabalho já terminou.
-        checkpointer.registrarPedidoSemResposta(threadId, turno.mensagens_acumuladas.at(-1)?.message_id ?? key, turno.texto_consolidado);
+        // Fail-closed sem pendência nova: o caminho final deste mesmo turno ainda entrega os resultados.
         if (ids.length) checkpointer.marcarTrabalho(threadId, ids, 'finalizada');
         return;
       }
@@ -784,6 +797,7 @@ export async function executarHarnessFluxo(
   let respostaFinal: ReturnType<typeof RespostaFinalSchema.parse>;
   let payloadTextChat: Record<string, unknown> = {};
   let pareamentoEntreguePeloSistema = false;
+  let retomadaPorta = false;
   for (let tentativa = 0; ; tentativa += 1) {
   versaoAntesTextChat = versaoEfetiva();
   const contratanteAntes = checkpointer.versaoContratante(threadId);
@@ -906,7 +920,13 @@ export async function executarHarnessFluxo(
       }
     }
     if (respostaFinal.baloes_whatsapp.length === 0) {
-      checkpointer.registrarPedidoSemResposta(threadId, turno.mensagens_acumuladas.at(-1)?.message_id ?? `${threadId}:${versaoEfetiva()}`, turno.texto_consolidado);
+      // Turno irmão que falou/entregou durante este turno já respondeu: pendência aqui seria fantasma.
+      const irmaoAtuou = versaoEfetiva() !== versaoInicioTurno;
+      if (!irmaoAtuou) {
+        checkpointer.registrarPedidoSemResposta(threadId, turno.mensagens_acumuladas.at(-1)?.message_id ?? `${threadId}:${versaoEfetiva()}`, turno.texto_consolidado);
+        // Continuidade durável com próximo passo limitado: UMA retomada automática; turno de retomada não agenda outra (sem loop).
+        if (!turno.retomada_porta) retomadaPorta = true;
+      }
     }
     checkpointer.registrarEtapa(threadId, {
       turno: 1,
@@ -919,9 +939,27 @@ export async function executarHarnessFluxo(
         descartados: motivosDescarte,
         reparada,
         baloes_enviados: respostaFinal.baloes_whatsapp.length,
+        retomada_porta_agendada: retomadaPorta,
         erro: verificacao.erro ?? null
       }
     });
+  }
+
+  // Garantia 1: o contexto pode mudar DURANTE a porta/reparo/reverificação (até 3 chamadas
+  // de modelo). Revalida a versão imediatamente antes do envio; se mudou, a fala verificada
+  // ficou obsoleta e é descartada como no caminho de mudança durante a geração.
+  if (!pareamentoEntreguePeloSistema && respostaFinal.baloes_whatsapp.length > 0 && versaoEfetiva() !== versaoAntesTextChat) {
+    checkpointer.registrarPedidoSemResposta(threadId, turno.mensagens_acumuladas.at(-1)?.message_id ?? `${threadId}:${versaoEfetiva()}`, turno.texto_consolidado);
+    checkpointer.atualizarVisual(threadId, { statusPorNo: { text_chat: 'interrupted', end: 'interrupted' } });
+    checkpointer.registrarEtapa(threadId, {
+      turno: 1,
+      node_id: 'porta_saida',
+      titulo: 'Resposta descartada: contexto mudou durante a porta de saída',
+      timestamp: new Date().toISOString(),
+      duracao_ms: Date.now() - tSint,
+      dados_estruturados: { versao_antes: versaoAntesTextChat, versao_depois: versaoEfetiva(), resposta_descartada: respostaFinal }
+    });
+    return { ok: true, interrompidoPorContexto: true, planner, aprovadoNaRubrica: aprovadoGeral };
   }
 
   let comprovantesPareamento: unknown[] = [];
@@ -995,6 +1033,7 @@ export async function executarHarnessFluxo(
   return {
     ok: true,
     aguardandoHitl: exigeHitl,
+    retomadaPorta: retomadaPorta || undefined,
     planner,
     aprovadoNaRubrica: aprovadoGeral,
     resposta: respostaFinal

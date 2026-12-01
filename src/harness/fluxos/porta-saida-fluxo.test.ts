@@ -26,13 +26,13 @@ const PLANNER = {
   estrategia: 's', exige_confirmacao_humana: false, subtarefas: []
 };
 
-async function rodar(ck: CheckpointerHarness, id: string, m: PortaModeloJson) {
+async function rodar(ck: CheckpointerHarness, id: string, m: PortaModeloJson, retomada = false) {
   const enviadas: string[] = [];
-  await executarHarnessFluxo(turno(id), {
+  const res = await executarHarnessFluxo({ ...turno(id), retomada_porta: retomada || undefined }, {
     modelo: m, checkpointer: ck, fontes: criarFontesDominioEmMemoria(), prompts: PROMPTS,
     canalEvolution: { async enviarTexto({ texto }: { texto: string }) { enviadas.push(texto); return { ok: true }; }, async enviarMidiaBase64() { return { ok: true }; } } as never
   });
-  return enviadas;
+  return { enviadas, res };
 }
 
 function modeloBase(porta: (req: { userPrompt: string; schema: { parse: (d: unknown) => unknown } }, chamada: number) => { dados: unknown } | 'throw', falaReparo?: unknown): PortaModeloJson {
@@ -61,9 +61,9 @@ describe('porta de saída no fluxo', () => {
   it('descarte parcial com reparo aprovado envia aprovados + reparado, uma única reparação', async () => {
     const ck = new CheckpointerHarness();
     const m = modeloBase((req, n) => n === 1
-      ? { dados: { decisoes: [{ indice: 1, decisao: 'descartar', motivo: 'repetição' }] } }
+      ? { dados: { decisoes: [{ indice: 0, decisao: 'enviar', motivo: 'ok' }, { indice: 1, decisao: 'descartar', motivo: 'repetição' }] } }
       : { dados: { decisoes: [{ indice: 0, decisao: 'enviar', motivo: 'ok' }] } });
-    const enviadas = await rodar(ck, 'p1', m);
+    const { enviadas } = await rodar(ck, 'p1', m);
     assert.deepEqual(enviadas, ['a', 'reparado']);
     const etapa = ck.obterOuCriar('th-porta').etapas.find(e => e.node_id === 'porta_saida');
     assert.equal(etapa?.dados_estruturados?.reparada, true);
@@ -75,7 +75,7 @@ describe('porta de saída no fluxo', () => {
     const m: PortaModeloJson = { async gerarJson(req) {
       if (req.systemPrompt === 'planner md') return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse(PLANNER) };
       if (req.systemPrompt === PORTA_SAIDA_PROMPT) {
-        return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ decisoes: [{ indice: 1, decisao: 'descartar', motivo: 'oferta fora do contrato' }] }) };
+        return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ decisoes: [{ indice: 0, decisao: 'enviar', motivo: 'ok' }, { indice: 1, decisao: 'descartar', motivo: 'oferta fora do contrato' }] }) };
       }
       if (JSON.parse(req.userPrompt).feedback_porta_saida) throw new Error('text_chat indisponível');
       return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({
@@ -83,7 +83,7 @@ describe('porta de saída no fluxo', () => {
         aguardando_confirmacao_hitl: false, idempotency_key: 'k', ofertas_feitas: ['conectar_whatsapp_web']
       }) };
     } };
-    const enviadas = await rodar(ck, 'p2', m);
+    const { enviadas } = await rodar(ck, 'p2', m);
     assert.deepEqual(enviadas, ['a']);
     assert.equal(ck.obterOfertas('th-porta').length, 0); // oferta morreu com o balão descartado
     assert.equal(ck.obterPedidosSemResposta('th-porta').length, 0); // houve fala parcial
@@ -91,18 +91,23 @@ describe('porta de saída no fluxo', () => {
 
   it('descarte total (reparo também descartado) não envia nada e registra o pedido', async () => {
     const ck = new CheckpointerHarness();
-    const m = modeloBase(() => ({ dados: { decisoes: [{ indice: 0, decisao: 'descartar', motivo: 'inventado' }, { indice: 1, decisao: 'descartar', motivo: 'inventado' }] } }));
-    const enviadas = await rodar(ck, 'p3', m);
+    const m = modeloBase((req) => {
+      const n = (JSON.parse(req.userPrompt).baloes_escritos ?? []).length;
+      return { dados: { decisoes: Array.from({ length: n }, (_, i) => ({ indice: i, decisao: 'descartar', motivo: 'inventado' })) } };
+    });
+    const { enviadas, res } = await rodar(ck, 'p3', m);
     assert.deepEqual(enviadas, []);
     assert.equal(ck.obterPedidosSemResposta('th-porta').length, 1);
+    assert.equal(res.retomadaPorta, true); // próximo passo limitado: uma retomada automática
   });
 
   it('erro da porta falha fechado: nada sai, pedido registrado, etapa com erro', async () => {
     const ck = new CheckpointerHarness();
     const m = modeloBase(() => 'throw');
-    const enviadas = await rodar(ck, 'p4', m);
+    const { enviadas, res } = await rodar(ck, 'p4', m);
     assert.deepEqual(enviadas, []);
     assert.equal(ck.obterPedidosSemResposta('th-porta').length, 1);
+    assert.equal(res.retomadaPorta, true);
     const etapa = ck.obterOuCriar('th-porta').etapas.find(e => e.node_id === 'porta_saida');
     assert.ok(etapa?.dados_estruturados?.erro);
     assert.equal(etapa?.dados_estruturados?.baloes_enviados, 0);
@@ -111,10 +116,74 @@ describe('porta de saída no fluxo', () => {
   it('fala aprovada integralmente passa sem reparo', async () => {
     const ck = new CheckpointerHarness();
     const m = modeloBase(() => ({ dados: { decisoes: [{ indice: 0, decisao: 'enviar', motivo: 'ok' }, { indice: 1, decisao: 'enviar', motivo: 'ok' }] } }));
-    const enviadas = await rodar(ck, 'p5', m);
+    const { enviadas } = await rodar(ck, 'p5', m);
     assert.deepEqual(enviadas, ['a', 'b']);
     assert.equal(ck.obterPedidosSemResposta('th-porta').length, 0);
     const etapa = ck.obterOuCriar('th-porta').etapas.find(e => e.node_id === 'porta_saida');
     assert.equal(etapa?.dados_estruturados?.reparada, false);
+  });
+  it('decisões sem cobertura completa do snapshot são inválidas: nenhum balão aprovado por omissão', async () => {
+    const ck = new CheckpointerHarness();
+    const m = modeloBase(() => ({ dados: { decisoes: [{ indice: 0, decisao: 'enviar', motivo: 'ok' }] } })); // falta o índice 1
+    const { enviadas, res } = await rodar(ck, 'p6', m);
+    assert.deepEqual(enviadas, []);
+    assert.equal(ck.obterPedidosSemResposta('th-porta').length, 1);
+    assert.equal(res.retomadaPorta, true);
+    const etapa = ck.obterOuCriar('th-porta').etapas.find(e => e.node_id === 'porta_saida');
+    assert.ok(String(etapa?.dados_estruturados?.erro).includes('Decisões inválidas'));
+  });
+
+  it('contexto mudando durante a porta invalida a fala verificada: revalida antes do envio e descarta', async () => {
+    const ck = new CheckpointerHarness();
+    const m: PortaModeloJson = { async gerarJson(req) {
+      if (req.systemPrompt === 'planner md') return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse(PLANNER) };
+      if (req.systemPrompt === PORTA_SAIDA_PROMPT) {
+        // Simula turno irmão falando DURANTE a verificação (versão sobe sem desconto próprio).
+        ck.registrarMensagemMemoria('th-porta', 'noto', 'fala do turno irmão');
+        const baloes = ((JSON.parse(req.userPrompt).baloes_escritos ?? []) as { indice: number }[]);
+        return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ decisoes: baloes.map(b => ({ indice: b.indice, decisao: 'enviar' as const, motivo: 'ok' })) }) };
+      }
+      return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({
+        baloes_whatsapp: [{ texto: 'a', papel: 'contexto' }, { texto: 'b', papel: 'contexto' }],
+        aguardando_confirmacao_hitl: false, idempotency_key: 'k', ofertas_feitas: []
+      }) };
+    } };
+    const { enviadas, res } = await rodar(ck, 'p7', m);
+    assert.deepEqual(enviadas, []); // aprovada pela porta, mas obsoleta: não sai
+    assert.equal(res.interrompidoPorContexto, true);
+    assert.equal(ck.obterPedidosSemResposta('th-porta').length, 1);
+  });
+
+  it('bloqueio total com turno irmão já falando não cria pendência fantasma nem agenda retomada', async () => {
+    const ck = new CheckpointerHarness();
+    const m: PortaModeloJson = { async gerarJson(req) {
+      if (req.systemPrompt === 'planner md') return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse(PLANNER) };
+      if (req.systemPrompt === PORTA_SAIDA_PROMPT) {
+        ck.registrarMensagemMemoria('th-porta', 'noto', 'turno irmão respondeu a mesma coisa');
+        const baloes = ((JSON.parse(req.userPrompt).baloes_escritos ?? []) as { indice: number }[]);
+        return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ decisoes: baloes.map(b => ({ indice: b.indice, decisao: 'descartar' as const, motivo: 'irmão já disse' })) }) };
+      }
+      return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({
+        baloes_whatsapp: [{ texto: 'a', papel: 'contexto' }, { texto: 'b', papel: 'contexto' }],
+        aguardando_confirmacao_hitl: false, idempotency_key: 'k', ofertas_feitas: []
+      }) };
+    } };
+    const { enviadas, res } = await rodar(ck, 'p8', m);
+    assert.deepEqual(enviadas, []);
+    assert.equal(ck.obterPedidosSemResposta('th-porta').length, 0); // sem pendência fantasma
+    assert.equal(res.retomadaPorta, undefined);
+  });
+
+  it('turno de retomada com bloqueio total não agenda nova retomada (sem loop)', async () => {
+    const ck = new CheckpointerHarness();
+    const m = modeloBase((req) => {
+      const n = (JSON.parse(req.userPrompt).baloes_escritos ?? []).length;
+      return { dados: { decisoes: Array.from({ length: n }, (_, i) => ({ indice: i, decisao: 'descartar', motivo: 'inventado' })) } };
+    });
+    const primeiro = await rodar(ck, 'p9', m);
+    assert.equal(primeiro.res.retomadaPorta, true);
+    const segundo = await rodar(ck, 'p9', m, true); // retomada
+    assert.equal(segundo.res.retomadaPorta, undefined); // não reagenda
+    assert.equal(ck.obterPedidosSemResposta('th-porta').length, 1); // dedupe por id
   });
 });

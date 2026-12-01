@@ -266,6 +266,10 @@ describe('executar-harness-fluxo', () => {
             })
           };
         }
+        if (req.systemPrompt === PORTA_SAIDA_PROMPT) {
+          const baloes = ((JSON.parse(req.userPrompt).baloes_escritos ?? []) as { indice: number }[]);
+          return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ decisoes: baloes.map(b => ({ indice: b.indice, decisao: 'enviar' as const, motivo: 'ok' })) }) };
+        }
         return {
           tokensEntrada: 30,
           tokensSaida: 20,

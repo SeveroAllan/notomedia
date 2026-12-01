@@ -77,8 +77,17 @@ export async function verificarFalaDeSaida(opts: {
       schema: PortaSaidaSaidaSchema
     });
     const decisoes = PortaSaidaSaidaSchema.parse(r.dados).decisoes;
+    // Cobertura completa e exata do snapshot: uma decisão por balão, sem duplicados e sem
+    // índice fora da faixa. Saída inválida NÃO aprova balão por omissão: vira erro (fail-closed).
+    const indices = decisoes.map(d => d.indice);
+    const coberturaValida = decisoes.length === opts.baloes.length
+      && new Set(indices).size === decisoes.length
+      && indices.every(i => i >= 0 && i < opts.baloes.length);
+    if (!coberturaValida) {
+      return { baloesAprovados: [], descartados: [], erro: `Decisões inválidas: ${decisoes.length} decisão(ões) para ${opts.baloes.length} balão(ões), com duplicado ou índice fora do snapshot.` };
+    }
     const descartar = new Set(decisoes.filter(d => d.decisao === 'descartar').map(d => d.indice));
-    const descartados = decisoes.filter(d => d.decisao === 'descartar' && d.indice >= 0 && d.indice < opts.baloes.length);
+    const descartados = decisoes.filter(d => d.decisao === 'descartar');
     return {
       baloesAprovados: opts.baloes.map((_, i) => i).filter(i => !descartar.has(i)),
       descartados

@@ -29,7 +29,9 @@ export const TurnoEntradaSchema = z.object({
   tenant_id: z.string().min(1),
   remetente_whatsapp: z.string().min(1),
   mensagens_acumuladas: z.array(MensagemAcumuladaSchema).min(1),
-  texto_consolidado: z.string().min(1)
+  texto_consolidado: z.string().min(1),
+  /** Retomada automática e limitada (1x) após bloqueio total da porta de saída: a mensagem já está na memória e não agenda nova retomada. */
+  retomada_porta: z.boolean().optional()
 });
 
 export const GuardrailResultadoSchema = z.object({
