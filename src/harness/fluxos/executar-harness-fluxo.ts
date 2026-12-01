@@ -2,7 +2,7 @@ import { planejarContinuidade } from '../io/planejar-continuidade.js';
 import { ContinuidadeTextChat } from '../io/continuidade-text-chat.js';
 import { enviarBaloesWhatsapp } from '../io/enviar-baloes-whatsapp.js';
 import type { PortaConexaoHarness, ResultadoConexaoHarness } from '../io/conexao-whatsapp-harness.js';
-import { CAPACIDADES_RUNTIME_HARNESS, TOOLS_EXECUTAVEIS_HARNESS } from '../regras/capacidades-runtime.js';
+import { CAPACIDADES_RUNTIME_HARNESS, ORIENTACAO_FISCAL_SEM_FONTE_REAL, TOOLS_EXECUTAVEIS_HARNESS } from '../regras/capacidades-runtime.js';
 import { validarAncorasNaFonte } from '../regras/validar-ancoras-na-fonte.js';
 /**
  * Orquestrador principal do Harness: conecta Buffer → Guardrails → Planner
@@ -265,6 +265,15 @@ export async function executarHarnessFluxo(
   });
 
   const resultadoConta = await resolverContaContratante({ deps, threadId, turno, classificacao: planner.classificacao_assunto, interpretacao });
+
+  if (!CAPACIDADES_RUNTIME_HARNESS.fontes_dominio.real_disponivel && planner.classificacao_assunto === 'fiscal_operacional' && planner.subtarefas.length === 0) {
+    planner = {
+      ...planner,
+      orientacao_text_chat: ORIENTACAO_FISCAL_SEM_FONTE_REAL,
+      orientacao_resposta_direta: ORIENTACAO_FISCAL_SEM_FONTE_REAL,
+      atribuicoes: (planner.atribuicoes ?? []).map(a => a.destino === 'text_chat_imediato' ? { ...a, orientacao_natural: ORIENTACAO_FISCAL_SEM_FONTE_REAL } : a)
+    };
+  }
 
   const respostaDireta = planner.modo_execucao === 'responder_direto' || planner.subtarefas.length === 0;
   const atribuicoesImediatas = (planner.atribuicoes ?? []).filter(a => a.destino === 'text_chat_imediato');

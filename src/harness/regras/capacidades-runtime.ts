@@ -47,6 +47,8 @@ export const ESCOPO_TOOLS_EXECUTAVEIS_HARNESS = [
 
 export const LIMITE_RUNTIME = 'Esta versão de homologação só consulta dados de teste/simulados. Não existe fonte real de conversas ou notas nesta branch, nem ferramenta para listar ou contar notas por dia/período, nem para descobrir pacientes sem nome. Ferramentas ausentes desta lista não executam como subtarefas. Conexão, quando habilitada em portas_onboarding, é executada separadamente pelo sistema. Informe a limitação sem prometer envio, conclusão ou prazo, sem pedir nova confirmação para a mesma ação e sem oferecer uma consulta simulada ou mais estreita como se respondesse o pedido original.';
 
+export const ORIENTACAO_FISCAL_SEM_FONTE_REAL = 'Explique que esta versão de homologação não tem fonte real de conversas ou notas e que não é possível listar, contar ou consultar dados fiscais reais por período. Não ofereça consulta por paciente, verificação de outro paciente, consulta simulada, conexão ou pareamento como alternativa.';
+
 export const CAPACIDADES_RUNTIME_HARNESS = {
   fontes_dominio: FONTES_DOMINIO_HARNESS,
   tools_executaveis: ESCOPO_TOOLS_EXECUTAVEIS_HARNESS,
