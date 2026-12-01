@@ -39,3 +39,11 @@ it('troca completa autoriza novo remetente e bloqueia antigo sem solicitar códi
  await assert.rejects(()=>p.iniciar('5551993904763','codigo'),/restrito/);
  assert.ok(urls.every(u=>u.endsWith('/instance/connectionState/harness_teste_5551981936133')));
 });
+
+it('profissional pareia o proprio numero em instancia isolada derivada dele, mesmo se chegar sem o 9', async () => {
+  const urls: string[] = [];
+  const fetchFn = (async (u: string) => { urls.push(u); return { ok: true, status: 200, json: async () => ({ instance: { state: 'open' } }) }; }) as never;
+  const c = criarConexaoWhatsappHarness({ urlBase: 'http://x', apiKey: 'k', fetchFn, telefonesAutorizados: ['5551981680978', '555181680978'], telefonesPareiamOProprio: ['5551981680978'] });
+  assert.equal(await c.consultar('555181680978'), true);
+  assert.ok(urls[0]!.endsWith('harness_teste_5551981680978'));
+});

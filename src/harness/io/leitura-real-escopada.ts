@@ -14,6 +14,8 @@ export interface ConfigLeituraRealEscopada {
   readonly telefoneProfissional: string;
   /** Contatos liberados para leitura. Vazio = nada é lido. */
   readonly contatosLiberados: readonly string[];
+  /** Instância que o próprio profissional pareou: lê todas as conversas dela (inclusive arquivadas). Só vale para o turno dele. */
+  readonly todasConversas?: boolean;
   readonly urlBase: string;
   readonly apiKey: string;
   readonly fetchImpl?: typeof fetch;
@@ -26,6 +28,7 @@ export function lerConfigLeituraReal(env: NodeJS.ProcessEnv): ConfigLeituraRealE
   return {
     ligada: env['HARNESS_LEITURA_REAL'] === 'true',
     telefoneProfissional: dig(env['HARNESS_LEITURA_REAL_TELEFONE'] ?? ''),
+    todasConversas: env['HARNESS_LEITURA_REAL_TODAS'] === 'true',
     contatosLiberados: (env['HARNESS_LEITURA_REAL_CONTATOS'] ?? '').split(',').map(dig).filter(Boolean),
     urlBase: env['EVOLUTION_API_URL'] || 'http://127.0.0.1:8080',
     apiKey: env['EVOLUTION_GLOBAL_API_KEY'] || ''
@@ -34,9 +37,9 @@ export function lerConfigLeituraReal(env: NodeJS.ProcessEnv): ConfigLeituraRealE
 
 /** Devolve as fontes e capacidades reais só para o turno DO profissional; para qualquer outro remetente, null (fica simulado). */
 export function leituraRealParaTurno(cfg: ConfigLeituraRealEscopada, remetente: string) {
-  if (!cfg.ligada || !/^55\d{11}$/.test(cfg.telefoneProfissional) || cfg.contatosLiberados.length === 0 || cfg.apiKey === '') return null;
+  if (!cfg.ligada || !/^55\d{11}$/.test(cfg.telefoneProfissional) || (cfg.contatosLiberados.length === 0 && !cfg.todasConversas) || cfg.apiKey === '') return null;
   if (!vars(cfg.telefoneProfissional).includes(dig(remetente))) return null;
-  const leitura = criarLeituraWppEvolution({ urlBase: cfg.urlBase, apiKey: cfg.apiKey, instancia: nomeInstanciaPareamento(cfg.telefoneProfissional), contatosPermitidos: cfg.contatosLiberados, ...(cfg.fetchImpl ? { fetchImpl: cfg.fetchImpl } : {}) });
+  const leitura = criarLeituraWppEvolution({ urlBase: cfg.urlBase, apiKey: cfg.apiKey, instancia: nomeInstanciaPareamento(cfg.telefoneProfissional), contatosPermitidos: cfg.contatosLiberados, todasConversas: Boolean(cfg.todasConversas), ...(cfg.fetchImpl ? { fetchImpl: cfg.fetchImpl } : {}) });
   const fontes: PortaFontesDominioHarness = { abrirConversaWpp: leitura.abrirConversaWpp, extrairHistoricoWpp: leitura.extrairHistoricoWpp, consultarNotasPaciente: async () => [] };
   return { fontes, capacidadesRuntime: montarCapacidadesRuntime({ conversas: 'real' }) };
 }

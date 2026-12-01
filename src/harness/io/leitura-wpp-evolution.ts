@@ -14,6 +14,8 @@ export interface ConfigLeituraWppEvolution {
   readonly instancia: string;
   /** Telefones (só dígitos, com DDI) cuja conversa pode ser lida. Vazio = nada é lido. */
   readonly contatosPermitidos: readonly string[];
+  /** Só para a instância isolada que o PRÓPRIO usuário pareou: lê todas as conversas dela, inclusive arquivadas (busca por telefone ou nome). Padrão: false (lista fechada). */
+  readonly todasConversas?: boolean;
   readonly maxMensagens?: number;
   readonly fetchImpl?: typeof fetch;
 }
@@ -65,13 +67,33 @@ export function criarLeituraWppEvolution(cfg: ConfigLeituraWppEvolution): PortaL
     return Array.isArray(rec) ? rec : [];
   }
 
+  async function acharPorNome(q: string): Promise<{ chatId: string; contatoNome: string } | null> {
+    // Lista os chats da instância (inclui arquivados: nenhum filtro de arquivo é aplicado). Só lê.
+    const r = await f(`${base}/chat/findChats/${encodeURIComponent(cfg.instancia)}`, { method: 'POST', headers: { 'content-type': 'application/json', apikey: cfg.apiKey }, body: '{}' });
+    if (!r.ok) throw new Error(`Lista de conversas indisponível (HTTP ${r.status}).`);
+    const lista = (await r.json()) as unknown;
+    const alvo = q.trim().toLowerCase();
+    for (const raw of Array.isArray(lista) ? lista : []) {
+      const c = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+      const jid = String(c['remoteJid'] ?? c['id'] ?? '');
+      const nome = String(c['pushName'] ?? c['name'] ?? '');
+      if (jid.endsWith('@s.whatsapp.net') && nome.toLowerCase().includes(alvo)) return { chatId: jid, contatoNome: nome };
+    }
+    return null;
+  }
+
   return {
     async abrirConversaWpp(contatoQuery: string) {
       const d = soDigitos(contatoQuery);
+      if (cfg.todasConversas && d.length < 10) {
+        const achado = await acharPorNome(contatoQuery);
+        if (achado) return achado;
+        throw new Error('Nenhuma conversa encontrada com esse nome.');
+      }
       // Só telefone informado e permitido. Nome e varredura não são suportados nesta fonte.
       if (d.length < 10) throw new Error('Esta fonte lê só por telefone completo, não por nome.');
       const vs = variantes(d);
-      if (!vs.some(v => permitidos.has(v))) throw new Error('Contato fora do escopo de leitura autorizado.');
+      if (!cfg.todasConversas && !vs.some(v => permitidos.has(v))) throw new Error('Contato fora do escopo de leitura autorizado.');
       for (const v of vs) {
         const jid = `${v}@s.whatsapp.net`;
         if ((await findMessages(jid)).length > 0) return { chatId: jid, contatoNome: v };
@@ -81,7 +103,7 @@ export function criarLeituraWppEvolution(cfg: ConfigLeituraWppEvolution): PortaL
 
     async extrairHistoricoWpp(chatId: string) {
       const d = soDigitos(chatId.replace(/@.*/, ''));
-      if (!variantes(d).some(v => permitidos.has(v))) throw new Error('Conversa fora do escopo de leitura autorizado.');
+      if (!cfg.todasConversas && !variantes(d).some(v => permitidos.has(v))) throw new Error('Conversa fora do escopo de leitura autorizado.');
       const registros = await findMessages(`${d}@s.whatsapp.net`);
       const out: MensagemHistoricoExtraida[] = [];
       for (const raw of registros) {

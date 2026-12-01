@@ -31,3 +31,15 @@ test('le so a instancia isolada do profissional e so o contato liberado; outro c
 test('variaveis ausentes = desligado', () => {
   assert.equal(leituraRealParaTurno(lerConfigLeituraReal({}), '5551981680978'), null);
 });
+
+test('modo todas as conversas: sem lista, so turno do profissional, por telefone ou nome (inclui arquivadas), notas simuladas', async () => {
+  const cfg = { ...base, contatosLiberados: [], todasConversas: true };
+  assert.equal(leituraRealParaTurno(cfg, '5551981936133'), null);
+  const chamadas: string[] = [];
+  const fetchImpl = (async (url: string) => { chamadas.push(url); return { ok: true, json: async () => url.includes('findChats') ? [{ remoteJid: '5551777776666@s.whatsapp.net', pushName: 'Maria Arquivada', archive: true }] : { messages: { records: [{ key: { id: 'a', fromMe: true }, message: { conversation: 'oi' }, messageTimestamp: 1764600000 }] } } }; }) as never;
+  const r = leituraRealParaTurno({ ...cfg, fetchImpl }, '555181680978')!;
+  const c = await r.fontes.abrirConversaWpp('maria');
+  assert.equal(c.chatId, '5551777776666@s.whatsapp.net');
+  assert.equal((await r.fontes.extrairHistoricoWpp(c.chatId)).length, 1);
+  assert.ok(chamadas.every(u => u.includes('harness_teste_5551981680978')));
+});

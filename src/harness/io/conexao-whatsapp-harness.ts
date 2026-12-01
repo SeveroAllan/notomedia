@@ -16,6 +16,8 @@ export const nomeInstanciaPareamento = (numero: string) => `harness_teste_${nume
 export function criarConexaoWhatsappHarness(cfg: ConfigEvolutionDocker & {
   telefonePareamento?: string;
   telefonesAutorizados?: readonly string[];
+  /** Telefones que pareiam o próprio WhatsApp (instância isolada derivada do número do remetente). */
+  telefonesPareiamOProprio?: readonly string[];
   capturarQr?: (base64: string) => Promise<string>;
   fetchFn?: typeof fetch;
 } = {}): PortaConexaoHarness {
@@ -32,7 +34,10 @@ export function criarConexaoWhatsappHarness(cfg: ConfigEvolutionDocker & {
     const permitidos = cfg.telefonesAutorizados ?? ['5551993904763'];
     const variantes = (v: string) => { const n = v.replace(/\D/g, ''); return [n, ...(n.length === 13 && n[4] === '9' ? [n.slice(0,4) + n.slice(5)] : [])]; };
     if (!permitidos.some(p => variantes(p).includes(t.replace(/\D/g, '')))) throw new Error('Pareamento restrito ao telefone de homologação.');
-    const numero = cfg.telefonePareamento || '5551993904763';
+    // Usuário que pareia o PRÓPRIO WhatsApp (onboarding): o número pareado é o do remetente, sempre na forma com 9.
+    const d = t.replace(/\D/g, '');
+    const proprio = d.length === 12 ? d.slice(0, 4) + '9' + d.slice(4) : d;
+    const numero = (cfg.telefonesPareiamOProprio ?? []).some(p => variantes(p).includes(d)) ? proprio : (cfg.telefonePareamento || '5551993904763');
     if (!/^55\d{10,11}$/.test(numero)) throw new Error('Telefone de pareamento inválido na configuração.');
     return numero;
   };
