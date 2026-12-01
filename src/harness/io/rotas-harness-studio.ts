@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type http from 'node:http';
 import { fileURLToPath } from 'node:url';
+import { RepositorioPedidosGrafo } from './pedidos-grafo-studio.js';
 import type { BufferBaloesWhatsapp } from './buffer-baloes-whatsapp.js';
 import type { CheckpointerHarness } from './checkpointer-harness.js';
 import {
@@ -67,6 +68,7 @@ let estadoBateria: { rodando: boolean; iniciado_em?: string; finalizado_em?: str
 export function criarManipuladorRotasHarnessStudio(deps: DependenciasRotasHarnessStudio) {
   const htmlPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'studio', 'studio-harness.html');
   const repoGrafo = new RepositorioGrafoStudio();
+  const repoPedidos = new RepositorioPedidosGrafo();
 
   return async function tratarRequisicao(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> {
     const url = new URL(req.url || '/', 'http://127.0.0.1');
@@ -88,6 +90,40 @@ export function criarManipuladorRotasHarnessStudio(deps: DependenciasRotasHarnes
     if (metodo === 'GET' && matchArquivosEtapa) {
       const nodeId = decodeURIComponent(matchArquivosEtapa[1]!);
       responderJson(res, 200, { node_id: nodeId, arquivos: lerArquivosDaEtapa(nodeId) });
+      return true;
+    }
+
+    if (metodo === 'POST' && url.pathname === '/api/harness/graph/posicoes') {
+      const body = await lerBodyJson(req);
+      const bruto = (body['posicoes'] ?? {}) as Record<string, { x?: unknown; y?: unknown }>;
+      const posicoes: Record<string, { x: number; y: number }> = {};
+      for (const [id, v] of Object.entries(bruto)) if (typeof v?.x === 'number' && typeof v?.y === 'number') posicoes[id] = { x: v.x, y: v.y };
+      repoGrafo.salvarPosicoes(posicoes);
+      responderJson(res, 200, { ok: true });
+      return true;
+    }
+
+    if (metodo === 'GET' && url.pathname === '/api/harness/graph/pedidos') {
+      responderJson(res, 200, { ok: true, pedidos: repoPedidos.listar() });
+      return true;
+    }
+
+    const matchPedido = /^\/api\/harness\/graph\/pedidos\/([^/]+)$/.exec(url.pathname);
+    if (metodo === 'GET' && matchPedido) {
+      const achado = repoPedidos.obter(decodeURIComponent(matchPedido[1]!));
+      if (!achado) { responderJson(res, 404, { ok: false, erro: 'Pedido não encontrado.' }); return true; }
+      responderJson(res, 200, { ok: true, ...achado });
+      return true;
+    }
+
+    if (metodo === 'POST' && url.pathname === '/api/harness/graph/pedidos') {
+      const body = await lerBodyJson(req);
+      try {
+        const pedido = repoPedidos.criar({ mudancas: body['mudancas'] });
+        responderJson(res, 200, { ok: true, pedido });
+      } catch (e) {
+        responderJson(res, 400, { ok: false, erro: 'Cada mudança precisa de "por que" e "o que significa" (mín. 3 caracteres) e dados válidos.' });
+      }
       return true;
     }
 

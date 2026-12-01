@@ -122,6 +122,18 @@ export class RepositorioGrafoStudio {
     }
   }
 
+  /** Persiste só posições (x,y) dos nós do código: layout, não estrutura. Sem histórico. */
+  salvarPosicoes(posicoes: Record<string, { x: number; y: number }>): void {
+    const atual = this.carregar();
+    const ids = new Set(NOS_HARNESS.map(n => n.id as string));
+    const nodes = atual.grafo.nodes.map(n => {
+      const p = posicoes[n.id];
+      return p && ids.has(n.id) && Number.isFinite(p.x) && Number.isFinite(p.y) ? { ...n, x: Math.round(p.x), y: Math.round(p.y) } : n;
+    });
+    fs.mkdirSync(path.dirname(this.caminhoArquivo), { recursive: true });
+    fs.writeFileSync(this.caminhoArquivo, JSON.stringify({ grafo: { ...atual.grafo, nodes }, historico: atual.historico }, null, 2), 'utf8');
+  }
+
   salvar(grafoNovo: GrafoCustomizado, motivo: string): {
     grafo: GrafoCustomizado;
     historico: AlteracaoGrafo[];

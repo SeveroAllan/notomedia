@@ -223,6 +223,24 @@
     .node-tag:hover { border-color: var(--edge); }
 
     /* Cores das tags por tipo (borda indicativa, sem pontinhos) */
+    .node-tag.proposto { border-style: dashed !important; border-color: var(--accent) !important; box-shadow: 0 0 0 2px var(--accent-soft); }
+    .node-tag.removido { opacity: .45; border-color: #d0534f !important; text-decoration: line-through; }
+    .node-tag.selecionado { outline: 2px solid var(--accent); }
+    .edge-line.proposto { stroke: var(--accent); stroke-dasharray: 6 4; stroke-width: 1.6px; }
+    .edge-line.removido { stroke: #d0534f; opacity: .55; stroke-dasharray: 2 4; }
+    .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: 380px; max-width: 100vw; background: #14181a; color: #e6ece8; border-left: 1px solid #2b3733; box-shadow: -8px 0 24px rgba(0,0,0,.35); z-index: 60; display: none; flex-direction: column; padding: 16px; gap: 10px; overflow-y: auto; font-size: 12.5px; }
+    .drawer.aberto { display: flex; }
+    .drawer h3 { margin: 0; font-size: 14px; }
+    .drawer .mudanca { background: #1d2326; border: 1px solid #2b3733; border-radius: 8px; padding: 8px 10px; font-family: 'IBM Plex Mono', monospace; font-size: 11.5px; }
+    .drawer label { font-size: 11px; color: #92a099; display: block; margin-bottom: 3px; }
+    .drawer textarea, .drawer input { width: 100%; box-sizing: border-box; background: #0e1112; color: #e6ece8; border: 1px solid #2b3733; border-radius: 6px; padding: 8px; font: inherit; }
+    .drawer textarea { min-height: 70px; resize: vertical; }
+    .drawer .acoes { display: flex; gap: 8px; flex-wrap: wrap; }
+    .drawer button { background: #1d2326; color: #e6ece8; border: 1px solid #2b3733; }
+    .drawer button.primary { background: #1d332c; border-color: #4fb89e; color: #4fb89e; }
+    .drawer button:disabled { opacity: .4; cursor: not-allowed; }
+    .drawer .item { border-top: 1px solid #2b3733; padding-top: 8px; }
+    .drawer .item small { color: #92a099; display: block; margin-top: 2px; }
     .node-tag.k-codigo { --k: var(--k-codigo); }
     .node-tag.k-llm { --k: var(--k-llm); }
     .node-tag.k-humano { --k: var(--k-humano); }
@@ -638,11 +656,13 @@
     <section class="graph-pane">
       <div class="graph-toolbar">
         <div class="controls">
-          <button id="btnAddEtapa">+ Etapa</button>
+          <button id="btnAddEtapa">+ Tag</button>
+          <button id="btnRemoverTag" style="display:none;">Remover tag</button>
           <button id="btnRemoverLinha" style="display:none;">Remover linha</button>
-          <button id="btnAtualizarFluxo">Atualizar Fluxo</button>
+          <button id="btnReligar" style="display:none;">Religar linha</button>
+          <button id="btnAtualizarFluxo">Rascunho / Atualizar</button>
         </div>
-        <span class="graph-hint">Arraste tags · 2x clique renomeia · ponto azul liga linha</span>
+        <span class="graph-hint">Arraste: layout · 2x clique renomeia · ponto liga linha · clique em tag/linha seleciona · toda mudança pede motivo</span>
       </div>
       <div class="graph-stage" id="graphStage">
         <svg class="edges" id="edgesSvg"></svg>
@@ -675,17 +695,10 @@
 
   <div class="hover-popup" id="hoverPopup"></div>
 
-  <div class="modal-backdrop" id="modalMotivo">
-    <div class="modal-box">
-      <h3>Por que você atualizou o fluxo?</h3>
-      <div id="modalResumo" style="font-size:11px; color:var(--muted);"></div>
-      <textarea id="inputMotivo" placeholder="Explique o motivo dessa etapa ou ajuste (ex.: preciso validar áudio antes do Planner)..."></textarea>
-      <div class="modal-actions">
-        <button id="btnCancelarMotivo">Cancelar</button>
-        <button class="primary" id="btnConfirmarMotivo">Salvar e Registrar</button>
-      </div>
-    </div>
-  </div>
+  <aside class="drawer" id="drawer">
+    <h3 id="drawerTitulo"></h3>
+    <div id="drawerCorpo"></div>
+  </aside>
 
   <script>
     let threadAtual = 'studio-demo-1';
@@ -701,17 +714,122 @@
     let mousePos = null;
     let arrastandoNo = null;
 
+    let rascunho = [];      // mudanças com motivo, em ordem
+    let pilhaSnap = [];     // snapshots do grafo para desfazer
+    let noSelecionadoId = null;
+    let modoReligar = null; // { edgeId, lado }
+    let temporizadorPos = null;
+
     function marcarSujo(sim) {
       grafoSujo = sim;
       const btn = document.getElementById('btnAtualizarFluxo');
-      btn.className = sim ? 'dirty' : '';
-      btn.textContent = sim ? 'Atualizar Fluxo *' : 'Atualizar Fluxo';
+      btn.className = rascunho.length ? 'dirty' : '';
+      btn.textContent = rascunho.length ? `Rascunho (${rascunho.length}) / Atualizar` : 'Rascunho / Atualizar';
+    }
+
+    function salvarPosicoesDebounced() {
+      clearTimeout(temporizadorPos);
+      temporizadorPos = setTimeout(() => {
+        const posicoes = {};
+        for (const n of grafo.nodes) if (!n.proposto) posicoes[n.id] = { x: n.x, y: n.y };
+        fetch('/api/harness/graph/posicoes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ posicoes }) }).catch(() => {});
+      }, 600);
+    }
+
+    function esc(t) { return String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+
+    /** Abre a gaveta para uma mudança. Só entra no rascunho com "por que" e "o que significa". */
+    function pedirMotivo(descricao, montarMudanca, aplicar, extras) {
+      const d = document.getElementById('drawer');
+      document.getElementById('drawerTitulo').textContent = 'Nova mudança';
+      document.getElementById('drawerCorpo').innerHTML = `
+        <div class="mudanca" style="white-space:pre-line">${esc(descricao)}</div>
+        <div style="margin-top:10px"><label>Por que? (obrigatório)</label><textarea id="drwPorque"></textarea></div>
+        <div style="margin-top:10px"><label>O que isso significa para o harness? (obrigatório)</label><textarea id="drwSignifica"></textarea></div>
+        <div class="acoes" style="margin-top:10px"><button id="drwCancelar">Cancelar</button><button class="primary" id="drwOk" disabled>Adicionar ao rascunho</button></div>`;
+      d.classList.add('aberto');
+      const a = document.getElementById('drwPorque'), b = document.getElementById('drwSignifica'), ok = document.getElementById('drwOk');
+      const valida = () => { ok.disabled = a.value.trim().length < 3 || b.value.trim().length < 3; };
+      a.addEventListener('input', valida); b.addEventListener('input', valida);
+      a.focus();
+      document.getElementById('drwCancelar').onclick = () => { d.classList.remove('aberto'); renderizarGrafo(); };
+      ok.onclick = () => {
+        pilhaSnap.push(JSON.stringify(grafo));
+        aplicar();
+        const base = { porque: a.value.trim(), significa: b.value.trim(), em: new Date().toISOString() };
+        rascunho.push({ ...montarMudanca(), ...base });
+        for (const ex of (extras ? extras() : [])) rascunho.push({ ...ex, ...base });
+        marcarSujo(true);
+        edgeSelecionadaId = null; noSelecionadoId = null; atualizarBotoesSelecao();
+        renderizarGrafo();
+        abrirRascunho();
+      };
+    }
+
+    function descreverMud(m) {
+      switch (m.tipo) {
+        case 'tag_adicionada': return `Adicionar tag "${m.label}"`;
+        case 'tag_removida': return `Remover tag "${m.label}" e suas linhas`;
+        case 'tag_renomeada': return `Renomear tag: "${m.de}" → "${m.para}"`;
+        case 'linha_adicionada': return `Adicionar linha ${m.source} → ${m.target}`;
+        case 'linha_removida': return `Remover linha ${m.source} → ${m.target}`;
+        case 'linha_movida': return `Mover linha ${m.de.source} → ${m.de.target}  para  ${m.para.source} → ${m.para.target}`;
+      }
+      return m.tipo;
+    }
+
+    async function abrirRascunho() {
+      const d = document.getElementById('drawer');
+      document.getElementById('drawerTitulo').textContent = 'Rascunho de mudanças';
+      const itens = rascunho.map((m, i) => `<div class="item"><b>${i + 1}.</b> ${esc(descreverMud(m))}<small>Por que: ${esc(m.porque)}</small><small>Significa: ${esc(m.significa)}</small></div>`).join('');
+      document.getElementById('drawerCorpo').innerHTML = `
+        <div style="color:#92a099">O rascunho não muda o harness. "Criar pedido" grava um pedido (md + json) para virar código na branch feat/noto-harness-studio-standalone, nunca na main.</div>
+        ${itens || '<div class="item" style="color:#92a099">Sem mudanças no rascunho.</div>'}
+        <div class="acoes" style="margin-top:8px">
+          <button id="drwDesfazer" ${rascunho.length ? '' : 'disabled'}>Desfazer última</button>
+          <button id="drwDescartar" ${rascunho.length ? '' : 'disabled'}>Descartar tudo</button>
+          <button class="primary" id="drwCriar" ${rascunho.length ? '' : 'disabled'}>Criar pedido</button>
+          <button id="drwFechar">Fechar</button>
+        </div>
+        <div id="drwMsg" style="color:#4fb89e"></div>
+        <h3 style="margin-top:14px">Pedidos</h3><div id="drwPedidos" style="color:#92a099">carregando...</div>`;
+      d.classList.add('aberto');
+      document.getElementById('drwFechar').onclick = () => d.classList.remove('aberto');
+      document.getElementById('drwDesfazer').onclick = () => {
+        if (!rascunho.length || !pilhaSnap.length) return;
+        grafo = JSON.parse(pilhaSnap.pop()); rascunho.pop();
+        marcarSujo(rascunho.length > 0); renderizarGrafo(); abrirRascunho();
+      };
+      document.getElementById('drwDescartar').onclick = async () => {
+        if (!confirm('Descartar todo o rascunho?')) return;
+        rascunho = []; pilhaSnap = []; await carregarGrafo(); abrirRascunho();
+      };
+      document.getElementById('drwCriar').onclick = async () => {
+        const resp = await fetch('/api/harness/graph/pedidos', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mudancas: rascunho }) }).then(x => x.json());
+        if (!resp.ok) { document.getElementById('drwMsg').style.color = '#e08a86'; document.getElementById('drwMsg').textContent = resp.erro || 'Falhou.'; return; }
+        rascunho = []; pilhaSnap = [];
+        await carregarGrafo(); await abrirRascunho();
+        document.getElementById('drwMsg').textContent = `Pedido ${resp.pedido.id} criado (${resp.pedido.mudancas.length} mudanças)` + (resp.pedido.avisos.length ? `. Avisos: ${resp.pedido.avisos.join(' ')}` : '.');
+      };
+      try {
+        const r = await fetch('/api/harness/graph/pedidos').then(x => x.json());
+        const el = document.getElementById('drwPedidos');
+        if (el) el.innerHTML = (r.pedidos || []).map(p => `<div class="item">${esc(p.id)} · ${p.n_mudancas} mudança(s) · <b>${esc(p.status)}</b>${p.aplicado_em ? ' em ' + esc(p.aplicado_em) : ''}</div>`).join('') || 'Nenhum pedido ainda.';
+      } catch (e) { /* lista é informativa */ }
+    }
+
+    function atualizarBotoesSelecao() {
+      const temEdge = !!edgeSelecionadaId && !!grafo.edges.find(e => e.id === edgeSelecionadaId && !e.removido);
+      document.getElementById('btnRemoverLinha').style.display = temEdge ? 'inline-block' : 'none';
+      document.getElementById('btnReligar').style.display = temEdge ? 'inline-block' : 'none';
+      document.getElementById('btnRemoverTag').style.display = noSelecionadoId ? 'inline-block' : 'none';
     }
 
     async function carregarGrafo() {
       const data = await fetch('/api/harness/graph').then(x => x.json());
       grafo = data.grafo || { nodes: [], edges: [] };
       historicoGrafo = data.historico || [];
+      rascunho = []; pilhaSnap = [];
       marcarSujo(false);
       renderizarGrafo();
     }
@@ -807,7 +925,7 @@
           const midY = (ca.bottom + cb.top) / 2;
           d = `M ${ca.x} ${ca.bottom} C ${ca.x} ${midY}, ${cb.x} ${midY}, ${cb.x} ${cb.top}`;
         }
-        const cls = ['edge-line', edge.tipo === 'retry' ? 'retry' : '', edgeSelecionadaId === edge.id ? 'selected' : '']
+        const cls = ['edge-line', edge.tipo === 'retry' ? 'retry' : '', edge.proposto ? 'proposto' : '', edge.removido ? 'removido' : '', edgeSelecionadaId === edge.id ? 'selected' : '']
           .filter(Boolean)
           .join(' ');
         html += `<path class="edge-hit" data-edge-id="${edge.id}" d="${d}" />`;
@@ -827,7 +945,8 @@
         el.addEventListener('click', ev => {
           ev.stopPropagation();
           edgeSelecionadaId = el.getAttribute('data-edge-id');
-          document.getElementById('btnRemoverLinha').style.display = edgeSelecionadaId ? 'inline-block' : 'none';
+          noSelecionadoId = null;
+          atualizarBotoesSelecao();
           renderizarEdges();
         });
       });
@@ -852,7 +971,7 @@
         const status = rt?.status || 'idle';
         const div = document.createElement('div');
         const tipoKind = classificarTipoNo(no.id, no.label);
-        div.className = `node-tag ${tipoKind} ${status} ${no.custom ? 'custom' : ''}`;
+        div.className = `node-tag ${tipoKind} ${status} ${no.custom ? 'custom' : ''} ${no.proposto ? 'proposto' : ''} ${no.removido ? 'removido' : ''} ${noSelecionadoId === no.id ? 'selecionado' : ''}`;
         div.style.left = no.x + 'px';
         div.style.top = no.y + 'px';
         div.dataset.nodeId = no.id;
@@ -863,6 +982,28 @@
         div.querySelector('.node-name').textContent = no.label;
 
         div.addEventListener('mousedown', e => {
+          if (modoReligar) {
+            e.stopPropagation();
+            const ed = grafo.edges.find(x => x.id === modoReligar.edgeId);
+            const lado = modoReligar.lado;
+            modoReligar = null;
+            document.getElementById('btnReligar').textContent = 'Religar linha';
+            if (ed && !no.removido && no.id !== (lado === 'target' ? ed.source : ed.target)) {
+              const para = lado === 'target' ? { source: ed.source, target: no.id } : { source: no.id, target: ed.target };
+              if (!grafo.edges.some(x => !x.removido && x.source === para.source && x.target === para.target)) {
+                const de = { source: ed.source, target: ed.target };
+                pedirMotivo(`Mover linha ${de.source} → ${de.target}  para  ${para.source} → ${para.target}`,
+                  () => ({ tipo: 'linha_movida', de, para }),
+                  () => {
+                    if (ed.proposto) { grafo.edges = grafo.edges.filter(x => x.id !== ed.id); } else { ed.removido = true; }
+                    grafo.edges.push({ id: `p-${para.source}-${para.target}-${Date.now()}`, source: para.source, target: para.target, tipo: 'normal', proposto: true });
+                  });
+              }
+            }
+            return;
+          }
+          noSelecionadoId = no.id; edgeSelecionadaId = null; atualizarBotoesSelecao();
+          stage.querySelectorAll('.node-tag').forEach(el => el.classList.toggle('selecionado', el.dataset.nodeId === no.id));
           if (e.target.classList.contains('port-out')) {
             e.stopPropagation();
             conectandoDeId = no.id;
@@ -882,9 +1023,8 @@
           e.stopPropagation();
           const novoNome = prompt('Novo nome para a tag:', no.label);
           if (novoNome && novoNome.trim() && novoNome.trim() !== no.label) {
-            no.label = novoNome.trim();
-            marcarSujo(true);
-            renderizarGrafo();
+            const de = no.label, para = novoNome.trim();
+            pedirMotivo(`Renomear tag ${no.id}: "${de}" → "${para}"`, () => ({ tipo: 'tag_renomeada', id: no.id, de, para }), () => { no.label = para; no.proposto = no.proposto || false; });
           }
         });
 
@@ -981,7 +1121,6 @@
           el.style.top = arrastandoNo.no.y + 'px';
         }
         renderizarEdges();
-        marcarSujo(true);
       } else if (conectandoDeId) {
         mousePos = { x: e.clientX - rect.left, y: e.clientY - rect.top };
         renderizarEdges();
@@ -989,22 +1128,19 @@
     });
 
     window.addEventListener('mouseup', e => {
-      if (arrastandoNo) arrastandoNo = null;
+      if (arrastandoNo) { arrastandoNo = null; salvarPosicoesDebounced(); }
       if (conectandoDeId) {
         const alvoEl = e.target.closest?.('.node-tag');
         const alvoId = alvoEl?.dataset?.nodeId;
         if (alvoId && alvoId !== conectandoDeId) {
-          const existe = grafo.edges.some(x => x.source === conectandoDeId && x.target === alvoId);
+          const src = conectandoDeId;
+          const existe = grafo.edges.some(x => !x.removido && x.source === src && x.target === alvoId);
           if (!existe) {
-            const idxSource = grafo.nodes.findIndex(n => n.id === conectandoDeId);
+            const idxSource = grafo.nodes.findIndex(n => n.id === src);
             const idxTarget = grafo.nodes.findIndex(n => n.id === alvoId);
-            grafo.edges.push({
-              id: `e-${conectandoDeId}-${alvoId}-${Date.now()}`,
-              source: conectandoDeId,
-              target: alvoId,
-              tipo: idxTarget >= 0 && idxSource > idxTarget ? 'retry' : 'normal'
+            pedirMotivo(`Adicionar linha ${src} → ${alvoId}`, () => ({ tipo: 'linha_adicionada', source: src, target: alvoId }), () => {
+              grafo.edges.push({ id: `p-${src}-${alvoId}-${Date.now()}`, source: src, target: alvoId, proposto: true, tipo: idxTarget >= 0 && idxSource > idxTarget ? 'retry' : 'normal' });
             });
-            marcarSujo(true);
           }
         }
         conectandoDeId = null;
@@ -1015,65 +1151,81 @@
 
     stageEl.addEventListener('click', () => {
       edgeSelecionadaId = null;
-      document.getElementById('btnRemoverLinha').style.display = 'none';
+      modoReligar = null;
+      document.getElementById('btnReligar').textContent = 'Religar linha';
+      atualizarBotoesSelecao();
       renderizarEdges();
     });
 
     function removerLinhaSelecionada() {
-      if (!edgeSelecionadaId) return;
-      grafo.edges = grafo.edges.filter(e => e.id !== edgeSelecionadaId);
-      edgeSelecionadaId = null;
-      document.getElementById('btnRemoverLinha').style.display = 'none';
-      marcarSujo(true);
-      renderizarEdges();
+      const ed = grafo.edges.find(e => e.id === edgeSelecionadaId && !e.removido);
+      if (!ed) return;
+      pedirMotivo(`Remover linha ${ed.source} → ${ed.target}`, () => ({ tipo: 'linha_removida', source: ed.source, target: ed.target }), () => {
+        if (ed.proposto) grafo.edges = grafo.edges.filter(x => x.id !== ed.id); else ed.removido = true;
+      });
+    }
+
+    function removerTagSelecionada() {
+      const no = grafo.nodes.find(n => n.id === noSelecionadoId && !n.removido);
+      if (!no) return;
+      pedirMotivo(`Remover tag "${no.label}" (${no.id}) e as linhas ligadas a ela`, () => ({ tipo: 'tag_removida', id: no.id, label: no.label }), () => {
+        if (no.proposto) {
+          grafo.nodes = grafo.nodes.filter(n => n.id !== no.id);
+          grafo.edges = grafo.edges.filter(e => e.source !== no.id && e.target !== no.id);
+        } else {
+          no.removido = true;
+          for (const e of grafo.edges) if (e.source === no.id || e.target === no.id) { if (e.proposto) e.removido = true; else e.removido = true; }
+        }
+      });
     }
 
     document.getElementById('btnRemoverLinha').addEventListener('click', removerLinhaSelecionada);
+    document.getElementById('btnRemoverTag').addEventListener('click', removerTagSelecionada);
+    document.getElementById('btnReligar').addEventListener('click', ev => {
+      ev.stopPropagation();
+      if (!edgeSelecionadaId) return;
+      modoReligar = { edgeId: edgeSelecionadaId, lado: ev.altKey ? 'source' : 'target' };
+      document.getElementById('btnReligar').textContent = modoReligar.lado === 'target' ? 'Clique na nova tag de destino…' : 'Clique na nova tag de origem…';
+    });
     window.addEventListener('keydown', e => {
-      if ((e.key === 'Delete' || e.key === 'Backspace') && edgeSelecionadaId && document.activeElement === document.body) {
-        removerLinhaSelecionada();
+      if ((e.key === 'Delete' || e.key === 'Backspace') && document.activeElement === document.body) {
+        if (edgeSelecionadaId) removerLinhaSelecionada(); else if (noSelecionadoId) removerTagSelecionada();
       }
     });
+    window.addEventListener('beforeunload', e => { if (rascunho.length) { e.preventDefault(); e.returnValue = ''; } });
 
     document.getElementById('btnAddEtapa').addEventListener('click', () => {
-      const nome = prompt('Nome da nova etapa (ex.: triagem_audio, regras_clinica):');
-      if (!nome || !nome.trim()) return;
-      const id = 'etapa-' + nome.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-') + '-' + (Date.now() % 1000);
-      grafo.nodes.push({ id, label: nome.trim(), x: 250, y: 120, custom: true });
-      marcarSujo(true);
-      renderizarGrafo();
+      const d = document.getElementById('drawer');
+      document.getElementById('drawerTitulo').textContent = 'Nova tag';
+      const existentes = grafo.nodes.filter(n => !n.removido);
+      const opcoes = '<option value="">(nenhuma)</option>' + existentes.map(n => `<option value="${esc(n.id)}">${esc(n.label)} (${esc(n.id)})</option>`).join('');
+      document.getElementById('drawerCorpo').innerHTML = `
+        <div style="color:#92a099">Tags existentes: ${existentes.map(n => esc(n.id)).join(', ')}</div>
+        <label style="margin-top:8px">Nome da nova tag</label><input id="drwNome" placeholder="ex.: triagem_audio" />
+        <label style="margin-top:8px">Recebe de (tag existente, opcional)</label><select id="drwDe" style="width:100%">${opcoes}</select>
+        <label style="margin-top:8px">Envia para (tag existente, opcional)</label><select id="drwPara" style="width:100%">${opcoes}</select>
+        <div class="acoes" style="margin-top:10px"><button id="drwNomeCancelar">Cancelar</button><button class="primary" id="drwNomeOk">Continuar</button></div>`;
+      d.classList.add('aberto');
+      document.getElementById('drwNome').focus();
+      document.getElementById('drwNomeCancelar').onclick = () => d.classList.remove('aberto');
+      document.getElementById('drwNomeOk').onclick = () => {
+        const nome = document.getElementById('drwNome').value.trim();
+        if (!nome) return;
+        const de = document.getElementById('drwDe').value, para = document.getElementById('drwPara').value;
+        let id = nome.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'tag_' + (Date.now() % 1000);
+        if (grafo.nodes.some(n => n.id === id)) id += '_' + (Date.now() % 1000);
+        const linhas = [];
+        if (de) linhas.push({ source: de, target: id });
+        if (para) linhas.push({ source: id, target: para });
+        const desc = `Adicionar tag "${nome}" (${id})` + linhas.map(l => `\n+ linha ${l.source} → ${l.target}`).join('');
+        pedirMotivo(desc, () => ({ tipo: 'tag_adicionada', id, label: nome }), () => {
+          grafo.nodes.push({ id, label: nome, x: 250, y: 120, custom: true, proposto: true });
+          for (const l of linhas) grafo.edges.push({ id: `p-${l.source}-${l.target}-${Date.now()}`, source: l.source, target: l.target, tipo: 'normal', proposto: true });
+        }, () => linhas.map(l => ({ tipo: 'linha_adicionada', source: l.source, target: l.target })));
+      };
     });
 
-    document.getElementById('btnAtualizarFluxo').addEventListener('click', () => {
-      document.getElementById('inputMotivo').value = '';
-      document.getElementById('modalResumo').textContent =
-        `${grafo.nodes.length} etapas · ${grafo.edges.length} conexões. Conte ao Noto o porquê dessa atualização:`;
-      document.getElementById('modalMotivo').style.display = 'flex';
-      document.getElementById('inputMotivo').focus();
-    });
-
-    document.getElementById('btnCancelarMotivo').addEventListener('click', () => {
-      document.getElementById('modalMotivo').style.display = 'none';
-    });
-
-    document.getElementById('btnConfirmarMotivo').addEventListener('click', async () => {
-      const motivo = document.getElementById('inputMotivo').value.trim();
-      if (!motivo) {
-        alert('Por favor, informe o porquê dessa mudança antes de salvar.');
-        return;
-      }
-      const resp = await fetch('/api/harness/graph/salvar', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ grafo, motivo })
-      }).then(x => x.json());
-      if (resp.ok) {
-        historicoGrafo = resp.historico || [];
-        marcarSujo(false);
-        document.getElementById('modalMotivo').style.display = 'none';
-        renderizarEtapasAtual();
-      }
-    });
+    document.getElementById('btnAtualizarFluxo').addEventListener('click', abrirRascunho);
 
     let ultimasEtapas = [];
     let ultimosInterrupts = [];
