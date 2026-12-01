@@ -16,13 +16,20 @@ it('entrega ao planner o escopo real das fontes, incluindo o que não existe', (
     estadoTrabalho: { em_andamento: [], concluido_aguardando_resposta: [], finalizado: [] }
   });
   const entrada = JSON.parse(prompt) as {
-    capacidades_runtime: { tools_executaveis: Array<{ nome: string; nao_cobre: string }>; limite: string };
+    capacidades_runtime: {
+      fontes_dominio: { modo: string; real_disponivel: boolean };
+      tools_executaveis: Array<{ nome: string; fonte: string; oferecer_ao_usuario: boolean; nao_cobre: string }>;
+      limite: string;
+    };
     skills_disponiveis: Array<{ id: string; descricao: string }>;
   };
 
   const notas = entrada.capacidades_runtime.tools_executaveis.find(t => t.nome === 'consultar_notas_paciente');
+  assert.equal(entrada.capacidades_runtime.fontes_dominio.real_disponivel, false);
+  assert.equal(notas?.fonte, 'simulada');
+  assert.equal(notas?.oferecer_ao_usuario, false);
   assert.ok(notas?.nao_cobre.includes('por dia/período'));
   assert.ok(notas?.nao_cobre.includes('descobrir pacientes'));
-  assert.ok(entrada.capacidades_runtime.limite.includes('Não existe ferramenta para listar ou contar notas por dia/período'));
-  assert.ok(entrada.skills_disponiveis[0]?.descricao.includes('Não lista pacientes nem notas por período'));
+  assert.ok(entrada.capacidades_runtime.limite.includes('Não existe fonte real de conversas ou notas'));
+  assert.ok(entrada.skills_disponiveis[0]?.descricao.includes('Não é fonte real'));
 });

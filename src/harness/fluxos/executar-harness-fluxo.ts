@@ -2,7 +2,7 @@ import { planejarContinuidade } from '../io/planejar-continuidade.js';
 import { ContinuidadeTextChat } from '../io/continuidade-text-chat.js';
 import { enviarBaloesWhatsapp } from '../io/enviar-baloes-whatsapp.js';
 import type { PortaConexaoHarness, ResultadoConexaoHarness } from '../io/conexao-whatsapp-harness.js';
-import { ESCOPO_TOOLS_EXECUTAVEIS_HARNESS, LIMITE_RUNTIME, TOOLS_EXECUTAVEIS_HARNESS } from '../regras/capacidades-runtime.js';
+import { ESCOPO_TOOLS_EXECUTAVEIS_HARNESS, FONTES_DOMINIO_HARNESS, LIMITE_RUNTIME, TOOLS_EXECUTAVEIS_HARNESS } from '../regras/capacidades-runtime.js';
 import { validarAncorasNaFonte } from '../regras/validar-ancoras-na-fonte.js';
 /**
  * Orquestrador principal do Harness: conecta Buffer → Guardrails → Planner
@@ -198,8 +198,15 @@ export async function executarHarnessFluxo(
   const estadoTrabalho = checkpointer.obterEstadoTrabalho(threadId);
   checkpointer.registrarMensagemMemoria(threadId, 'contratante', turno.texto_consolidado);
   checkpointer.consumirMensagensEmBuffer(threadId, turno.mensagens_acumuladas.map(m => m.message_id));
-  const contextoConta = montarContextoContaParaTextChat(contextoUsuario);
-  const capacidadesTextChat = { tools_executaveis: ESCOPO_TOOLS_EXECUTAVEIS_HARNESS, limite: LIMITE_RUNTIME };
+  const contextoContaBase = montarContextoContaParaTextChat(contextoUsuario);
+  const contextoConta = {
+    ...contextoContaBase,
+    onboarding_5_passos: {
+      ...contextoContaBase.onboarding_5_passos,
+      whatsapp_conectado: estadoConta.whatsapp_web_conectado
+    }
+  };
+  const capacidadesTextChat = { fontes_dominio: FONTES_DOMINIO_HARNESS, tools_executaveis: ESCOPO_TOOLS_EXECUTAVEIS_HARNESS, limite: LIMITE_RUNTIME };
   const pendenciasSemSatisfacao = pendenciasSemSatisfacaoHa({ trabalho: checkpointer.obterTrabalhoAberto(threadId), memoria: memoriaRecente, agora: new Date() });
   const montarPromptPlanner = (baloesFaltantes: string[]) =>
     montarPromptPlannerJson({ turno, estadoConta, contextoUsuario, memoriaRecente, estadoTrabalho, baloesFaltantes, portasOnboarding: { conexao: !!deps.conexaoHarness, conta: !!deps.contaHarness, aguardando_confirmacao_conta: checkpointer.aguardandoConfirmacaoConta(threadId) } });
@@ -346,6 +353,7 @@ export async function executarHarnessFluxo(
           atribuicoes_imediatas: abertura ? atribuicoesImediatas : [],
           memoria_recente: checkpointer.obterOuCriar(threadId).memoria_recente,
           contexto_conta: contextoConta,
+          estado_conta: estadoConta,
           capacidades_runtime: capacidadesTextChat,
           aguardando_confirmacao_hitl: planner.exige_confirmacao_humana,
           idempotency_key: `${baseIdempotency}:${abertura ? 'abertura' : validos.map(x => x.subtarefaId).join('+') || 'cancelamento'}`
@@ -641,6 +649,7 @@ export async function executarHarnessFluxo(
       skill_onboarding: skillOnboardingSeNecessaria({ classificacao: planner.classificacao_assunto, conta: contextoConta, skillMd: prompts.skillOnboardingMd }),
       memoria_recente: checkpointer.obterOuCriar(threadId).memoria_recente,
       contexto_conta: contextoConta,
+      estado_conta: estadoConta,
       capacidades_runtime: capacidadesTextChat,
       classificacao_assunto: planner.classificacao_assunto,
       modo_execucao: planner.modo_execucao,
