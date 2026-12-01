@@ -76,6 +76,8 @@ import {
   type PortaFontesDominioHarness
 } from '../io/repositorio-historico-wpp.js';
 import { montarChecklistCadastro } from '../regras/assuntos-abertos.js';
+import { executarEnvioLinkOnboarding } from './envio-link-onboarding.js';
+import type { PortaLinksOnboarding } from '../io/porta-links-onboarding.js';
 
 export interface DependenciasExecutarHarness {
   readonly modelo: PortaModeloJson;
@@ -86,6 +88,8 @@ export interface DependenciasExecutarHarness {
   readonly cacheWpp?: RepositorioHistoricoWppCache;
   readonly conexaoHarness?: PortaConexaoHarness;
   readonly contaHarness?: PortaContaHarness;
+  /** Envio de links seguros do onboarding (cofre). Sem adaptador real ligado: indisponível. */
+  readonly linksOnboarding?: PortaLinksOnboarding;
   readonly opcoesGuardrails?: OpcoesGuardrailEntrada;
   readonly whatsappWebConectadoPadrao?: boolean;
   readonly modeloPlannerExecutor?: string;
@@ -401,6 +405,10 @@ export async function executarHarnessFluxo(
   });
 
   checkpointer.aplicarOperacoesAssuntos(threadId, planner.operacoes_assuntos ?? []);
+  const linkOnboarding = await executarEnvioLinkOnboarding({
+    porta: deps.linksOnboarding, tipo: interpretacao.envio_link, nomeAgenda: interpretacao.nome_agenda,
+    medicoNome: interpretacao.medico_alvo, contaContratanteExiste
+  });
   const resultadoConta = await resolverContaContratante({ deps, threadId, turno, classificacao: planner.classificacao_assunto, interpretacao });
 
   if (!capacidadesTextChat.fontes_dominio.real_disponivel && planner.classificacao_assunto === 'fiscal_operacional' && planner.subtarefas.length === 0) {
@@ -879,6 +887,7 @@ export async function executarHarnessFluxo(
       pendencias_sem_satisfacao: pendenciasSemSatisfacao,
       interpretacao_turno: interpretacao,
       conta_contratante: resultadoConta,
+      link_onboarding: linkOnboarding,
       conexao_whatsapp: conexaoWhatsapp ? { ...conexaoWhatsapp, codigo: undefined, printBase64: undefined } : null,
       skill_onboarding: skillOnboardingSeNecessaria({ classificacao: planner.classificacao_assunto, conta: contextoConta, skillMd: prompts.skillOnboardingMd }),
       contexto_comum: montarContextoComumAtual(conexaoWhatsapp),

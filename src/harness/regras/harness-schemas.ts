@@ -98,6 +98,9 @@ export const InterpretacaoTurnoSchema = z.object({
   conexao_origem: z.enum(['nenhuma', 'pedido_explicito', 'aceite_de_oferta']).default('nenhuma'),
   /** Id de uma oferta aberta em contexto_comum.dinamico.ofertas_pendentes que o aceite autoriza. */
   oferta_ref_id: z.string().nullable().default(null),
+  /** Link seguro de onboarding que o sistema deve enviar agora (o sistema envia em mensagem própria; a URL não passa pelo modelo). */
+  envio_link: z.enum(['nenhum', 'agenda', 'certificado', 'cadastro_profissionais']).default('nenhum'),
+  nome_agenda: z.string().nullable().default(null),
   resposta_pendente: z.string().nullable().default(null),
   trabalhos_cancelados_ids: z.array(z.string()).default([])
 });

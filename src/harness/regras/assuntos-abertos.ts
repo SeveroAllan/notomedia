@@ -5,6 +5,7 @@
  */
 import { z } from 'zod';
 import { statusDadosFiscais, type ContextoUsuario } from './contexto-usuario.js';
+import { decidirEtapasOnboarding } from './etapas-onboarding.js';
 
 export const TIPOS_ASSUNTO = ['onboarding', 'pedido_usuario', 'outro'] as const;
 export const ESTADOS_ASSUNTO = ['aberto', 'pausado', 'concluido'] as const;
@@ -104,6 +105,10 @@ export function montarChecklistCadastro(c: ContextoUsuario, contaContratanteExis
     passos_faltantes: passos.filter(k => !c.onboarding[k]).map(k => ROTULOS_ONBOARDING[k]),
     dados_fiscais_coletados: fiscais.coletados,
     dados_fiscais_faltantes: fiscais.faltantes,
+    ...decidirEtapasOnboarding({
+      agendaConectada: 'desconhecido',
+      profissionais: c.medicos_da_conta.map(m => ({ nome: m.nome, certificadoValido: m.certificado_valido, dadosFiscaisConfirmados: c.perfil_fiscal?.confirmado_pelo_medico ?? false }))
+    }),
     liberado_para_emitir: c.liberado_para_emitir
   };
 }
