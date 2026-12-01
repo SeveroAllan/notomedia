@@ -74,6 +74,10 @@ export async function iniciarServidorHarnessStudio(porta = Number(process.env['H
     .map(s => s.trim())
     .filter(Boolean);
 
+  // Porta de saída: GPT-OSS 20b (Cloudflare, raciocínio médio) quando CLOUDFLARE_* estiver no ambiente (vindo do cofre);
+  // sem credencial, cai no modelo do text_chat (comportamento anterior). HARNESS_MODELO_PORTA_SAIDA força outro valor.
+  const modeloPortaSaidaConfigurado = process.env['HARNESS_MODELO_PORTA_SAIDA']?.trim()
+    || (process.env['CLOUDFLARE_ACCOUNT_ID'] && process.env['CLOUDFLARE_API_TOKEN'] ? '@cf/openai/gpt-oss-20b' : '');
   const depsFluxo = {
     modelo,
     fontes,
@@ -86,7 +90,7 @@ export async function iniciarServidorHarnessStudio(porta = Number(process.env['H
     modeloValidador: process.env['HARNESS_MODELO_VALIDADOR']?.trim() || MODELO_VALIDADOR_PADRAO,
     modeloTextChat: MODELO_TEXT_CHAT_PADRAO,
     // Padrão inalterado (mesmo modelo do text_chat). HARNESS_MODELO_PORTA_SAIDA só para teste explícito.
-    ...(process.env['HARNESS_MODELO_PORTA_SAIDA']?.trim() ? { modeloPortaSaida: String(process.env['HARNESS_MODELO_PORTA_SAIDA']).trim() } : {})
+    ...(modeloPortaSaidaConfigurado ? { modeloPortaSaida: modeloPortaSaidaConfigurado } : {})
   };
 
   const classificarEspera = criarClassificadorEspera(modelo);

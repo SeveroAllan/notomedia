@@ -508,6 +508,186 @@ describe('executar-harness-fluxo', () => {
     assert.equal(checkpointer.obterOuCriar('th-par').nos.find(n => n.id === 'end')?.status, 'done');
   });
 
+  it('text_chat declara nada novo a dizer na continuidade: não envia, não cria pendência, registra o silêncio', async () => {
+    const mensagensEnviadas: string[] = [];
+    const ordem: string[] = [];
+    const checkpointer = new CheckpointerHarness();
+    const modeloParalelo: PortaModeloJson = {
+      async gerarJson(req) {
+        if (req.systemPrompt === 'planner md' && req.userPrompt.includes('"fase":"planejar_continuidade"')) { throw new Error('planner não deve ser chamado na continuidade');
+          const entrada = JSON.parse(req.userPrompt);
+          return { tokensEntrada: 10, tokensSaida: 10, dados: req.schema.parse({ falar: true,
+            orientacao_text_chat: 'Comunique o resultado validado sem repetir a abertura.', fatos_autorizados: [],
+            resultados_utilizados_ids: entrada.resultados.map((r: {subtarefa_id:string}) => r.subtarefa_id), motivo_silencio: null }) };
+        }
+        if (req.systemPrompt === 'planner md') {
+          await new Promise(r => setTimeout(r, 40));
+          ordem.push('planner-pronto');
+          return {
+            tokensEntrada: 80,
+            tokensSaida: 60,
+            dados: req.schema.parse({
+              interpretacao: { reacao: 'olhos' },
+              analise_pedido: 'Saudação junto com consulta da Ana Paula.',
+              classificacao_assunto: 'fiscal_operacional',
+              modo_execucao: 'executar_subtarefas',
+              estrategia: 'Responder saudação imediatamente e acionar subagente para Ana Paula.',
+              exige_confirmacao_humana: false,
+              atribuicoes: [
+                {
+                  id: 'atr-1',
+                  mensagens_referentes: ['Oi', 'Boa tarde'],
+                  tipo: 'saudacao_ou_relacionamento',
+                  destino: 'text_chat_imediato',
+                  orientacao_natural: 'Cumprimentar e avisar que já está verificando a nota da Ana.',
+                  subtarefa_id: null
+                },
+                {
+                  id: 'atr-2',
+                  mensagens_referentes: ['Vê a nota da Ana'],
+                  tipo: 'demanda_servico_com_acao',
+                  destino: 'subagente',
+                  orientacao_natural: 'Auditar conversa da Ana.',
+                  subtarefa_id: 'sub-1'
+                }
+              ],
+              subtarefas: [
+                {
+                  id: 'sub-1',
+                  titulo: 'Auditar Ana',
+                  papel: 'Auditor WhatsApp NF',
+                  objetivo: 'Checar pedido da Ana',
+                  permissoes: ['ler'],
+                  tools_solicitadas: ['abrir_conversa_wpp', 'extrair_historico_wpp'],
+                  resultado_esperado: 'Pedido encontrado',
+                  rubrica: [
+                    {
+                      id: 'R1',
+                      criterio: 'Confirmar pedido na conversa',
+                      obrigatorio: true,
+                      evidencia_exigida: 'ancora_whatsapp',
+                      como_verificar: 'Checar histórico'
+                    }
+                  ],
+                  max_tentativas: 2
+                }
+              ]
+            })
+          };
+        }
+        if (req.systemPrompt === 'validador md') {
+          return {
+            tokensEntrada: 50,
+            tokensSaida: 40,
+            dados: req.schema.parse({
+              subtarefa_id: 'sub-1',
+              confianca: 'alta',
+              avaliacao_rubrica: [{ rubric_id: 'R1', passou: true, valido_na_fonte: true, motivo: 'OK' }],
+              itens_aprovados_ids: ['ana-1'],
+              rubrics_aprovadas_ids: ['R1'],
+              lacunas: [],
+              instrucao_follow_up: null
+            })
+          };
+        }
+        if (req.systemPrompt === PORTA_SAIDA_PROMPT) {
+          const baloes = ((JSON.parse(req.userPrompt).baloes_escritos ?? []) as { indice: number }[]);
+          return { tokensEntrada: 1, tokensSaida: 1, dados: req.schema.parse({ decisoes: baloes.map(() => 'enviar' as const), motivos: [] }) };
+        }
+        if (req.systemPrompt === 'text_chat md') {
+          const payload = JSON.parse(req.userPrompt) as { fase: string; plano_do_turno?: unknown; estado_das_tasks?: unknown; catalogo_ferramentas?: unknown };
+          if (payload.fase === 'continuidade_resultado') {
+            // O text_chat recebe o contexto do planner na continuidade.
+            assert.ok(payload.plano_do_turno && payload.estado_das_tasks && payload.catalogo_ferramentas);
+            return { tokensEntrada: 40, tokensSaida: 25, dados: req.schema.parse({ nada_novo_a_dizer: true, motivo_silencio: 'sem novidade', baloes_whatsapp: [], idempotency_key: 'k' }) };
+          }
+          return {
+            tokensEntrada: 40,
+            tokensSaida: 25,
+            dados: req.schema.parse({
+              baloes_whatsapp: [
+                {
+                  texto:
+                    payload.fase === 'imediato_paralelo'
+                      ? 'Oi, boa tarde! Já estou vendo a conversa da Ana aqui.'
+                      : 'Achei: Ana pediu nota de R$ 350.',
+                  papel: 'contexto'
+                }
+              ],
+              aguardando_confirmacao_hitl: false,
+              idempotency_key: 'k'
+            })
+          };
+        }
+        return {
+          tokensEntrada: 60,
+          tokensSaida: 40,
+          dados: req.schema.parse({
+            subtarefa_id: 'sub-1',
+            tentativa_atual: 1,
+            status: 'concluido',
+            resumo_execucao: 'Pedido achado',
+            achados: [{ item_id: 'ana-1', paciente_nome: 'Ana', valor: 350, situacao: 'emitir_nova', evidencia_id: 'ev-1' }],
+            evidencias: [
+              {
+                id: 'ev-1',
+                fonte: 'whatsapp_web',
+                data: '2026-11-27',
+                horario_inicio: '09:52',
+                horario_fim: '09:53',
+                message_ids: ['m2'],
+                trecho_recortado: '350',
+                historico_cache_key: 'cache'
+              }
+            ],
+            autochecagem_rubrica: [{ rubric_id: 'R1', atendido: true, evidencia_id: 'ev-1' }]
+          })
+        };
+      }
+    };
+
+    const res = await executarHarnessFluxo(
+      {
+        thread_id: 'th-nada-novo',
+        tenant_id: 'c1',
+        remetente_whatsapp: '5551993904763',
+        mensagens_acumuladas: [
+          { message_id: 'm1', timestamp: '2026-11-28T19:00:00Z', texto: 'Oi', tipo: 'texto' },
+          { message_id: 'm2', timestamp: '2026-11-28T19:00:02Z', texto: 'Vê a nota da Ana', tipo: 'texto' }
+        ],
+        texto_consolidado: 'Oi\nVê a nota da Ana'
+      },
+      {
+        modelo: modeloParalelo,
+        checkpointer,
+        fontes: criarFontesDominioEmMemoria(),
+        prompts: PROMPTS_TESTE,
+        canalEvolution: {
+          async marcarComoLido() { ordem.push('lido'); },
+          async reagir() { ordem.push('reacao'); },
+          async sinalizarDigitando() { ordem.push('digitando'); },
+          async enviarTexto({ texto }) {
+            mensagensEnviadas.push(texto);
+            return { ok: true };
+          },
+          async enviarMidiaBase64() {
+            return { ok: true };
+          }
+        }
+      }
+    );
+
+    assert.equal(res.ok, true);
+    assert.equal(mensagensEnviadas.length, 1);
+    assert.ok(mensagensEnviadas[0]?.includes('Já estou vendo'));
+    assert.equal(checkpointer.obterPedidosSemResposta('th-nada-novo').length, 0);
+    assert.ok(checkpointer.obterOuCriar('th-nada-novo').etapas.some(e => e.node_id === 'silencio'));
+    // Silêncio durante o planner; lido, reação e digitando só depois do plano.
+    assert.equal(ordem[0], 'planner-pronto');
+    assert.deepEqual(ordem.slice(1, 4).sort(), ['digitando', 'lido', 'reacao']);
+    assert.equal(checkpointer.obterOuCriar('th-nada-novo').nos.find(n => n.id === 'end')?.status, 'done');
+  });
+
   it('roda subtarefas independentes em paralelo e dependentes em sequência com resultados', async () => {
     let emVoo = 0;
     let maxEmVoo = 0;

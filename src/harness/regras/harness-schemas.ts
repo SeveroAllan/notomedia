@@ -247,6 +247,25 @@ export const RespostaFinalSchema = z
     mensagem_whatsapp: resposta.baloes_whatsapp.map(balao => balao.texto).join('\n\n')
   }));
 
+/**
+ * Saída do text_chat na CONTINUIDADE (resultado validado chegando). O modelo pode declarar que não há
+ * nada novo a dizer (decisão semântica dele, sem regra de código). Só existe na continuidade: a abertura
+ * e a resposta direta ao contratante usam RespostaFinalSchema e nunca terminam em silêncio.
+ */
+export const RespostaContinuidadeSchema = z
+  .object({
+    nada_novo_a_dizer: BooleanoNvidiaSchema.default(false),
+    motivo_silencio: z.string().nullable().default(null),
+    baloes_whatsapp: z.array(BalaoWhatsappSchema).max(8).default([]),
+    aguardando_confirmacao_hitl: BooleanoNvidiaSchema.default(false),
+    idempotency_key: z.string().min(1),
+    ofertas_feitas: z.array(AcaoOferecivelSchema).default([])
+  })
+  .refine(r => (r.nada_novo_a_dizer ? r.baloes_whatsapp.length === 0 : r.baloes_whatsapp.length >= 1), {
+    message: 'nada_novo_a_dizer=true exige baloes_whatsapp vazio; caso contrário ao menos 1 balão.'
+  });
+export type RespostaContinuidade = z.infer<typeof RespostaContinuidadeSchema>;
+
 export type TurnoEntrada = z.infer<typeof TurnoEntradaSchema>;
 export type GuardrailResultado = z.infer<typeof GuardrailResultadoSchema>;
 export type RubricItem = z.infer<typeof RubricItemSchema>;

@@ -23,6 +23,8 @@ export interface RequisicaoModeloJson<T> {
   /** 'maximo': raciocínio completo (reasoning_effort high, orçamento e max_tokens no teto do modelo, timeout longo). Usado pelo Planner. */
   readonly raciocinio?: 'maximo' | 'ativo';
   readonly timeoutMs?: number;
+  /** Tentativas HTTP/parse (padrão 3). A porta de saída usa menos para não esperar a cauda lenta. */
+  readonly tentativasMax?: number;
 }
 
 export interface PortaModeloJson {
@@ -86,7 +88,8 @@ export function criarClienteNvidiaUltra(cfg: ConfigClienteNvidia): PortaModeloJs
       let tentativas429 = 0;
       let espera429Ms = 0;
       const inicioMs = Date.now();
-      for (let tentativa = 1; tentativa <= 3; tentativa++) {
+      const maxTentativas = req.tentativasMax ?? 3;
+      for (let tentativa = 1; tentativa <= maxTentativas; tentativa++) {
         try {
           const resp = await fetch(endpoint, {
             method: 'POST',
@@ -124,7 +127,7 @@ export function criarClienteNvidiaUltra(cfg: ConfigClienteNvidia): PortaModeloJs
             tentativa--;
             continue;
           }
-          if (resp.status >= 500 && tentativa < 3) {
+          if (resp.status >= 500 && tentativa < maxTentativas) {
             await new Promise(r => setTimeout(r, calcularBackoffComJitterMs(tentativa)));
             continue;
           }
@@ -159,7 +162,7 @@ export function criarClienteNvidiaUltra(cfg: ConfigClienteNvidia): PortaModeloJs
           };
         } catch (erro) {
           ultimoErro = erro instanceof Error ? erro : new Error(String(erro));
-          if (tentativa === 3) break;
+          if (tentativa === maxTentativas) break;
           await new Promise(r => setTimeout(r, calcularBackoffComJitterMs(tentativa)));
         }
       }

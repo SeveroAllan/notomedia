@@ -11,6 +11,8 @@ import type { EntregaTextChat } from './harness-schemas.js';
  * O julgador recebe TODO o material que a fala tinha de respeitar (contrato, orientação,
  * resultados comprovados, capacidades, memória) — julgador sem esse material piora a saída.
  */
+export const TIMEOUT_PORTA_SAIDA_MS = 20_000;
+
 export const PORTA_SAIDA_PROMPT = `Você é a porta de saída do Noto, uma conversa contínua por WhatsApp. Você confere o que o text_chat realmente escreveu antes de qualquer envio ao contratante. Julgue pelo SENTIDO, nunca por igualdade de texto.
 
 Você recebe: os balões escritos, o contrato do turno (fatos_autorizados, proibido_afirmar, perguntas, valores_para_copiar, ofertas), a orientação do planner, os resultados comprovados do trabalho (quando houver), as capacidades do runtime (ofertas_ao_usuario, limite, fontes) e as falas recentes do próprio Noto.
@@ -63,6 +65,9 @@ export async function verificarFalaDeSaida(opts: {
     const r = await opts.modelo.gerarJson({
       modelo: opts.modeloTextChat,
       raciocinio: 'ativo',
+      // Cauda lenta do provedor (70-80s medido): espera curta e poucas tentativas; estouro vira erro e o chamador é fail-closed (nunca envia sem conferência).
+      timeoutMs: TIMEOUT_PORTA_SAIDA_MS,
+      tentativasMax: 2,
       systemPrompt: PORTA_SAIDA_PROMPT,
       userPrompt: JSON.stringify({
         mensagem_atual_do_usuario: opts.mensagemUsuario,

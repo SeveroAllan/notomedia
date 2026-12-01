@@ -1,6 +1,7 @@
 import { ContinuidadeTextChat } from '../io/continuidade-text-chat.js';
 import { enviarBaloesWhatsapp } from '../io/enviar-baloes-whatsapp.js';
 import type { PortaConexaoHarness, ResultadoConexaoHarness } from '../io/conexao-whatsapp-harness.js';
+import { CATALOGO_TOOLS_HARNESS } from '../regras/harness-config.js';
 import { CAPACIDADES_RUNTIME_HARNESS, ORIENTACAO_FISCAL_SEM_FONTE_REAL, TOOLS_EXECUTAVEIS_HARNESS, type CapacidadesRuntime } from '../regras/capacidades-runtime.js';
 import { validarAncorasNaFonte } from '../regras/validar-ancoras-na-fonte.js';
 /**
@@ -36,6 +37,7 @@ import {
   GuardrailResultadoSchema,
   PlannerDecisaoSchema,
   RespostaFinalSchema,
+  RespostaContinuidadeSchema,
   SubagentResultadoSchema,
   ValidadorResultadoSchema,
   type AchadoNotaFiscal,
@@ -504,6 +506,18 @@ export async function executarHarnessFluxo(
           fase: abertura ? 'imediato_paralelo' : 'continuidade_resultado',
           parte_text_chat: parteTextChat,
           resultados_validados: abertura ? [] : resultadosParaTextChat,
+          // Mesmo material que o planner vê, para o text_chat decidir o que dizer, o que não dizer e quando calar (fora segredos e dados além do já permitido).
+          plano_do_turno: {
+            interpretacao: planner.interpretacao,
+            subtarefas: planner.subtarefas.map(t => ({ id: t.id, titulo: (t as { titulo?: string }).titulo ?? null, objetivo: t.objetivo, permissoes: t.permissoes })),
+            orientacao_do_planner: planner.orientacao_text_chat || planner.orientacao_resposta_direta || null,
+            entrega_do_planner: planner.entrega_text_chat
+          },
+          estado_das_tasks: checkpointer.obterEstadoTrabalho(threadId),
+          pedidos_sem_resposta: checkpointer.obterPedidosSemResposta(threadId),
+          ofertas_em_aberto: checkpointer.obterOfertas(threadId).filter(o => o.estado === 'aberta'),
+          catalogo_ferramentas: CATALOGO_TOOLS_HARNESS.map(t => ({ nome: t.nome, descricao: t.descricao, permissao: t.permissaoExigida })),
+          ferramentas_executaveis: TOOLS_EXECUTAVEIS_HARNESS,
           atribuicoes_imediatas: abertura ? atribuicoesImediatas : [],
           contexto_comum: montarContextoComumAtual(conexaoWhatsapp),
           memoria_recente: checkpointer.obterOuCriar(threadId).memoria_recente,
@@ -512,12 +526,20 @@ export async function executarHarnessFluxo(
           capacidades_runtime: capacidadesTextChat,
           aguardando_confirmacao_hitl: planner.exige_confirmacao_humana,
           idempotency_key: `${baseIdempotency}:${abertura ? 'abertura' : validos.map(x => x.subtarefaId).join('+') || 'cancelamento'}`
-        }), schema: RespostaFinalSchema });
-      return RespostaFinalSchema.parse(r.dados);
+        }), schema: abertura ? RespostaFinalSchema : RespostaContinuidadeSchema });
+      if (abertura) return RespostaFinalSchema.parse(r.dados);
+      const cont = RespostaContinuidadeSchema.parse(r.dados);
+      // Decisão do modelo (sem regra de código): nada novo a dizer. Só vale na continuidade.
+      if (cont.nada_novo_a_dizer) return { silencio: true, motivo_silencio: cont.motivo_silencio, origem: 'text_chat' };
+      return RespostaFinalSchema.parse(cont);
     },
     enviar: async (raw, resultados, abertura) => {
       if (raw && typeof raw === 'object' && 'silencio' in raw) {
         checkpointer.marcarTrabalho(threadId, resultados.map(r => r.subtarefaId), 'finalizada');
+        checkpointer.atualizarVisual(threadId, { statusPorNo: { silencio: 'done' } });
+        checkpointer.registrarEtapa(threadId, { turno: 1, node_id: 'silencio', titulo: 'text_chat: nada novo a dizer (continuidade)',
+          timestamp: new Date().toISOString(), duracao_ms: 0,
+          dados_estruturados: { motivo_silencio: (raw as { motivo_silencio?: string | null }).motivo_silencio ?? null, evento_ids: resultados.map(r => r.subtarefaId) } });
         return;
       }
       const fala = RespostaFinalSchema.parse(raw);
@@ -556,7 +578,7 @@ export async function executarHarnessFluxo(
       if (fala.baloes_whatsapp.length === 0) {
         // Nada saiu (porta descartou tudo ou contexto mudou). Resultado validado nunca some em silêncio:
         // com a versão do contexto igual, o pedido fica pendente no checkpoint (sem retomada automática).
-        if (!abertura && ids.length && versaoEfetiva() === versaoNoEnvio && fala.baloes_whatsapp.length === 0) {
+        if ((abertura || ids.length) && versaoEfetiva() === versaoNoEnvio && fala.baloes_whatsapp.length === 0) {
           checkpointer.registrarPedidoSemResposta(threadId, `${baseIdempotency}:${ids.join('+')}`, turno.texto_consolidado);
           checkpointer.atualizarVisual(threadId, { statusPorNo: { pendente: 'done' } });
         }
