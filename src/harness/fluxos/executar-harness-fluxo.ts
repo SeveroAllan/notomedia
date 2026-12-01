@@ -6,7 +6,7 @@ import { montarEstadoIdentidade, type ApresentacaoAtendimento } from '../regras/
 import { enviarBaloesWhatsapp } from '../io/enviar-baloes-whatsapp.js';
 import type { PortaConexaoHarness, ResultadoConexaoHarness } from '../io/conexao-whatsapp-harness.js';
 import { CATALOGO_TOOLS_HARNESS } from '../regras/harness-config.js';
-import { CAPACIDADES_RUNTIME_HARNESS, ORIENTACAO_FISCAL_SEM_FONTE_REAL, TOOLS_EXECUTAVEIS_HARNESS, type CapacidadesRuntime } from '../regras/capacidades-runtime.js';
+import { CAPACIDADES_RUNTIME_HARNESS, TOOLS_EXECUTAVEIS_HARNESS, type CapacidadesRuntime } from '../regras/capacidades-runtime.js';
 import { validarAncorasNaFonte } from '../regras/validar-ancoras-na-fonte.js';
 /**
  * Orquestrador principal do Harness: conecta Buffer → Guardrails → Planner
@@ -438,25 +438,6 @@ export async function executarHarnessFluxo(
     }
   });
   const resultadoConta = await resolverContaContratante({ deps, threadId, turno, classificacao: planner.classificacao_assunto, interpretacao });
-
-  if (!capacidadesTextChat.fontes_dominio.real_disponivel && planner.classificacao_assunto === 'fiscal_operacional' && planner.subtarefas.length === 0) {
-    planner = {
-      ...planner,
-      orientacao_text_chat: ORIENTACAO_FISCAL_SEM_FONTE_REAL,
-      orientacao_resposta_direta: ORIENTACAO_FISCAL_SEM_FONTE_REAL,
-      entrega_text_chat: {
-        fatos_autorizados: [ORIENTACAO_FISCAL_SEM_FONTE_REAL],
-        proibido_afirmar: ['consulta de paciente disponível', 'consulta de notas por período disponível', 'dado fiscal visto em fonte real'],
-        perguntas: [],
-        valores_para_copiar: [],
-        ordem_semantica: ['explicar a limitação real antes de redirecionar'],
-        acao_se_contexto_mudou: 'replanejar',
-        pedidos_tratados: [],
-        ofertas: []
-      },
-      atribuicoes: (planner.atribuicoes ?? []).map(a => a.destino === 'text_chat_imediato' ? { ...a, orientacao_natural: ORIENTACAO_FISCAL_SEM_FONTE_REAL } : a)
-    };
-  }
 
   const respostaDireta = planner.modo_execucao === 'responder_direto' || planner.subtarefas.length === 0;
   const atribuicoesImediatas = (planner.atribuicoes ?? []).filter(a => a.destino === 'text_chat_imediato');
