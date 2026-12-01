@@ -5,6 +5,7 @@
  * provedores NVIDIA NIM.
  */
 
+import { LeituraMomentoSchema } from './leitura-momento.js';
 import { IdentidadeUsuarioSchema } from './identidade-usuario.js';
 import { z } from 'zod';
 import type { NoHarnessId } from './topologia-harness.js';
@@ -146,6 +147,8 @@ export const PlannerDecisaoSchema = z.object({
   operacoes_assuntos: z.array(OperacaoAssuntoSchema).default([]),
   /** Nome e tratamento que o contratante informou nesta conversa (null = nada novo). O código guarda e calcula o estado. */
   identidade_usuario: IdentidadeUsuarioSchema.nullable().default(null),
+  /** Leitura do tom e do momento deste turno (não persistente); orienta o text_chat. */
+  leitura_do_momento: LeituraMomentoSchema.nullable().default(null),
   estrategia: z.string().min(1),
   exige_confirmacao_humana: BooleanoNvidiaSchema,
   atribuicoes: z.array(BlocoIntencaoSchema).default([]),

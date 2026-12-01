@@ -1,4 +1,6 @@
 import { ContinuidadeTextChat } from '../io/continuidade-text-chat.js';
+import { montarLimitesDoTurno } from '../regras/limites-do-turno.js';
+import { normalizarLeituraMomento } from '../regras/leitura-momento.js';
 import { montarEstadoIdentidade, type ApresentacaoAtendimento } from '../regras/identidade-usuario.js';
 import { enviarBaloesWhatsapp } from '../io/enviar-baloes-whatsapp.js';
 import type { PortaConexaoHarness, ResultadoConexaoHarness } from '../io/conexao-whatsapp-harness.js';
@@ -251,6 +253,7 @@ export async function executarHarnessFluxo(
     }
   };
   const capacidadesTextChat: CapacidadesRuntime = deps.capacidadesRuntime ?? CAPACIDADES_RUNTIME_HARNESS;
+  const limitesDoTurno = montarLimitesDoTurno({ capacidades: capacidadesTextChat, linksOnboardingLigado: Boolean(deps.linksOnboarding) });
   const pendenciasSemSatisfacao = pendenciasSemSatisfacaoHa({ trabalho: checkpointer.obterTrabalhoAberto(threadId), memoria: memoriaRecente, agora: new Date() });
   const estadoOnboarding = deps.estadoOnboarding
     ? await deps.estadoOnboarding.consultar({ remetente: turno.remetente_whatsapp }).catch(() => null)
@@ -272,6 +275,7 @@ export async function executarHarnessFluxo(
     ofertasPendentes: checkpointer.obterOfertas(threadId),
     assuntosAbertos: checkpointer.obterAssuntos(threadId),
     checklistCadastro: montarChecklistCadastro(checkpointer.obterOuCriar(threadId).contexto_usuario, contaContratanteExiste, estadoOnboarding ?? undefined),
+    limitesDoTurno: limitesDoTurno,
     identidadeUsuario: montarEstadoIdentidade(checkpointer.obterIdentidade(threadId), deps.apresentacaoAtendimento),
     conexaoWhatsapp: conexao ? { status: conexao.status, detalhe: conexao.status === 'erro' ? conexao.detalhe : null } : null
   });
@@ -543,6 +547,7 @@ export async function executarHarnessFluxo(
             interpretacao: planner.interpretacao,
             subtarefas: planner.subtarefas.map(t => ({ id: t.id, titulo: (t as { titulo?: string }).titulo ?? null, objetivo: t.objetivo, permissoes: t.permissoes })),
             orientacao_do_planner: planner.orientacao_text_chat || planner.orientacao_resposta_direta || null,
+            leitura_do_momento: normalizarLeituraMomento(planner.leitura_do_momento),
             entrega_do_planner: planner.entrega_text_chat
           },
           estado_das_tasks: checkpointer.obterEstadoTrabalho(threadId),
@@ -901,6 +906,8 @@ export async function executarHarnessFluxo(
   payloadTextChat = {
       fase: respostaDireta ? 'responder_direto' : 'resultado_final',
       pedido_original: turno.texto_consolidado,
+      leitura_do_momento: normalizarLeituraMomento(planner.leitura_do_momento),
+      limites_do_turno: limitesDoTurno,
       pendencias_sem_satisfacao: pendenciasSemSatisfacao,
       interpretacao_turno: interpretacao,
       conta_contratante: resultadoConta,
@@ -975,6 +982,7 @@ export async function executarHarnessFluxo(
       contrato: planner.entrega_text_chat,
       resultadosComprovados: todosResultados.filter(r => r.aprovado).map(r => r.resumo),
       capacidades: capacidadesTextChat,
+      limitesDoTurno,
       memoria: checkpointer.obterOuCriar(threadId).memoria_recente
     };
     const verificacao = await verificarFalaDeSaida({ ...argsPorta, baloes: respostaFinal.baloes_whatsapp.map(b => b.texto) });

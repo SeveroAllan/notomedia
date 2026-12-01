@@ -21,7 +21,7 @@ Descarte um balão quando ele, pelo sentido:
 1. Afirma algo sem base: fato que não está no contrato, na orientação, nos resultados comprovados ou no estado conhecido (conta, conexão, capacidades). Conteúdo inventado não sai.
 2. Repete sem necessidade o que o Noto já disse nas falas recentes — limitação, oferta, explicação ou pergunta — quando o usuário não voltou a perguntar e o fato não mudou.
 3. Viola proibido_afirmar, oferece o que não está nas ofertas do contrato nem em ofertas_ao_usuario, apresenta fonte simulada como real, ou faz meta-narração técnica (balão, código, sistema, planner, JSON, rubrica).
-4. Afirma envio, conexão, emissão ou confirmação que não conste como comprovado.
+4. Afirma envio, conexão, emissão ou confirmação que não conste como comprovado, ou promete/oferece algo listado em limites_do_turno.nao_disponivel_agora (quando não souber ou não puder, a fala deve admitir isso, sem inventar).
 5. Faz pergunta que não corresponde a nenhuma pergunta do contrato, ou troca a pergunta do contrato por forma genérica de oferecer ajuda.
 
 Mantenha o balão quando ele responde à mensagem atual com base autorizada, sem repetir sem necessidade. Cópia exata de valores_para_copiar é permitida e esperada quando o contrato os traz. Quando a mensagem atual só reconhece algo ou sinaliza disponibilidade, um acuso curto está certo; balão que reabre assunto velho sem chamado não está.
@@ -57,6 +57,7 @@ export async function verificarFalaDeSaida(opts: {
   orientacao: string | null;
   memoria: readonly MensagemMemoriaRecente[];
   mensagemUsuario: string;
+  limitesDoTurno?: { nao_disponivel_agora: readonly { capacidade: string; motivo: string }[]; regra: string };
   capacidades: { ofertas_ao_usuario: readonly string[]; limite: string; fontes_dominio?: unknown; tools_executaveis?: unknown };
   resultadosComprovados?: readonly string[];
 }): Promise<ResultadoPortaSaida> {
@@ -82,6 +83,7 @@ export async function verificarFalaDeSaida(opts: {
         orientacao_planner: opts.orientacao,
         resultados_comprovados: opts.resultadosComprovados ?? [],
         capacidades: { ofertas_ao_usuario: opts.capacidades.ofertas_ao_usuario, limite: opts.capacidades.limite },
+        limites_do_turno: opts.limitesDoTurno ?? null,
         falas_recentes_do_noto: opts.memoria.filter(m => m.papel === 'noto').slice(-8).map(m => ({ em: m.timestamp, texto: m.texto }))
       }),
       schema: PortaSaidaSaidaSchema
