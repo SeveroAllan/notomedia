@@ -413,7 +413,13 @@ export async function executarHarnessFluxo(
   checkpointer.aplicarOperacoesAssuntos(threadId, planner.operacoes_assuntos ?? []);
   const linkOnboarding = await executarEnvioLinkOnboarding({
     porta: deps.linksOnboarding, tipo: interpretacao.envio_link, nomeAgenda: interpretacao.nome_agenda,
-    medicoNome: interpretacao.medico_alvo, contaContratanteExiste
+    medicoNome: interpretacao.medico_alvo, contaContratanteExiste,
+    contexto: {
+      destinatario: turno.remetente_whatsapp,
+      enviarTexto: async texto => deps.canalEvolution
+        ? (await deps.canalEvolution.enviarTexto({ telefone: turno.remetente_whatsapp, texto, idempotencyKey: `${threadId}:link:${Date.now()}` })).ok
+        : false
+    }
   });
   const resultadoConta = await resolverContaContratante({ deps, threadId, turno, classificacao: planner.classificacao_assunto, interpretacao });
 

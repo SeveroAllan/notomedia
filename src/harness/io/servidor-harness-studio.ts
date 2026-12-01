@@ -24,6 +24,7 @@ import { criarAdaptadorEvolutionDocker } from './adaptador-evolution-docker.js';
 import { criarBufferBaloesWhatsapp } from './buffer-baloes-whatsapp.js';
 import { carregarPromptsHarness } from './carregar-prompts-harness.js';
 import { criarContaEmMemoria } from './porta-conta-harness.js';
+import { criarPortaLinksAppHttp, lerConfigLinksApp } from './porta-links-app-http.js';
 import { criarEstadoOnboardingHomologacao } from './porta-estado-onboarding.js';
 import { CONTEXTO_USUARIO_HOMOLOGACAO } from '../regras/contexto-usuario.js';
 import { criarFontesDominioEmMemoria } from './repositorio-historico-wpp.js';
@@ -87,6 +88,8 @@ export async function iniciarServidorHarnessStudio(porta = Number(process.env['H
     contaHarness: contaHarness,
     estadoOnboarding: criarEstadoOnboardingHomologacao({ conta: contaHarness, contexto: () => structuredClone(CONTEXTO_USUARIO_HOMOLOGACAO) }),
     conexaoHarness: criarConexaoWhatsappHarness({ urlBase: process.env['EVOLUTION_API_URL'], apiKey: process.env['EVOLUTION_GLOBAL_API_KEY'], capturarQr: capturarTelaPareamento, telefonePareamento: process.env['HARNESS_TELEFONE_PAREAMENTO'], telefonesAutorizados: telefonesAllowlist }),
+    // Desligado sem NOTO_APP_HOMOLOG_URL/TOKEN (aí o envio de link retorna indisponivel).
+    ...(lerConfigLinksApp(process.env, telefonesAllowlist) ? { linksOnboarding: criarPortaLinksAppHttp(lerConfigLinksApp(process.env, telefonesAllowlist)) } : {}),
     prompts,
     opcoesGuardrails: { telefonesAllowlist },
     modeloPlannerExecutor: MODELO_NVIDIA_ULTRA,

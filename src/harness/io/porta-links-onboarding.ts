@@ -8,8 +8,14 @@ export type TipoLinkOnboarding = 'agenda' | 'certificado' | 'cadastro_profission
 
 export interface ResultadoEnvioLink { readonly ok: boolean; readonly motivo?: string }
 
+/** Contexto do turno: para quem o link vai e como o harness o entrega (envio real do harness, em balão próprio). */
+export interface ContextoEnvioLink {
+  readonly destinatario: string;
+  readonly enviarTexto: (texto: string) => Promise<boolean>;
+}
+
 export interface PortaLinksOnboarding {
-  enviarLinkAgenda(p: { nomeAgenda: string }): Promise<ResultadoEnvioLink>;
-  enviarLinkCadastroProfissionais(): Promise<ResultadoEnvioLink>;
-  enviarLinkCertificado(p: { medicoNome: string | null }): Promise<ResultadoEnvioLink>;
+  enviarLinkAgenda(p: ContextoEnvioLink & { nomeAgenda: string }): Promise<ResultadoEnvioLink>;
+  enviarLinkCadastroProfissionais(p: ContextoEnvioLink): Promise<ResultadoEnvioLink>;
+  enviarLinkCertificado(p: ContextoEnvioLink & { medicoNome: string | null }): Promise<ResultadoEnvioLink>;
 }
