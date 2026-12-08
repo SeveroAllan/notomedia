@@ -44,6 +44,23 @@ impl ColetorMetricas {
     }
 }
 
+/// Estima o custo em USD por chamada com base no modelo e contagem de tokens.
+pub fn estimar_custo_usd(modelo: &str, tokens_in: i32, tokens_out: i32) -> f64 {
+    let m = modelo.to_lowercase();
+    let (preco_in_1m, preco_out_1m) = if m.contains("gpt-4o-mini") {
+        (0.15, 0.60)
+    } else if m.contains("gpt-4o") {
+        (2.50, 10.00)
+    } else if m.contains("llama") || m.contains("nvidia") {
+        (0.20, 0.20)
+    } else {
+        (0.50, 1.50)
+    };
+    let c_in = (tokens_in.max(0) as f64 / 1_000_000.0) * preco_in_1m;
+    let c_out = (tokens_out.max(0) as f64 / 1_000_000.0) * preco_out_1m;
+    ((c_in + c_out) * 1_000_000.0).round() / 1_000_000.0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -58,5 +75,11 @@ mod tests {
         assert_eq!(r.amostras, 100);
         assert_eq!(r.p50_ms, 500);
         assert_eq!(r.p95_ms, 950);
+    }
+
+    #[test]
+    fn estima_custo_usd_por_modelo() {
+        let custo = estimar_custo_usd("gpt-4o-mini", 1_000_000, 1_000_000);
+        assert!((custo - 0.75).abs() < 1e-6);
     }
 }

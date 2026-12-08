@@ -1,0 +1,857 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Noto Control Center — Observabilidade Multi-Harness</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --cf-orange: #F38020;
+      --cf-orange-hover: #E06D0D;
+      --cf-orange-soft: rgba(243, 128, 32, 0.12);
+      --bg-canvas: #F9FAFB;
+      --bg-surface: #FFFFFF;
+      --bg-subtle: #F3F4F6;
+      --border: #E5E7EB;
+      --border-strong: #D1D5DB;
+      --text-primary: #111827;
+      --text-secondary: #4B5563;
+      --text-muted: #6B7280;
+      --green: #059669;
+      --green-soft: rgba(5, 150, 105, 0.12);
+      --red: #DC2626;
+      --red-soft: rgba(220, 38, 38, 0.12);
+      --amber: #D97706;
+      --amber-soft: rgba(217, 119, 6, 0.12);
+      --blue: #2563EB;
+      --blue-soft: rgba(37, 99, 235, 0.12);
+      --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.04);
+      --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+    }
+    [data-theme="dark"] {
+      --bg-canvas: #0D1117;
+      --bg-surface: #161B22;
+      --bg-subtle: #1F2630;
+      --border: #30363D;
+      --border-strong: #484F58;
+      --text-primary: #F0F6FC;
+      --text-secondary: #8B949E;
+      --text-muted: #6E7681;
+      --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: var(--font-sans);
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      font-size: 13px;
+      line-height: 1.5;
+      display: flex;
+      min-height: 100vh;
+    }
+    .mono { font-family: var(--font-mono); }
+    /* Sidebar estilo Cloudflare */
+    aside {
+      width: 248px;
+      flex-shrink: 0;
+      background: var(--bg-surface);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      overflow-y: auto;
+    }
+    .brand {
+      padding: 16px 16px 12px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand-mark {
+      width: 28px;
+      height: 28px;
+      border-radius: 6px;
+      background: var(--cf-orange);
+      color: #fff;
+      display: grid;
+      place-items: center;
+      font-weight: 700;
+      font-size: 14px;
+    }
+    .brand-title { font-weight: 600; font-size: 14px; letter-spacing: -0.01em; }
+    .brand-sub { font-size: 11px; color: var(--text-muted); }
+    .switcher { padding: 12px; border-bottom: 1px solid var(--border); }
+    .switcher label { display: block; font-size: 11px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 6px; }
+    .switcher select {
+      width: 100%;
+      padding: 7px 10px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      font: inherit;
+      font-weight: 500;
+    }
+    .nav-group { padding: 12px 8px 4px; }
+    .nav-group-label {
+      padding: 0 10px 6px;
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+    }
+    .nav-item {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 10px;
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      border-radius: 6px;
+      cursor: pointer;
+      font: inherit;
+      font-weight: 500;
+      text-align: left;
+      transition: background 0.12s, color 0.12s;
+    }
+    .nav-item:hover { background: var(--bg-subtle); color: var(--text-primary); }
+    .nav-item.active { background: var(--cf-orange-soft); color: var(--cf-orange); font-weight: 600; }
+    .nav-badge {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: var(--bg-subtle);
+      color: var(--text-secondary);
+    }
+    .nav-badge.danger { background: var(--red-soft); color: var(--red); }
+    .sidebar-footer {
+      margin-top: auto;
+      padding: 12px;
+      border-top: 1px solid var(--border);
+    }
+    /* Main */
+    .main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+    header.topbar {
+      height: 56px;
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border);
+      padding: 0 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+    .topbar-left { display: flex; align-items: center; gap: 12px; }
+    .topbar-title { font-size: 15px; font-weight: 600; }
+    .live-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: var(--green-soft);
+      color: var(--green);
+    }
+    .live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); animation: pulse 1.8s infinite; }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+    .topbar-actions { display: flex; align-items: center; gap: 8px; }
+    .btn {
+      padding: 6px 12px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      font: inherit;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .btn:hover { background: var(--bg-subtle); }
+    .btn-primary { background: var(--cf-orange); border-color: var(--cf-orange); color: #fff; }
+    .btn-primary:hover { background: var(--cf-orange-hover); }
+    .segmented {
+      display: inline-flex;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      overflow: hidden;
+      background: var(--bg-canvas);
+    }
+    .segmented button {
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      padding: 5px 10px;
+      font: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .segmented button.active { background: var(--bg-surface); color: var(--text-primary); font-weight: 600; }
+    .content { padding: 24px; max-width: 1400px; width: 100%; margin: 0 auto; }
+    .view { display: none; }
+    .view.active { display: block; }
+    /* Grid & Cards */
+    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin-bottom: 20px; }
+    .card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 16px;
+      box-shadow: var(--shadow-sm);
+    }
+    .card-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+    .card-title { font-size: 13px; font-weight: 600; color: var(--text-primary); }
+    .card-sub { font-size: 12px; color: var(--text-muted); }
+    .kpi-label { font-size: 12px; color: var(--text-muted); font-weight: 500; }
+    .kpi-value { font-size: 24px; font-weight: 700; margin: 6px 0 4px; letter-spacing: -0.02em; }
+    .kpi-meta { font-size: 11px; color: var(--text-secondary); }
+    .grid-2 { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; margin-bottom: 20px; }
+    @media (max-width: 1024px) { .grid-2 { grid-template-columns: 1fr; } aside { display: none; } }
+    /* Tables */
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th {
+      text-align: left;
+      padding: 10px 12px;
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-muted);
+      border-bottom: 1px solid var(--border);
+      background: var(--bg-subtle);
+    }
+    td { padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    tr:last-child td { border-bottom: none; }
+    .tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .tag-ok { background: var(--green-soft); color: var(--green); }
+    .tag-err { background: var(--red-soft); color: var(--red); }
+    .tag-warn { background: var(--amber-soft); color: var(--amber); }
+    .tag-info { background: var(--blue-soft); color: var(--blue); }
+    /* Grafo ao vivo */
+    .graph-canvas {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 14px;
+      padding: 8px 0;
+    }
+    .graph-node {
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--cf-orange);
+      border-radius: 8px;
+      padding: 14px;
+      background: var(--bg-canvas);
+      position: relative;
+    }
+    .graph-node.warn { border-left-color: var(--amber); }
+    .graph-node-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+    .graph-node-title { font-weight: 600; font-size: 13px; }
+    .graph-node-sub { font-size: 11.5px; color: var(--text-muted); margin-bottom: 10px; }
+    .graph-node-metric { font-family: var(--font-mono); font-size: 18px; font-weight: 700; }
+    /* Modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.45);
+      display: none;
+      place-items: center;
+      z-index: 50;
+      padding: 16px;
+    }
+    .modal-backdrop.open { display: grid; }
+    .modal {
+      width: 100%;
+      max-width: 440px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 20px;
+    }
+    .field { margin-bottom: 12px; }
+    .field label { display: block; font-size: 12px; font-weight: 500; margin-bottom: 4px; color: var(--text-secondary); }
+    .field input, .field textarea {
+      width: 100%;
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      font: inherit;
+    }
+    .chart-svg { width: 100%; height: 190px; display: block; }
+    select.inline-select {
+      padding: 4px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      font: inherit;
+      font-size: 12px;
+    }
+  </style>
+</head>
+<body>
+  <aside>
+    <div class="brand">
+      <div class="brand-mark">N</div>
+      <div>
+        <div class="brand-title">Noto Control</div>
+        <div class="brand-sub">Observabilidade Multi-Harness</div>
+      </div>
+    </div>
+
+    <div class="switcher">
+      <label for="harness-select">Harness / Serviço</label>
+      <select id="harness-select"></select>
+    </div>
+
+    <div class="nav-group">
+      <div class="nav-group-label">Monitoramento</div>
+      <button class="nav-item active" data-view="overview">Visão Geral</button>
+      <button class="nav-item" data-view="graph">Grafo em Tempo Real</button>
+      <button class="nav-item" data-view="requests">Requisições &amp; Traces <span class="nav-badge" id="badge-req">0</span></button>
+    </div>
+
+    <div class="nav-group">
+      <div class="nav-group-label">Inteligência &amp; Custos</div>
+      <button class="nav-item" data-view="models">Modelos &amp; Gastos</button>
+      <button class="nav-item" data-view="evals">Evals &amp; Rubricas</button>
+    </div>
+
+    <div class="nav-group">
+      <div class="nav-group-label">Operação &amp; Controle</div>
+      <button class="nav-item" data-view="users">Usuários &amp; Válvulas <span class="nav-badge" id="badge-users">0</span></button>
+      <button class="nav-item" data-view="errors">Erros &amp; Alertas <span class="nav-badge danger" id="badge-err">0</span></button>
+      <button class="nav-item" data-view="harnesses">Harnesses &amp; API</button>
+    </div>
+
+    <div class="sidebar-footer">
+      <button class="btn btn-primary" style="width:100%" onclick="abrirModalHarness()">+ Novo Harness / Serviço</button>
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <div class="topbar-left">
+        <span class="topbar-title" id="topbar-title">Visão Geral</span>
+        <span class="live-pill"><span class="live-dot"></span> <span id="live-status">Ao vivo</span></span>
+      </div>
+      <div class="topbar-actions">
+        <div class="segmented" id="janela-ctrl">
+          <button data-janela="1h">1h</button>
+          <button data-janela="24h" class="active">24h</button>
+          <button data-janela="7d">7d</button>
+          <button data-janela="30d">30d</button>
+        </div>
+        <button class="btn" onclick="alternarTema()">Tema</button>
+        <button class="btn" onclick="carregarResumo()">Atualizar</button>
+      </div>
+    </header>
+
+    <main class="content">
+      <!-- OVERVIEW -->
+      <section class="view active" id="view-overview">
+        <div class="kpi-grid">
+          <div class="card">
+            <div class="kpi-label">Requisições (IA + Tools)</div>
+            <div class="kpi-value mono" id="kpi-req">0</div>
+            <div class="kpi-meta" id="kpi-req-sub">0 IA · 0 Tools</div>
+          </div>
+          <div class="card">
+            <div class="kpi-label">Custo Estimado</div>
+            <div class="kpi-value mono" id="kpi-custo">$0.0000</div>
+            <div class="kpi-meta" id="kpi-tokens">0 tokens</div>
+          </div>
+          <div class="card">
+            <div class="kpi-label">Latência Média / P95</div>
+            <div class="kpi-value mono" id="kpi-lat">0 ms</div>
+            <div class="kpi-meta" id="kpi-lat-p95">P95: 0 ms</div>
+          </div>
+          <div class="card">
+            <div class="kpi-label">Evals Aprovados (1ª)</div>
+            <div class="kpi-value mono" id="kpi-eval">100%</div>
+            <div class="kpi-meta" id="kpi-eval-sub">0 evals · 0 follow-ups</div>
+          </div>
+          <div class="card">
+            <div class="kpi-label">Erros Silenciosos</div>
+            <div class="kpi-value mono" id="kpi-err">0</div>
+            <div class="kpi-meta" id="kpi-nfse">0 notas na janela</div>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <div class="card-title">Requisições &amp; Custos ao Longo do Tempo</div>
+                <div class="card-sub">Série temporal em tempo real do harness selecionado</div>
+              </div>
+            </div>
+            <svg class="chart-svg" id="chart-serie" viewBox="0 0 680 190"></svg>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <div class="card-title">Tools Mais Chamadas</div>
+                <div class="card-sub">Execução nos bastidores (/mcp)</div>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Tool</th><th>Chamadas</th><th>Latência</th></tr></thead>
+                <tbody id="tb-tools-mini"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <div class="card-title">Feed de Execução em Tempo Real</div>
+              <div class="card-sub">Últimas chamadas de IA, ferramentas MCP, evals e alertas</div>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Hora</th><th>Tipo</th><th>Nome / Modelo</th><th>Status</th><th>Latência</th><th>Tokens</th><th>Custo</th></tr></thead>
+              <tbody id="tb-feed-mini"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- LIVE GRAPH -->
+      <section class="view" id="view-graph">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <div class="card-title">Grafo em Tempo Real do Harness</div>
+              <div class="card-sub">Fluxo completo: Entrada WhatsApp → Planejador + Rubrica → Subagentes → Validador Menor → Emissão → Proatividade</div>
+            </div>
+          </div>
+          <div class="graph-canvas" id="graph-nodes"></div>
+        </div>
+      </section>
+
+      <!-- REQUESTS -->
+      <section class="view" id="view-requests">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <div class="card-title">Requisições &amp; Traces</div>
+              <div class="card-sub">Histórico detalhado das últimas 50 execuções</div>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Hora</th><th>Tipo</th><th>Nome</th><th>Status</th><th>Latência</th><th>Tokens In/Out</th><th>Custo USD</th></tr></thead>
+              <tbody id="tb-requests"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- MODELS & COSTS -->
+      <section class="view" id="view-models">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <div class="card-title">Nossos Modelos &amp; Gastos</div>
+              <div class="card-sub">Consumo de tokens, taxa de sucesso, latência e custo estimado por modelo</div>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Modelo</th><th>Chamadas</th><th>Sucesso</th><th>Tokens In</th><th>Tokens Out</th><th>Latência Média</th><th>Custo USD</th></tr></thead>
+              <tbody id="tb-models"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- EVALS -->
+      <section class="view" id="view-evals">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <div class="card-title">Evals &amp; Rubricas</div>
+              <div class="card-sub">Avaliações do modelo menor contra a rubrica (aprovação direta vs follow-up)</div>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Hora</th><th>Meta da Tarefa</th><th>Resultado</th><th>Detalhes</th></tr></thead>
+              <tbody id="tb-evals"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- USERS & CONTROLS -->
+      <section class="view" id="view-users">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <div class="card-title">Usuários, Válvulas &amp; Kill Switch</div>
+              <div class="card-sub">Controle operacional em tempo real por médico/assinante</div>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Assinante</th><th>Onboarding</th><th>Emissões</th><th>Custo</th><th>Válvula</th><th>Kill Switch</th></tr></thead>
+              <tbody id="tb-users"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ERRORS -->
+      <section class="view" id="view-errors">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <div class="card-title">Erros &amp; Alertas Silenciosos</div>
+              <div class="card-sub">Falhas internas capturadas sem interromper a conversa do usuário</div>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Hora</th><th>Tipo</th><th>Origem</th><th>Detalhe</th></tr></thead>
+              <tbody id="tb-errors"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- HARNESSES & API -->
+      <section class="view" id="view-harnesses">
+        <div class="card" style="margin-bottom:16px">
+          <div class="card-header">
+            <div>
+              <div class="card-title">Harnesses &amp; Serviços Conectados</div>
+              <div class="card-sub">Centro multi-harness: plugue novos agentes especializados usando o mesmo painel</div>
+            </div>
+            <button class="btn btn-primary" onclick="abrirModalHarness()">+ Registrar Harness</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Slug</th><th>Nome</th><th>Descrição</th><th>Status</th><th>Último Ping</th></tr></thead>
+              <tbody id="tb-harnesses"></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-title" style="margin-bottom:8px">Como conectar um novo Harness especializado</div>
+          <div class="card-sub" style="margin-bottom:10px">Qualquer novo serviço de agente pode enviar telemetria em tempo real para este centro usando:</div>
+          <pre class="mono" style="background:var(--bg-subtle);padding:12px;border-radius:6px;overflow:auto;font-size:12px">POST /api/observabilidade/eventos
+Authorization: Bearer &lt;HARNESS_MCP_TOKEN&gt;
+{ "harnessSlug": "seu-harness", "tipo": "llm_call", "nome": "gpt-4o-mini", "status": "ok", "duracaoMs": 420, "tokensIn": 800, "tokensOut": 180, "custoUsd": 0.00023 }</pre>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Modal Token -->
+  <div class="modal-backdrop" id="modal-auth">
+    <div class="modal">
+      <div class="card-title" style="font-size:15px;margin-bottom:6px">Autenticação da Observabilidade</div>
+      <div class="card-sub" style="margin-bottom:14px">Informe o token de acesso (HARNESS_MCP_TOKEN ou sessão Supabase).</div>
+      <div class="field">
+        <label for="input-token">Token</label>
+        <input id="input-token" type="password" placeholder="Cole o token aqui">
+      </div>
+      <button class="btn btn-primary" style="width:100%" onclick="salvarToken()">Conectar</button>
+    </div>
+  </div>
+
+  <!-- Modal Novo Harness -->
+  <div class="modal-backdrop" id="modal-harness">
+    <div class="modal">
+      <div class="card-title" style="font-size:15px;margin-bottom:12px">Registrar Novo Harness / Serviço</div>
+      <div class="field"><label>Identificador (slug)</label><input id="nh-slug" placeholder="ex: cobranca-agente"></div>
+      <div class="field"><label>Nome</label><input id="nh-nome" placeholder="ex: Agente de Cobrança"></div>
+      <div class="field"><label>Descrição</label><textarea id="nh-desc" rows="2" placeholder="O que este serviço faz"></textarea></div>
+      <div style="display:flex;gap:8px;justify-content:flex-end">
+        <button class="btn" onclick="fecharModalHarness()">Cancelar</button>
+        <button class="btn btn-primary" onclick="salvarHarness()">Salvar</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let janelaAtual = '24h';
+    let harnessAtual = 'noto-fiscal';
+    let tokenAtual = sessionStorage.getItem('noto_obs_token') || new URLSearchParams(location.search).get('token') || '';
+    let sse = null;
+
+    const titulos = {
+      overview: 'Visão Geral',
+      graph: 'Grafo em Tempo Real',
+      requests: 'Requisições & Traces',
+      models: 'Modelos & Gastos',
+      evals: 'Evals & Rubricas',
+      users: 'Usuários & Válvulas',
+      errors: 'Erros & Alertas',
+      harnesses: 'Harnesses & API'
+    };
+
+    document.querySelectorAll('.nav-item').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.nav-item').forEach(b => b.classList.remove('active'));
+        document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+        btn.classList.add('active');
+        const v = btn.dataset.view;
+        document.getElementById('view-' + v).classList.add('active');
+        document.getElementById('topbar-title').textContent = titulos[v] || 'Observabilidade';
+      });
+    });
+
+    document.querySelectorAll('#janela-ctrl button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#janela-ctrl button').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        janelaAtual = btn.dataset.janela;
+        conectarStream();
+      });
+    });
+
+    document.getElementById('harness-select').addEventListener('change', (e) => {
+      harnessAtual = e.target.value;
+      conectarStream();
+    });
+
+    function alternarTema() {
+      const atual = document.documentElement.getAttribute('data-theme');
+      document.documentElement.setAttribute('data-theme', atual === 'dark' ? 'light' : 'dark');
+    }
+
+    function abrirModalHarness() { document.getElementById('modal-harness').classList.add('open'); }
+    function fecharModalHarness() { document.getElementById('modal-harness').classList.remove('open'); }
+
+    function salvarToken() {
+      tokenAtual = document.getElementById('input-token').value.trim();
+      sessionStorage.setItem('noto_obs_token', tokenAtual);
+      document.getElementById('modal-auth').classList.remove('open');
+      conectarStream();
+    }
+
+    async function apiFetch(url, opts = {}) {
+      const headers = { 'content-type': 'application/json', ...(opts.headers || {}) };
+      if (tokenAtual) headers['authorization'] = 'Bearer ' + tokenAtual;
+      const r = await fetch(url, { ...opts, headers });
+      if (r.status === 401) {
+        document.getElementById('modal-auth').classList.add('open');
+        throw new Error('401');
+      }
+      return r.json();
+    }
+
+    async function carregarResumo() {
+      try {
+        const d = await apiFetch(`/api/observabilidade/resumo?harness=${encodeURIComponent(harnessAtual)}&janela=${janelaAtual}`);
+        if (d.ok) renderizar(d);
+      } catch {}
+    }
+
+    function conectarStream() {
+      if (sse) { sse.close(); sse = null; }
+      carregarResumo();
+      if (!tokenAtual) return;
+      sse = new EventSource(`/api/observabilidade/stream?harness=${encodeURIComponent(harnessAtual)}&janela=${janelaAtual}&token=${encodeURIComponent(tokenAtual)}`);
+      sse.onmessage = (e) => {
+        try { renderizar(JSON.parse(e.data)); document.getElementById('live-status').textContent = 'Ao vivo'; } catch {}
+      };
+      sse.onerror = () => { document.getElementById('live-status').textContent = 'Reconectando…'; };
+    }
+
+    function fmtHora(iso) { return iso ? new Date(iso).toLocaleTimeString('pt-BR') : '-'; }
+    function badgeStatus(st) {
+      if (st === 'ok' || st === 'ativo') return `<span class="tag tag-ok">${st}</span>`;
+      if (st === 'erro') return `<span class="tag tag-err">erro</span>`;
+      if (st === 'follow_up' || st === 'atencao') return `<span class="tag tag-warn">${st}</span>`;
+      return `<span class="tag tag-info">${st || '-'}</span>`;
+    }
+
+    function renderizarGrafico(serie) {
+      const svg = document.getElementById('chart-serie');
+      if (!serie || !serie.length) {
+        svg.innerHTML = `<text x="50%" y="50%" text-anchor="middle" fill="var(--text-muted)" font-size="12">Sem eventos na janela selecionada ainda</text>`;
+        return;
+      }
+      const w = 680, h = 190, pad = 28;
+      const maxReq = Math.max(1, ...serie.map(s => Number(s.requisicoes || 0)));
+      const step = (w - pad * 2) / Math.max(1, serie.length - 1);
+      const pts = serie.map((s, i) => {
+        const x = pad + i * step;
+        const y = h - pad - ((Number(s.requisicoes || 0) / maxReq) * (h - pad * 2));
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      });
+      const area = `${pad},${h - pad} ${pts.join(' ')} ${pad + (serie.length - 1) * step},${h - pad}`;
+      svg.innerHTML = `
+        <polygon points="${area}" fill="var(--cf-orange-soft)" />
+        <polyline points="${pts.join(' ')}" fill="none" stroke="var(--cf-orange)" stroke-width="2.2" />
+        ${serie.map((s, i) => {
+          const x = pad + i * step;
+          const y = h - pad - ((Number(s.requisicoes || 0) / maxReq) * (h - pad * 2));
+          return `<circle cx="${x}" cy="${y}" r="3" fill="var(--cf-orange)"><title>${s.rotulo}: ${s.requisicoes} req · $${Number(s.custo_usd || 0).toFixed(4)}</title></circle>`;
+        }).join('')}
+      `;
+    }
+
+    function renderizar(d) {
+      const k = d.kpis || {};
+      document.getElementById('kpi-req').textContent = k.totalRequisicoes ?? 0;
+      document.getElementById('kpi-req-sub').textContent = `${k.chamadasLlm ?? 0} IA · ${k.chamadasMcp ?? 0} Tools`;
+      document.getElementById('kpi-custo').textContent = `$${Number(k.custoTotalUsd || 0).toFixed(4)}`;
+      document.getElementById('kpi-tokens').textContent = `${(Number(k.tokensIn || 0) + Number(k.tokensOut || 0)).toLocaleString('pt-BR')} tokens`;
+      document.getElementById('kpi-lat').textContent = `${k.latenciaMediaMs ?? 0} ms`;
+      document.getElementById('kpi-lat-p95').textContent = `P95: ${k.latenciaP95Ms ?? 0} ms`;
+      const taxaEval = k.totalEvals > 0 ? Math.round((k.evalsAprovadosPrimeira / k.totalEvals) * 100) : 100;
+      document.getElementById('kpi-eval').textContent = `${taxaEval}%`;
+      document.getElementById('kpi-eval-sub').textContent = `${k.totalEvals ?? 0} evals · ${k.evalsFollowUp ?? 0} follow-ups`;
+      document.getElementById('kpi-err').textContent = k.totalErros ?? 0;
+      document.getElementById('kpi-nfse').textContent = `${k.nfse?.autorizadas ?? 0} notas autorizadas · ${k.nfse?.em_fila ?? 0} na fila`;
+
+      document.getElementById('badge-req').textContent = k.totalRequisicoes ?? 0;
+      document.getElementById('badge-users').textContent = k.usuariosAtivos ?? 0;
+      document.getElementById('badge-err').textContent = k.totalErros ?? 0;
+
+      const sel = document.getElementById('harness-select');
+      if (d.harnesses?.length && sel.options.length !== d.harnesses.length) {
+        sel.innerHTML = d.harnesses.map(h => `<option value="${h.slug}" ${h.slug === harnessAtual ? 'selected' : ''}>${h.nome}</option>`).join('');
+      }
+
+      renderizarGrafico(d.serieTemporal || []);
+
+      document.getElementById('graph-nodes').innerHTML = (d.grafo || []).map(n => `
+        <div class="graph-node ${n.status === 'atencao' ? 'warn' : ''}">
+          <div class="graph-node-head"><span class="graph-node-title">${n.titulo}</span>${badgeStatus(n.status)}</div>
+          <div class="graph-node-sub">${n.subtitulo}</div>
+          <div class="graph-node-metric">${n.contagem}</div>
+        </div>
+      `).join('');
+
+      document.getElementById('tb-tools-mini').innerHTML = (d.tools || []).slice(0, 6).map(t => `
+        <tr><td class="mono">${t.tool}</td><td class="mono">${t.chamadas}</td><td class="mono">${t.latencia_media_ms} ms</td></tr>
+      `).join('') || '<tr><td colspan="3" style="color:var(--text-muted)">Nenhuma chamada ainda</td></tr>';
+
+      const reqHtml = (d.requisicoes || []).map(r => `
+        <tr>
+          <td class="mono">${fmtHora(r.criado_em)}</td>
+          <td><span class="tag tag-info">${r.tipo}</span></td>
+          <td class="mono">${r.nome}</td>
+          <td>${badgeStatus(r.status)}</td>
+          <td class="mono">${r.duracao_ms || 0} ms</td>
+          <td class="mono">${r.tokens_in || 0}/${r.tokens_out || 0}</td>
+          <td class="mono">$${Number(r.custo_usd || 0).toFixed(5)}</td>
+        </tr>
+      `).join('') || '<tr><td colspan="7" style="color:var(--text-muted)">Sem eventos registrados</td></tr>';
+      document.getElementById('tb-feed-mini').innerHTML = reqHtml;
+      document.getElementById('tb-requests').innerHTML = reqHtml;
+
+      document.getElementById('tb-models').innerHTML = (d.modelos || []).map(m => `
+        <tr>
+          <td class="mono">${m.modelo}</td>
+          <td class="mono">${m.chamadas}</td>
+          <td class="mono">${m.chamadas ? Math.round((m.sucessos / m.chamadas) * 100) : 100}%</td>
+          <td class="mono">${Number(m.tokens_in).toLocaleString('pt-BR')}</td>
+          <td class="mono">${Number(m.tokens_out).toLocaleString('pt-BR')}</td>
+          <td class="mono">${m.latencia_media_ms} ms</td>
+          <td class="mono">$${Number(m.custo_usd).toFixed(4)}</td>
+        </tr>
+      `).join('') || '<tr><td colspan="7" style="color:var(--text-muted)">Sem chamadas de modelo ainda</td></tr>';
+
+      document.getElementById('tb-evals').innerHTML = (d.evals || []).map(e => `
+        <tr>
+          <td class="mono">${fmtHora(e.criado_em)}</td>
+          <td>${e.nome}</td>
+          <td>${badgeStatus(e.status)}</td>
+          <td class="mono" style="font-size:11px">${JSON.stringify(e.detalhe || {})}</td>
+        </tr>
+      `).join('') || '<tr><td colspan="4" style="color:var(--text-muted)">Nenhum eval registrado</td></tr>';
+
+      document.getElementById('tb-errors').innerHTML = (d.erros || []).map(e => `
+        <tr>
+          <td class="mono">${fmtHora(e.criado_em)}</td>
+          <td><span class="tag tag-err">${e.tipo}</span></td>
+          <td class="mono">${e.nome}</td>
+          <td class="mono" style="font-size:11px">${JSON.stringify(e.detalhe || {})}</td>
+        </tr>
+      `).join('') || '<tr><td colspan="4" style="color:var(--text-muted)">Nenhum erro registrado na janela</td></tr>';
+
+      document.getElementById('tb-users').innerHTML = (d.usuarios || []).map(u => `
+        <tr>
+          <td><strong>${u.nome}</strong><div class="mono" style="font-size:11px;color:var(--text-muted)">${u.id.slice(0,8)}</div></td>
+          <td><span class="tag tag-info">${u.etapa_onboarding || 'cadastro'}</span></td>
+          <td class="mono">${u.n_emissoes_confirmadas || 0}</td>
+          <td class="mono">$${Number(u.custo_usd || 0).toFixed(4)}</td>
+          <td>
+            <select class="inline-select" onchange="atualizarUsuario('${u.id}', { valvula: this.value })">
+              <option value="aberta" ${u.valvula === 'aberta' ? 'selected' : ''}>Aberta</option>
+              <option value="retida" ${u.valvula === 'retida' ? 'selected' : ''}>Retida</option>
+              <option value="fechada" ${u.valvula === 'fechada' ? 'selected' : ''}>Fechada</option>
+            </select>
+          </td>
+          <td>
+            <button class="btn" onclick="atualizarUsuario('${u.id}', { killSwitchAtivo: ${!u.kill_switch_ativo} })">
+              ${u.kill_switch_ativo ? 'Pausado (Reativar)' : 'Ativo (Pausar)'}
+            </button>
+          </td>
+        </tr>
+      `).join('') || '<tr><td colspan="6" style="color:var(--text-muted)">Nenhum assinante cadastrado</td></tr>';
+
+      document.getElementById('tb-harnesses').innerHTML = (d.harnesses || []).map(h => `
+        <tr>
+          <td class="mono">${h.slug}</td>
+          <td><strong>${h.nome}</strong></td>
+          <td>${h.descricao || '-'}</td>
+          <td>${badgeStatus(h.status)}</td>
+          <td class="mono">${fmtHora(h.ultimo_ping_em)}</td>
+        </tr>
+      `).join('');
+    }
+
+    async function atualizarUsuario(id, body) {
+      await apiFetch(`/api/observabilidade/assinantes/${id}/controle`, { method: 'POST', body: JSON.stringify(body) });
+      carregarResumo();
+    }
+
+    async function salvarHarness() {
+      const slug = document.getElementById('nh-slug').value.trim();
+      const nome = document.getElementById('nh-nome').value.trim();
+      const descricao = document.getElementById('nh-desc').value.trim();
+      if (!slug || !nome) return;
+      await apiFetch('/api/observabilidade/harnesses', { method: 'POST', body: JSON.stringify({ slug, nome, descricao }) });
+      fecharModalHarness();
+      harnessAtual = slug;
+      conectarStream();
+    }
+
+    conectarStream();
+  </script>
+</body>
+</html>

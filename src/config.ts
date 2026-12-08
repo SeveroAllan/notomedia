@@ -44,6 +44,10 @@ export interface AppConfig {
   envioRealAllowlist?: string[];
   meuDanfeApiKey?: string;
   hubDesenvolvedorToken?: string;
+  harnessMcpToken?: string;
+  harnessWebhookUrl?: string;
+  obscuraCdpUrl?: string;
+  obscuraCdpToken?: string;
 }
 
 export function carregarConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -88,6 +92,10 @@ export function carregarConfig(env: NodeJS.ProcessEnv = process.env): AppConfig 
     envioRealAllowlist: (env['ENVIO_REAL_ALLOWLIST'] || '').split(/[,;\s]+/).filter(Boolean),
     meuDanfeApiKey: env['MEU_DANFE_API_KEY'],
     hubDesenvolvedorToken: env['HUB_DESENVOLVEDOR_TOKEN'],
+    harnessMcpToken: env['HARNESS_MCP_TOKEN']?.trim() || undefined,
+    harnessWebhookUrl: env['HARNESS_WEBHOOK_URL']?.trim().replace(/\/+$/, '') || undefined,
+    obscuraCdpUrl: env['OBSCURA_CDP_URL']?.trim().replace(/\/+$/, '') || undefined,
+    obscuraCdpToken: env['OBSCURA_CDP_TOKEN']?.trim() || undefined,
   };
 }
 

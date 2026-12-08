@@ -15,6 +15,7 @@ emissor-nfse-upstream/
 # Build e compilação
 dist/
 build/
+harness/target/
 *.tsbuildinfo
 
 # Logs

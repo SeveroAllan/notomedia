@@ -10,6 +10,9 @@ import { criarRouterCadastroPainel } from './cadastro/router-painel.js';
 import { OpenSerpConsultaRegistro } from './cadastro/openserp-registro.js';
 import { criarRouterNfse } from './api/nfse/nfse-router.js';
 import { PostgresEmissaoApiRepositorio } from './io/postgres/postgres-emissao-api-repositorio.js';
+import { criarRouterMcp } from './mcp/server.js';
+import { LinksCertificado } from './onboarding/io/links-certificado.js';
+import { criarRouterObservabilidade } from './observabilidade/router.js';
 /**
  * Servidor HTTP principal da aplicação Notomed Whats.
  * Expõe as rotas de webhook da Evolution API, API de autenticação por OTP
@@ -160,6 +163,63 @@ export function criarAppExpress(opcoes: { enviadorOtpEmail?: EnviarOtpEmail } = 
   app.use('/v2/nfse', routerNfse);
   app.use('/v2/nfsen', routerNfse);
 
+  const origemPublica = config.appPublicOrigin
+    || (config.host === '0.0.0.0' ? 'https://notomed-web.6t32my.easypanel.host' : `http://${config.host}:${config.porta}`);
+  const linksCertificado = new LinksCertificado({
+    pool,
+    supabase: authAdminService.supabaseClient,
+    origem: origemPublica,
+    chaveCriptografia: config.encryptionKey,
+    pepperCpf: config.appPepper,
+    preparacaoFiscalAtiva: Boolean(config.preparacaoFiscalAtiva),
+    adnNfseClient,
+    agendarCadastro: entrada => cadastroCertificado.agendar(entrada),
+    enviarWhatsapp: (medicoId, texto) => comunicacaoHomologacao.cofre(medicoId, texto)
+  });
+  app.use('/cert', linksCertificado.criarRouter());
+
+  // Servidor MCP (tools para agentes de IA, sem login/OTP e sem acesso direto a segredos)
+  app.use('/mcp', criarRouterMcp({
+    pool,
+    supabase: authAdminService.supabaseClient,
+    emissaoApiRepo,
+    cadastroRepo: cadastroCertificado.repo,
+    adnNfseClient,
+    cofres,
+    linksCertificado,
+    harnessMcpToken: config.harnessMcpToken,
+    config: {
+      encryptionKey: config.encryptionKey,
+      appPepper: config.appPepper,
+      preparacaoFiscalAtiva: Boolean(config.preparacaoFiscalAtiva),
+      evolutionApiUrl: config.evolutionApiUrl,
+      evolutionGlobalApiKey: config.evolutionGlobalApiKey,
+      evolutionWebhookSecret: config.evolutionWebhookSecret,
+      appWebhookUrl: origemPublica,
+      obscuraCdpUrl: config.obscuraCdpUrl,
+      obscuraCdpToken: config.obscuraCdpToken
+    },
+    retomarDadosProfissionais: async medicoId => { await dadosProfissionais.retomar(medicoId); },
+    aoConectarWhatsapp,
+    autenticar: async token => {
+      const { data, error } = await authAdminService.supabaseClient.auth.getUser(token);
+      return error ? null : data.user?.id ?? null;
+    }
+  }));
+
+  // Centro de Observabilidade Multi-Harness (estilo Cloudflare)
+  app.use('/api/observabilidade', criarRouterObservabilidade({
+    pool,
+    adminToken: config.harnessMcpToken,
+    autenticar: async token => {
+      const { data, error } = await authAdminService.supabaseClient.auth.getUser(token);
+      return error ? null : data.user?.id ?? null;
+    }
+  }));
+  app.get('/observabilidade', (_req: Request, res: Response) => {
+    res.sendFile(join(__dirname, 'ui', 'observabilidade.html'));
+  });
+
   // UI Web de Entrada e Assets Estáticos
   app.use('/assets', express.static(join(__dirname, 'assets'), OPCOES_ARQUIVOS_ESTATICOS));
   app.get('/', (_req: Request, res: Response) => {
@@ -223,6 +283,26 @@ export function criarAppExpress(opcoes: { enviadorOtpEmail?: EnviarOtpEmail } = 
 
       if (!resultado.ok) {
         return res.status(401).json(resultado);
+      }
+
+      if (config.harnessWebhookUrl) {
+        const { usuarioId, medicoId: medicoIdSessao, ehNovoUsuario } = resultado.sessao.usuario;
+        void (medicoIdSessao ? Promise.resolve(medicoIdSessao) : resolverMedicoId(pool, usuarioId))
+          .then(medicoId => fetch(`${config.harnessWebhookUrl}/eventos/cadastro`, {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              ...(config.harnessMcpToken ? { 'x-harness-token': config.harnessMcpToken } : {})
+            },
+            body: JSON.stringify({
+              medicoId,
+              usuarioId,
+              telefone: String(telefone),
+              ehNovoUsuario
+            }),
+            signal: AbortSignal.timeout(4000)
+          }))
+          .catch(err => console.warn('[Harness] Falha ao notificar cadastro:', err?.message || err));
       }
 
       return res.json(resultado);

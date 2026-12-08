@@ -1,4 +1,5 @@
 import { chromium, type Browser, type Page } from 'playwright-core';
+import { conectarObscura } from './obscura-browser.js';
 import { dataDoCabecalhoAmplimed, dataEsperadaAtras, lerDetalheAmplimedTexto } from '../agenda/amplimed-leitor.js';
 import { statusAmplimedPorCor } from '../agenda/amplimed-mapeamento.js';
 import { dominioAprovado } from '../agenda/agendas-suportadas.js';
@@ -112,8 +113,12 @@ export async function verificarLoginAmplimed(opcoes: { executavel: string; email
   let { email, senha } = opcoes;
   try {
     try {
-      browser = await chromium.launch({ executablePath: opcoes.executavel, headless: true, timeout: 20000,
-        args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--disable-logging', '--disable-breakpad', '--disable-crash-reporter', '--disable-sync', '--password-store=basic'] });
+      const obscuraUrl = process.env['OBSCURA_CDP_URL']?.trim();
+      const obscuraToken = process.env['OBSCURA_CDP_TOKEN']?.trim();
+      browser = obscuraUrl
+        ? await conectarObscura(obscuraUrl, obscuraToken, 20000)
+        : await chromium.launch({ executablePath: opcoes.executavel, headless: true, timeout: 20000,
+            args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--disable-logging', '--disable-breakpad', '--disable-crash-reporter', '--disable-sync', '--password-store=basic'] });
     } catch { return 'NAVEGADOR_INDISPONIVEL'; }
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, acceptDownloads: false, serviceWorkers: 'block', ...(opcoes.estado ? { storageState: opcoes.estado } : {}) });
     await context.routeWebSocket('**/*', ws => { void ws.close(); });

@@ -2,7 +2,7 @@
 //! O webhook lê o corpo bruto (`Bytes`) antes de qualquer parse JSON e devolve
 //! `200 OK` rápido sem processar conversa ou emissão dentro da requisição.
 
-use std::sync::Arc;
+use std::{future::Future, pin::Pin, sync::Arc};
 
 use axum::{
     body::Bytes,
@@ -11,11 +11,30 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
+use serde::Deserialize;
 use serde_json::{json, Value};
+use subtle::ConstantTimeEq;
+use uuid::Uuid;
 
 use crate::config::ConfiguracaoDebounce;
 use crate::plano_conversa::porta_webhook::{processar_webhook_com_opcoes, ResultadoWebhook};
 use crate::portas::{Relogio, RepositorioConversa, RepositorioExecucao};
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EventoCadastro {
+    pub medico_id: Uuid,
+    pub usuario_id: Uuid,
+    pub telefone: String,
+    #[serde(default)]
+    pub eh_novo_usuario: bool,
+}
+
+pub type CallbackCadastro = Arc<
+    dyn Fn(EventoCadastro) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>>
+        + Send
+        + Sync,
+>;
 
 pub struct EstadoHttp<RC, RE> {
     pub repo_conversa: Arc<RC>,
@@ -24,6 +43,8 @@ pub struct EstadoHttp<RC, RE> {
     pub segredo_webhook: String,
     pub exigir_assinatura: bool,
     pub cfg_debounce: ConfiguracaoDebounce,
+    pub harness_token: String,
+    pub ao_cadastrar: Option<CallbackCadastro>,
 }
 
 impl<RC, RE> Clone for EstadoHttp<RC, RE> {
@@ -35,6 +56,8 @@ impl<RC, RE> Clone for EstadoHttp<RC, RE> {
             segredo_webhook: self.segredo_webhook.clone(),
             exigir_assinatura: self.exigir_assinatura,
             cfg_debounce: self.cfg_debounce.clone(),
+            harness_token: self.harness_token.clone(),
+            ao_cadastrar: self.ao_cadastrar.as_ref().map(Arc::clone),
         }
     }
 }
@@ -47,11 +70,43 @@ where
     Router::new()
         .route("/health", get(health))
         .route("/webhook/evolution", post(webhook_evolution::<RC, RE>))
+        .route("/eventos/cadastro", post(evento_cadastro::<RC, RE>))
         .with_state(estado)
 }
 
 async fn health() -> Json<Value> {
     Json(json!({ "status": "ok" }))
+}
+
+pub async fn evento_cadastro<RC, RE>(
+    State(st): State<EstadoHttp<RC, RE>>,
+    headers: HeaderMap,
+    Json(evento): Json<EventoCadastro>,
+) -> (StatusCode, Json<Value>)
+where
+    RC: RepositorioConversa,
+    RE: RepositorioExecucao,
+{
+    if !st.harness_token.is_empty() {
+        let recebido = headers
+            .get("x-harness-token")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        let ok = recebido.len() == st.harness_token.len()
+            && bool::from(recebido.as_bytes().ct_eq(st.harness_token.as_bytes()));
+        if !ok {
+            return (StatusCode::UNAUTHORIZED, Json(json!({ "ok": false })));
+        }
+    }
+    if let Some(cb) = &st.ao_cadastrar {
+        if let Err(err) = cb(evento).await {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "detalhe": err })),
+            );
+        }
+    }
+    (StatusCode::OK, Json(json!({ "ok": true })))
 }
 
 pub async fn webhook_evolution<RC, RE>(
@@ -124,6 +179,8 @@ mod tests {
             segredo_webhook: "segredo-123".into(),
             exigir_assinatura: true,
             cfg_debounce: ConfiguracaoDebounce::default(),
+            harness_token: "token-harness".into(),
+            ao_cadastrar: None,
         };
 
         let corpo = Bytes::from_static(
@@ -138,7 +195,21 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.insert("x-hub-signature-256", sig.parse().unwrap());
 
-        let (status_ok, _) = webhook_evolution(State(st), headers, corpo).await;
+        let (status_ok, _) = webhook_evolution(State(st.clone()), headers, corpo).await;
         assert_eq!(status_ok, StatusCode::OK);
+
+        let evento = EventoCadastro {
+            medico_id: Uuid::new_v4(),
+            usuario_id: Uuid::new_v4(),
+            telefone: "5511999990000".into(),
+            eh_novo_usuario: true,
+        };
+        let (st_nao_auth, _) = evento_cadastro(State(st.clone()), HeaderMap::new(), Json(evento.clone())).await;
+        assert_eq!(st_nao_auth, StatusCode::UNAUTHORIZED);
+
+        let mut h_ev = HeaderMap::new();
+        h_ev.insert("x-harness-token", "token-harness".parse().unwrap());
+        let (st_ev_ok, _) = evento_cadastro(State(st), h_ev, Json(evento)).await;
+        assert_eq!(st_ev_ok, StatusCode::OK);
     }
 }

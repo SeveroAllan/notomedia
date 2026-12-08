@@ -198,6 +198,43 @@ export function criarCofreContas(deps: {
             const r = await cofreAmplimed.lerAgendaPeriodo(ref, data, hoje, true);
             if (!r.ok) throw new ErroCofre('DETALHES_NAO_CONCLUIDOS');
             return tomadorAmplimedAoVivo(r.dias, idExterno);
+        },
+        tribemd: {
+            reconectar: async (medicoId: string) => {
+                if (!cofre) throw new ErroCofre('COFRE_INDISPONIVEL');
+                return cofre.iniciar(await referencia(medicoId, 'tribemd'));
+            },
+            desconectar: async (medicoId: string) => {
+                if (!cofre) throw new ErroCofre('COFRE_INDISPONIVEL');
+                const ref = await referencia(medicoId, 'tribemd');
+                await cofre.desconectar(ref);
+                return cofre.status(ref);
+            },
+            excluir: async (medicoId: string) => {
+                if (!cofre) throw new ErroCofre('COFRE_INDISPONIVEL');
+                const ref = await referencia(medicoId, 'tribemd');
+                await cofre.excluir(ref);
+                return cofre.status(ref);
+            },
+            consultar: async (medicoId: string) => {
+                if (!cofre) throw new ErroCofre('COFRE_INDISPONIVEL');
+                return cofre.consultar(await referencia(medicoId, 'tribemd'));
+            },
+            resultado: async (medicoId: string) => {
+                if (!cofre) throw new ErroCofre('COFRE_INDISPONIVEL');
+                const ref = await referencia(medicoId, 'tribemd');
+                return { cofre: await cofre.status(ref), resultado: cofre.resultado(ref) };
+            }
+        },
+        amplimed: {
+            reconectar: async (medicoId: string) => {
+                if (!cofreAmplimed) throw new ErroCofre('COFRE_INDISPONIVEL');
+                return cofreAmplimed.reverificar(await referencia(medicoId, 'amplimed'));
+            },
+            excluir: async (medicoId: string) => {
+                if (!cofreAmplimed) throw new ErroCofre('COFRE_INDISPONIVEL');
+                return cofreAmplimed.excluir(await referencia(medicoId, 'amplimed'));
+            }
         }
     };
 }
